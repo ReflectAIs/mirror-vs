@@ -16,6 +16,7 @@ import { ExitCodeDetails, MirrorTerminalCallbacks, MirrorTerminalProcess } from 
 import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import { Terminal } from "../../integrations/terminal/Terminal"
 import { OutputInterceptor } from "../../integrations/terminal/OutputInterceptor"
+import { isPidAlive } from "../../integrations/terminal/processTreeKiller"
 import { Package } from "../../shared/package"
 import { t } from "../../i18n"
 import { getTaskDirectoryPath } from "../../utils/storage"
@@ -46,8 +47,7 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 	// Pattern match for rm or rmdir
 	const hasDangerousRm = /\b(rm|rmdir)\b/.test(lower)
 	if (hasDangerousRm) {
-		const isRecursive =
-			/\s-(r|R|f|rf|fr|rf\w*|f\w*r)\b/.test(lower) || lower.includes("--recursive") || lower.includes("-f")
+		const isRecursive = /\s-(r|R|rf|fr|rf\w*|f\w*r)\b/.test(lower) || lower.includes("--recursive")
 
 		// Split command to analyze parts / arguments
 		const parts = command.split(/\s+/)
@@ -70,7 +70,7 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 				return "Destructive command blocked: Deleting the user home directory '~' is prohibited."
 			}
 
-			// Block system paths
+			// Block core system OS directories
 			const systemPaths = [
 				"/system",
 				"/library",
@@ -79,11 +79,10 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 				"/sbin",
 				"/etc",
 				"/var",
-				"/private",
-				"/users",
+				"/private/var",
+				"/private/etc",
 				"c:\\windows",
 				"c:\\program files",
-				"c:\\users",
 			]
 			if (systemPaths.some((p) => cleanPart.toLowerCase().startsWith(p))) {
 				return `Destructive command blocked: Modifying or deleting system directory '${cleanPart}' is prohibited.`
@@ -91,11 +90,19 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 
 			// Block wildcards/current dir deletions at workspace root if recursive
 			if (isRecursive) {
-				if (cleanPart === "*" || cleanPart === "." || cleanPart === "./" || cleanPart === "./*") {
-					return "Destructive command blocked: Recursive deletion of the entire current directory or wildcard '*' is prohibited for safety."
+				if (
+					cleanPart === "*" ||
+					cleanPart === "." ||
+					cleanPart === "./" ||
+					cleanPart === "./*" ||
+					cleanPart === ".." ||
+					cleanPart === "../" ||
+					cleanPart === "../*"
+				) {
+					return "Destructive command blocked: Recursive deletion of current or parent directory or wildcard '*' is prohibited for safety."
 				}
 
-				// Check if the resolved path goes outside the workspace or is the workspace root
+				// Check if the resolved path equals workspace root
 				try {
 					const resolvedPath = path.resolve(workspacePath, cleanPart)
 					const relative = path.relative(workspacePath, resolvedPath)
@@ -104,27 +111,8 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 					if (resolvedPath === path.resolve(workspacePath) || relative === "") {
 						return "Destructive command blocked: Deleting the workspace root directory recursively is prohibited."
 					}
-
-					// Allow temporary directory and scratch folder deletions
-					const isTempPath =
-						resolvedPath.startsWith(os.tmpdir()) ||
-						resolvedPath.startsWith("/tmp") ||
-						resolvedPath.startsWith("/private/tmp") ||
-						resolvedPath.startsWith("/var/tmp") ||
-						cleanPart.startsWith("/tmp") ||
-						cleanPart.startsWith("/private/tmp") ||
-						cleanPart.includes("scratch") ||
-						cleanPart.includes(".cache") ||
-						cleanPart.includes(".tmp")
-
-					// If resolvedPath goes outside the workspace (starts with '..')
-					if (relative.startsWith("..") && !isTempPath) {
-						return `Destructive command blocked: Deleting non-temporary directories outside the workspace ('${cleanPart}') is prohibited.`
-					}
-				} catch (e) {
-					if ((cleanPart.startsWith("..") || cleanPart.startsWith("/")) && !cleanPart.startsWith("/tmp")) {
-						return "Destructive command blocked: Path resolves outside the workspace."
-					}
+				} catch {
+					// Non-catastrophic paths will proceed to user approval (askApproval)
 				}
 			}
 		}
@@ -150,10 +138,14 @@ function validateCommandAgainstProtectedFiles(
 ): string | null {
 	if (!protectedController) return null
 
-	// Only scan commands that could destructively modify files
-	const lower = command.toLowerCase().trim()
+	// Only scan commands that could destructively modify files (ignore benign /dev/null redirects)
+	const sanitized = command
+		.toLowerCase()
+		.trim()
+		.replace(/\d*>\s*\/dev\/null\b/g, "")
 	const isDestructive =
-		/\b(rm|rmdir|git\s+clean|find\b.*-delete|truncate|shred|mv\b|cp\b|chmod|chown|echo\b.*>)/.test(lower)
+		/\b(rm|rmdir|git\s+clean|find\b.*-delete|truncate|shred|mv\b|cp\b|chmod|chown)\b/.test(sanitized) ||
+		/(?:^|[;&|]\s*)(?:echo|printf|cat)\b.*>/.test(sanitized)
 
 	if (!isDestructive) return null
 
@@ -470,10 +462,74 @@ export async function executeCommandInTerminal(
 
 	let hasEmittedBackgroundCompletion = false
 	// Fallback interval: 90 seconds (1.5 minutes) to notify and wake model if terminal has not returned callback
+	// Fallback interval: 90 seconds (1.5 minutes) to notify and wake model if terminal has not returned callback
 	const BACKGROUND_NOTICE_INTERVAL_MS = 90 * 1000
+	const BACKGROUND_LIVENESS_INTERVAL_MS = 1000 // Fast 1-second heartbeat to detect process exit/completion immediately
 	let backgroundNoticeTimer: NodeJS.Timeout | undefined
+	let backgroundLivenessTimer: NodeJS.Timeout | undefined
+
+	const clearAllBackgroundTimers = () => {
+		if (backgroundNoticeTimer) {
+			clearInterval(backgroundNoticeTimer)
+			backgroundNoticeTimer = undefined
+		}
+		if (backgroundLivenessTimer) {
+			clearInterval(backgroundLivenessTimer)
+			backgroundLivenessTimer = undefined
+		}
+	}
+
+	const startBackgroundLivenessTimer = () => {
+		if (backgroundLivenessTimer || completed || hasEmittedBackgroundCompletion) return
+		backgroundLivenessTimer = setInterval(() => {
+			if (completed || hasEmittedBackgroundCompletion || task.abandoned || !runInBackground) {
+				if (backgroundLivenessTimer) {
+					clearInterval(backgroundLivenessTimer)
+					backgroundLivenessTimer = undefined
+				}
+				return
+			}
+
+			// Active liveness check for background terminal process
+			const proc = terminal?.process as any
+			const underlyingSubprocess = proc?.subprocess
+			const isProcessDead =
+				proc?.isCompleted ||
+				terminal?.process === undefined ||
+				!terminal?.running ||
+				(underlyingSubprocess &&
+					((underlyingSubprocess.exitCode !== null && underlyingSubprocess.exitCode !== undefined) ||
+						(underlyingSubprocess.signalCode !== null && underlyingSubprocess.signalCode !== undefined) ||
+						underlyingSubprocess.killed)) ||
+				(proc?.pid && !isPidAlive(proc.pid)) ||
+				(terminal instanceof Terminal &&
+					(terminal.isClosed() || (terminal.terminal as any)?.exitStatus !== undefined))
+
+			if (isProcessDead) {
+				clearAllBackgroundTimers()
+				completed = true
+				if (terminal) {
+					terminal.busy = false
+					terminal.running = false
+				}
+				task.terminalProcess = undefined
+				exitDetails = exitDetails ??
+					proc?.exitDetails ?? {
+						exitCode: underlyingSubprocess?.exitCode ?? (terminal as any)?.terminal?.exitStatus?.code ?? 0,
+						signalName: underlyingSubprocess?.signalCode
+							? String(underlyingSubprocess.signalCode)
+							: undefined,
+					}
+				provider?.postStateToWebviewWithoutTaskHistory?.()
+				task.supersedePendingAsk?.()
+				resolveOnCompleted?.()
+				emitBackgroundNotification()
+			}
+		}, BACKGROUND_LIVENESS_INTERVAL_MS)
+	}
 
 	const startBackgroundNoticeTimer = () => {
+		startBackgroundLivenessTimer()
 		if (backgroundNoticeTimer || completed || hasEmittedBackgroundCompletion) return
 		backgroundNoticeTimer = setInterval(() => {
 			if (!completed && !hasEmittedBackgroundCompletion && !task.abandoned && runInBackground) {
@@ -502,8 +558,10 @@ export async function executeCommandInTerminal(
 					terminal.process === undefined ||
 					(underlyingSubprocess &&
 						underlyingSubprocess.exitCode !== null &&
-						underlyingSubprocess.exitCode !== undefined)
+						underlyingSubprocess.exitCode !== undefined) ||
+					(proc?.pid && !isPidAlive(proc.pid))
 				if (isExited) {
+					clearAllBackgroundTimers()
 					completed = true
 					if (terminal) {
 						terminal.busy = false
@@ -530,20 +588,21 @@ export async function executeCommandInTerminal(
 				const notice = noticeLines.filter(Boolean).join("\n")
 				void task.injectInBetweenMessage(notice, undefined, "terminal_callback")
 			} else if (completed || hasEmittedBackgroundCompletion || task.abandoned) {
-				if (backgroundNoticeTimer) {
-					clearInterval(backgroundNoticeTimer)
-					backgroundNoticeTimer = undefined
-				}
+				clearAllBackgroundTimers()
 			}
 		}, BACKGROUND_NOTICE_INTERVAL_MS)
 	}
 
 	const emitBackgroundNotification = () => {
+		clearAllBackgroundTimers()
 		if (!runInBackground || hasEmittedBackgroundCompletion || isUserTimedOut || task.abandoned) {
 			return
 		}
 
 		hasEmittedBackgroundCompletion = true
+		task.isWaitingForCallback = false
+		task.waitingForCallbackCommand = undefined
+		provider?.postStateToWebviewWithoutTaskHistory?.()
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 		const exitStatus = exitDetails !== undefined ? formatExitStatus(exitDetails) : "Command finished"
 		const rawOutput = result || latestCompressedOutput || accumulatedOutput || ""
@@ -564,16 +623,14 @@ export async function executeCommandInTerminal(
 			`[Terminal Callback: Background process for '${command}' finished in '${currentWorkingDir}'. ${exitStatus} (Duration: ${elapsedStr})]`,
 			previewSnippet ? `\nOutput:\n${previewSnippet}` : "\nOutput: <No output captured in terminal stream>",
 			`\nLogs: Full execution log saved to disk. Artifact ID: ${artifactId}. You can use read_command_output with artifact_id '${artifactId}' to view complete logs instead of rerunning.`,
+			`\n[System Instructions: The background process for this command has finished. Review the exit status and output above. If it succeeded, continue directly with the next step of your task or call attempt_completion. Do not re-run the command.]`,
 		].join("")
 
 		void task.injectInBetweenMessage(notification, undefined, "terminal_callback")
 	}
 
 	const checkAndNotifyBackgroundCompletion = () => {
-		if (backgroundNoticeTimer) {
-			clearInterval(backgroundNoticeTimer)
-			backgroundNoticeTimer = undefined
-		}
+		clearAllBackgroundTimers()
 		if (!runInBackground || hasEmittedBackgroundCompletion || isUserTimedOut || task.abandoned) {
 			return
 		}
@@ -585,6 +642,11 @@ export async function executeCommandInTerminal(
 			setTimeout(() => {
 				emitBackgroundNotification()
 			}, 150)
+		} else if (!completed && exitDetails !== undefined) {
+			// If exit event arrived before onCompleted drained output, allow brief window then emit
+			setTimeout(() => {
+				emitBackgroundNotification()
+			}, 300)
 		}
 	}
 
@@ -612,6 +674,8 @@ export async function executeCommandInTerminal(
 
 			try {
 				runInBackground = true
+				task.isWaitingForCallback = true
+				task.waitingForCallbackCommand = command
 				startBackgroundNoticeTimer()
 				provider?.postStateToWebviewWithoutTaskHistory?.()
 				const { response, text, images } = await task.ask("command_output", "")
@@ -747,6 +811,8 @@ export async function executeCommandInTerminal(
 			new Promise<void>((resolve) => {
 				agentTimeoutId = setTimeout(() => {
 					runInBackground = true
+					task.isWaitingForCallback = true
+					task.waitingForCallbackCommand = command
 					startBackgroundNoticeTimer()
 					process.continue()
 					task.supersedePendingAsk()

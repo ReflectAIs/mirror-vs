@@ -21,11 +21,19 @@ export interface PruneHistoricalToolResultsOptions {
 	 * Default: 6 turns (or keepRecentTurns if smaller).
 	 */
 	pruneBlockSize?: number
+	/**
+	 * Whether to prune heavy base64 historical screenshots from older turns.
+	 * When true, image blocks in historical turns older than keepRecentTurns are replaced with a lightweight
+	 * text summary, conserving thousands of vision tokens while preserving active turns in full fidelity.
+	 * Default: true.
+	 */
+	pruneHistoricalScreenshots?: boolean
 }
 
 const DEFAULT_KEEP_RECENT_TURNS = 12
 const DEFAULT_MAX_TOOL_RESULT_CHARS = 4000
 const DEFAULT_PRUNE_BLOCK_SIZE = 6
+const DEFAULT_PRUNE_HISTORICAL_SCREENSHOTS = true
 
 /**
  * Prunes large, superseded historical tool results from older conversation turns.
@@ -37,7 +45,7 @@ const DEFAULT_PRUNE_BLOCK_SIZE = 6
  * Rules:
  * 1. The last `keepRecentTurns` turns are preserved in full fidelity.
  * 2. Error tool results (`is_error: true`) are NEVER pruned (the model must remember what failed).
- * 3. Results containing images are NEVER pruned.
+ * 3. Results containing images in historical turns have base64 image data folded to preserve context (unless pruneHistoricalScreenshots is false).
  * 4. Small tool results under `maxToolResultChars` are left completely untouched.
  * 5. Large tool results are folded to preserve the initial snippet/header while dropping the bulk body.
  * 6. Pruning cutoff advances in quantized blocks (`pruneBlockSize`) to preserve prefix prompt caching.
@@ -56,6 +64,7 @@ export function pruneHistoricalToolResults(
 		1,
 		options.pruneBlockSize ?? Math.min(DEFAULT_PRUNE_BLOCK_SIZE, Math.max(1, keepRecentTurns)),
 	)
+	const pruneHistoricalScreenshots = options.pruneHistoricalScreenshots ?? DEFAULT_PRUNE_HISTORICAL_SCREENSHOTS
 
 	// 0. Always sanitize degenerated assistant tool_use diffs across messages to prevent autoregressive priming loops
 	const sanitizedMessages = messages.map((msg) => {
@@ -129,6 +138,52 @@ export function pruneHistoricalToolResults(
 		return sanitizedMessages
 	}
 
+	// Map tool_use_id to tool name and input path to detect superseded reads
+	const toolUseMap = new Map<string, { name: string; path?: string }>()
+	const readCalls: Array<{ id: string; path: string; msgIndex: number }> = []
+	const editedPaths = new Set<string>()
+
+	for (let i = 0; i < sanitizedMessages.length; i++) {
+		const msg = sanitizedMessages[i]
+		if (msg.role === "assistant" && Array.isArray(msg.content)) {
+			for (const block of msg.content) {
+				if (block.type === "tool_use") {
+					const toolUse = block as Anthropic.Messages.ToolUseBlockParam
+					const input = (toolUse.input as any) || {}
+					const rawPath = typeof input.path === "string" ? input.path.trim() : undefined
+					toolUseMap.set(toolUse.id, { name: toolUse.name, path: rawPath })
+
+					if (rawPath) {
+						if (toolUse.name === "read_file") {
+							readCalls.push({ id: toolUse.id, path: rawPath, msgIndex: i })
+						} else if (
+							toolUse.name === "apply_diff" ||
+							toolUse.name === "write_to_file" ||
+							toolUse.name === "search_and_replace" ||
+							toolUse.name === "edit_file" ||
+							toolUse.name === "insert_content"
+						) {
+							editedPaths.add(rawPath)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	const supersededToolUseIds = new Set<string>()
+	const latestReadByPath = new Map<string, string>()
+
+	for (let i = readCalls.length - 1; i >= 0; i--) {
+		const call = readCalls[i]
+		if (editedPaths.has(call.path) || latestReadByPath.has(call.path)) {
+			supersededToolUseIds.add(call.id)
+		}
+		if (!latestReadByPath.has(call.path)) {
+			latestReadByPath.set(call.path, call.id)
+		}
+	}
+
 	return sanitizedMessages.map((msg, index) => {
 		// Only prune messages that precede the active working memory window
 		if (index >= cutoffIndex || msg.role !== "user" || !Array.isArray(msg.content)) {
@@ -186,12 +241,59 @@ export function pruneHistoricalToolResults(
 				}
 			}
 
-			// Never prune results containing images or small text
-			if (hasImages || textContent.length <= maxToolResultChars) {
+			// If historical screenshot pruning is disabled, never prune results containing images
+			if (hasImages && !pruneHistoricalScreenshots) {
+				return block
+			}
+
+			// If historical screenshot pruning is enabled, fold heavy base64 image blocks in older turns
+			if (hasImages && pruneHistoricalScreenshots) {
+				didModify = true
+				const toolMeta = toolUseMap.get(toolResult.tool_use_id)
+				const toolName = toolMeta?.name || "browser"
+				const placeholder = `[Historical ${toolName} screenshot from earlier turn folded to conserve context. Latest screenshot available in recent turns.]`
+
+				if (Array.isArray(toolResult.content)) {
+					const folded = toolResult.content.map((part) => {
+						if (part.type === "image") {
+							return {
+								type: "text" as const,
+								text: placeholder,
+							}
+						}
+						return part
+					})
+					return {
+						...toolResult,
+						content: folded,
+					}
+				}
+
+				return {
+					...toolResult,
+					content: placeholder,
+				}
+			}
+
+			const isSuperseded = supersededToolUseIds.has(toolResult.tool_use_id)
+
+			// If not superseded, leave small results untouched
+			if (!isSuperseded && textContent.length <= maxToolResultChars) {
 				return block
 			}
 
 			didModify = true
+
+			if (isSuperseded) {
+				const toolMeta = toolUseMap.get(toolResult.tool_use_id)
+				const pathDisplay = toolMeta?.path ? ` for '${toolMeta.path}'` : ""
+				const foldedContent = `[File content${pathDisplay} read previously; superseded by subsequent edit or re-read in conversation]`
+				return {
+					...toolResult,
+					content: foldedContent,
+				}
+			}
+
 			const originalCharCount = textContent.length
 			const lines = textContent.split("\n")
 			const originalLineCount = lines.length

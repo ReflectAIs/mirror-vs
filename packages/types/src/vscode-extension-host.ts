@@ -338,7 +338,7 @@ export interface FileEditRecord {
  * - `completed`: Task has completed successfully
  * - `error`: Task encountered an error
  */
-export type TabStatus = "streaming" | "interactive" | "idle" | "completed" | "error"
+export type TabStatus = "streaming" | "interactive" | "idle" | "completed" | "error" | "waiting_for_callback"
 
 /**
  * Represents one tab in the multi-tab interface.
@@ -449,6 +449,8 @@ export type ExtensionState = Pick<
 	| "comfyCloudApiToken"
 	| "atlasCloudApiToken"
 	| "settingsMode"
+	| "condenseProvider"
+	| "condenseModelId"
 > & {
 	lockApiConfigAcrossModes?: boolean
 	version: string
@@ -487,7 +489,7 @@ export type ExtensionState = Pick<
 	toolRequirements?: Record<string, boolean> // Map of tool names to their requirements (e.g. {"apply_diff": true})
 
 	cwd?: string // Current working directory
-	renderContext: "sidebar" | "editor"
+	renderContext: "sidebar" | "editor" | "settings"
 	settingsImportedAt?: number
 	historyPreviewCollapsed?: boolean
 
@@ -529,6 +531,8 @@ export type ExtensionState = Pick<
 	sessionNotes?: string
 	activeTerminalCount: number
 	activeTerminals: TerminalInfo[]
+	isWaitingForCallback?: boolean
+	waitingForCallbackCommand?: string
 	imageAutoSetupRunning?: boolean
 	imageAutoSetupStatus?: { step: string; message?: string; progress?: number } | null
 }
@@ -667,6 +671,9 @@ export interface WebviewMessage {
 		| "focusPanelRequest"
 		| "openExternal"
 		| "switchTab"
+		| "openSettingsInTab"
+		| "openHistoryInSidebar"
+		| "closePanel"
 		// Multi-tab messages
 		| "switchTaskTab" // Switch to a specific task's tab
 		| "closeTaskTab" // Close a task tab (frontend has already confirmed)
@@ -777,6 +784,7 @@ export interface WebviewMessage {
 	taskId?: string
 	editedMessageContent?: string
 	tab?: "settings" | "history" | "mcp" | "modes" | "chat" | "brain" | "analytics"
+	targetSection?: string
 	disabled?: boolean
 	context?: string
 	dataUri?: string

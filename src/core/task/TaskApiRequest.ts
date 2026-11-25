@@ -30,7 +30,7 @@ import { buildNativeToolsArrayWithRestrictions } from "./build-tools"
 import { manageContext, willManageContext } from "../context-management"
 import { checkContextWindowExceededError } from "../context/context-management/context-error-handling"
 import { getEnvironmentDetails } from "../environment/getEnvironmentDetails"
-import { getMessagesSinceLastSummary, getEffectiveApiHistory } from "../condense"
+import { getMessagesSinceLastSummary, getEffectiveApiHistory, getCondenseApiHandler } from "../condense"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { pruneHistoricalToolResults } from "./pruneHistoricalToolResults"
 import { defaultModeSlug } from "../../shared/modes"
@@ -571,12 +571,13 @@ export class TaskApiRequest {
 							: undefined
 
 					try {
+						const condenseApiHandler = await getCondenseApiHandler(this.task, state)
 						const truncateResult = await manageContext({
 							messages: this.task.apiConversationHistory,
 							totalTokens: contextTokens,
 							maxTokens,
 							contextWindow,
-							apiHandler: this.task.api,
+							apiHandler: condenseApiHandler,
 							autoCondenseContext,
 							autoCondenseContextPercent,
 							systemPrompt,
@@ -778,7 +779,9 @@ export class TaskApiRequest {
 		// After the first chunk, the gate is released and streaming continues
 		// fully in parallel (Anthropic permits concurrent active streams; it
 		// only rejects the simultaneous start burst).
-		const rateLimitSeconds = this.task.apiConfiguration?.rateLimitSeconds ?? 0
+		const configuredRateLimit = this.task.apiConfiguration?.rateLimitSeconds ?? 0
+		const rateLimitSeconds =
+			this.task.apiConfiguration?.apiProvider === "relace" && configuredRateLimit <= 0 ? 2 : configuredRateLimit
 		let didShowGateWait = false
 		const releaseGlobalGate = await Task.acquireGlobalRequestGate(rateLimitSeconds, async (secondsRemaining) => {
 			didShowGateWait = true
@@ -952,7 +955,7 @@ export class TaskApiRequest {
 				rateLimitDelay = Math.ceil(Math.min(rateLimit, Math.max(0, rateLimit * 1000 - elapsed) / 1000))
 			}
 
-			// Prefer RetryInfo on 429 if present
+			// Prefer RetryInfo or standard Retry-After header on 429
 			if (error?.status === 429) {
 				const retryInfo = error?.errorDetails?.find(
 					(d: any) => d["@type"] === "type.googleapis.com/google.rpc.RetryInfo",
@@ -960,6 +963,16 @@ export class TaskApiRequest {
 				const match = retryInfo?.retryDelay?.match?.(/^(\d+)s$/)
 				if (match) {
 					exponentialDelay = Number(match[1]) + 1
+				} else {
+					const retryAfterHeader =
+						error?.headers?.get?.("retry-after") ??
+						error?.headers?.["retry-after"] ??
+						error?.response?.headers?.["retry-after"]
+					const retryAfterSec = retryAfterHeader ? Number(retryAfterHeader) : NaN
+					exponentialDelay = Math.max(
+						exponentialDelay,
+						Number.isFinite(retryAfterSec) && retryAfterSec > 0 ? Math.ceil(retryAfterSec) + 1 : 5,
+					)
 				}
 			}
 

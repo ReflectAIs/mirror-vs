@@ -112,6 +112,7 @@ import {
 import { processUserContentMentions } from "../mentions/processUserContentMentions"
 import { getMessagesSinceLastSummary, summarizeConversation, getEffectiveApiHistory } from "../condense"
 import { MessageQueueService } from "../message-queue/MessageQueueService"
+import { saveQueuedMessages } from "../task-persistence/queuedMessages"
 import { AutoApprovalHandler } from "../auto-approval"
 import { MessageManager } from "../message-manager"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
@@ -450,6 +451,43 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	/** Whether the task is currently blocked waiting for an ask() response. */
 	public isWaitingOnAsk: boolean = false
 
+	/** Whether this task is currently waiting for a background callback (e.g. terminal process completion). */
+	public _isWaitingForCallback: boolean = false
+	public _waitingForCallbackCommand?: string
+
+	public get isWaitingForCallback(): boolean {
+		if (this._isWaitingForCallback) return true
+		if (
+			this.isLoopActive ||
+			this.isStreaming ||
+			this.isWaitingOnAsk ||
+			this.state === TaskState.Completed ||
+			this.state === TaskState.Error ||
+			this.state === TaskState.Aborted
+		) {
+			return false
+		}
+		return Boolean(
+			this.terminalProcess !== undefined || TerminalRegistry.getTerminals(true, this.taskId).length > 0,
+		)
+	}
+
+	public set isWaitingForCallback(val: boolean) {
+		this._isWaitingForCallback = val
+	}
+
+	public get waitingForCallbackCommand(): string | undefined {
+		if (this._waitingForCallbackCommand) {
+			return this._waitingForCallbackCommand
+		}
+		const busyTerminal = TerminalRegistry.getTerminals(true, this.taskId)[0]
+		return busyTerminal?.getLastCommand()
+	}
+
+	public set waitingForCallbackCommand(cmd: string | undefined) {
+		this._waitingForCallbackCommand = cmd
+	}
+
 	// Tool Use
 	consecutiveMistakeCount: number = 0
 	consecutiveMistakeLimit: number
@@ -662,6 +700,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		this.messageQueueStateChangedHandler = () => {
 			this.emit(MirrorVSEventName.TaskUserMessage, this.taskId)
 			this.emit(MirrorVSEventName.QueuedMessagesUpdated, this.taskId, this.messageQueueService.messages)
+			saveQueuedMessages({
+				messages: this.messageQueueService.messages,
+				taskId: this.taskId,
+				globalStoragePath: this.globalStoragePath,
+			}).catch(() => {})
 			this.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
 
 			// Auto-drain: if a queued message arrives while the task is
@@ -1123,9 +1166,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 		// Terminal callbacks must never answer interactive asks as user messages,
 		// but should supersede any non-interactive command_output ask.
+		// Find the most recent ask message to accurately identify the pending ask,
+		// because intermediate say() messages (e.g. streaming command_output) may have been appended
+		// after the ask() was initiated.
+		const lastAskMessage = [...this.mirrorMessages].reverse().find((m) => m.type === "ask")
 		const isCommandOutputAsk =
 			this.taskAsk?.ask === "command_output" ||
-			(this.isWaitingOnAsk && this.mirrorMessages.at(-1)?.ask === "command_output")
+			(this.isWaitingOnAsk &&
+				(lastAskMessage?.ask === "command_output" || this.mirrorMessages.at(-1)?.ask === "command_output"))
 
 		if (isCommandOutputAsk && sayType === "terminal_callback") {
 			this.supersedePendingAsk()
@@ -1141,6 +1189,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		if (isInteractiveAskWaiting && sayType === "user_feedback") {
 			this.userInteractionManager.handleWebviewAskResponse("messageResponse", text, images)
 		}
+
+		// If the user sends a steering message or a terminal callback completes, allow the loop to start/continue.
+		this.abort = false
 
 		await this.say(sayType as any, text, images)
 

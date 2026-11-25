@@ -1,7 +1,18 @@
 # 📊 Sandbox Test Report: simple_edit
 
 **Model**: deepseek/deepseek-v4-flash-0731
+**Benchmark Grade**: **SOTA (A+)** (Score: 90/100)
 **Status**: ✅ Completed
+
+## 🏆 Competitive SOTA Benchmark
+
+| Metric             | Value         | Target (SOTA) |
+| ------------------ | ------------- | ------------- |
+| Benchmark Grade    | **SOTA (A+)** | SOTA (A+)     |
+| Efficiency Score   | 90 / 100      | > 85          |
+| Cache Hit Rate     | 0.0%          | > 80%         |
+| Cache Cost Savings | 0.0%          | > 60%         |
+| Redundant Reads    | 0             | 0             |
 
 ## Turn Efficiency
 
@@ -11,16 +22,17 @@
 | Wasted Turns        | 0     |
 | Turns to Completion | 2     |
 
-## Token Usage
+## Token & Cache Economics
 
-| Metric                    | Value    |
-| ------------------------- | -------- |
-| Total Input Tokens        | 3,357    |
-| Total Output Tokens       | 175      |
-| Avg Input/Turn            | 1,679    |
-| Avg Output/Turn           | 88       |
-| Token Efficiency (out/in) | 0.052    |
-| Estimated Cost            | $0.00039 |
+| Metric                         | Value                 |
+| ------------------------------ | --------------------- |
+| Total Input Tokens             | 3,473                 |
+| Cached Input Tokens            | 0 (0.0%)              |
+| Total Output Tokens            | 175                   |
+| Avg Input/Turn                 | 1,737                 |
+| Avg Output/Turn                | 88                    |
+| Token Efficiency (out/in)      | 0.05                  |
+| Net Cost (with Cache Discount) | $0.00054 (0.0% saved) |
 
 ## Tool Usage
 
@@ -44,8 +56,8 @@
 | ------------- | ----- |
 | Total Latency | 3.2s  |
 | Avg per Turn  | 1.6s  |
-| Fastest Turn  | 1.2s  |
-| Slowest Turn  | 1.9s  |
+| Fastest Turn  | 1.5s  |
+| Slowest Turn  | 1.6s  |
 
 ## Reasoning
 
@@ -56,5 +68,6 @@
 
 ## Behavioral Signals
 
+- 🏆 SOTA Benchmark Grade: SOTA (A+) (90/100)
 - ✅ Excellent turn efficiency — completed in 2 turn(s)
 - 🧠 No reasoning detected — model may not be using thinking mode

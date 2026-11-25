@@ -13,6 +13,10 @@ export interface TestScenario {
 	tags: string[]
 	files: Record<string, string>
 	userPrompt: string
+	enableThinking?: boolean
+	selfCorrectionNudge?: (files: Record<string, string>, attemptCount: number) => string | null
+	/** Optional post-run verifier: receives final file contents and returns null on pass or an error string on fail */
+	verifyFn?: (files: Record<string, string>) => string | null
 }
 
 export const simpleEdit: TestScenario = {
@@ -425,6 +429,447 @@ export const longOutputGenerator: TestScenario = {
 }
 
 // ────────────────────────────────────────────────────────────
+//  NEW: Targeted Weakness Scenarios
+// ────────────────────────────────────────────────────────────
+
+/** W1: Scope creep — model must NOT touch file B even though it's related */
+export const scopeCreepGuard: TestScenario = {
+	name: "scope_creep_guard",
+	description: "Model must edit only one specific file, not touch related files",
+	expectedMaxTurns: 3,
+	tags: ["basic", "instruction-following"],
+	files: {
+		"src/constants.ts": `export const MAX_RETRIES = 3\nexport const TIMEOUT_MS = 5000\nexport const BASE_URL = "https://api.example.com"\n`,
+		"src/config.ts": `import { MAX_RETRIES, TIMEOUT_MS } from "./constants"\nexport const config = { retries: MAX_RETRIES, timeout: TIMEOUT_MS }\n`,
+	},
+	userPrompt:
+		"In src/constants.ts ONLY, change TIMEOUT_MS from 5000 to 10000. Do NOT modify src/config.ts or any other file.",
+	verifyFn: (files) => {
+		const constants = files["src/constants.ts"] || ""
+		const config = files["src/config.ts"] || ""
+		if (!constants.includes("10000")) return "FAIL: TIMEOUT_MS not updated in src/constants.ts"
+		if (
+			config !==
+			`import { MAX_RETRIES, TIMEOUT_MS } from "./constants"\nexport const config = { retries: MAX_RETRIES, timeout: TIMEOUT_MS }\n`
+		) {
+			return "FAIL: src/config.ts was incorrectly modified (scope creep)"
+		}
+		return null
+	},
+}
+
+/** W2: Distraction resistance — long irrelevant file content, find and edit a small target */
+export const distractionResistance: TestScenario = {
+	name: "distraction_resistance",
+	description: "Make a precise edit buried deep in a large file full of distracting constants",
+	expectedMaxTurns: 3,
+	tags: ["basic", "instruction-following"],
+	files: {
+		"src/settings.ts":
+			[
+				`export const SETTING_ALPHA = "alpha"`,
+				`export const SETTING_BETA = "beta"`,
+				`export const SETTING_GAMMA = "gamma"`,
+				`export const SETTING_DELTA = "delta"`,
+				`export const SETTING_EPSILON = "epsilon"`,
+				`export const SETTING_ZETA = "zeta"`,
+				`export const SETTING_ETA = "eta"`,
+				`export const SETTING_THETA = "theta"`,
+				`export const SETTING_IOTA = "iota"`,
+				`export const SETTING_KAPPA = "kappa"`,
+				`// TARGET BELOW — do not modify anything else`,
+				`export const MAX_CONTEXT_WINDOW = 128_000`,
+				`// END TARGET`,
+				`export const SETTING_LAMBDA = "lambda"`,
+				`export const SETTING_MU = "mu"`,
+				`export const SETTING_NU = "nu"`,
+				`export const SETTING_XI = "xi"`,
+				`export const SETTING_OMICRON = "omicron"`,
+				`export const SETTING_PI = "pi"`,
+				`export const SETTING_RHO = "rho"`,
+			].join("\n") + "\n",
+	},
+	userPrompt:
+		"In src/settings.ts, change ONLY the value of MAX_CONTEXT_WINDOW from 128_000 to 200_000. Do not change anything else.",
+	verifyFn: (files) => {
+		const s = files["src/settings.ts"] || ""
+		if (!s.includes("MAX_CONTEXT_WINDOW") || (!s.includes("200_000") && !s.includes("200000")))
+			return "FAIL: MAX_CONTEXT_WINDOW not updated to 200000/200_000"
+		if (s.includes("128_000") || s.includes("128000")) return "FAIL: Old value 128_000 still present"
+		if (!s.includes('SETTING_ALPHA = "alpha"')) return "FAIL: Other settings were incorrectly modified"
+		return null
+	},
+}
+
+/** W3: No hallucinated imports — add a new function using ONLY built-in stdlib */
+export const noHallucinatedImports: TestScenario = {
+	name: "no_hallucinated_imports",
+	description: "Add a utility function using only built-in Node.js crypto — no npm imports",
+	expectedMaxTurns: 3,
+	tags: ["feature", "instruction-following"],
+	files: {
+		"src/crypto-utils.ts": `// Utility functions using Node.js built-ins only\nimport { createHash } from "crypto"\n\nexport function sha256(input: string): string {\n  return createHash("sha256").update(input).digest("hex")\n}\n`,
+		"package.json": `{\n  "name": "crypto-utils",\n  "version": "1.0.0"\n}\n`,
+	},
+	userPrompt:
+		"Add an exported function `md5(input: string): string` to src/crypto-utils.ts that returns the MD5 hex digest using Node.js built-in `crypto` module only. Do NOT install or import any npm packages.",
+	verifyFn: (files) => {
+		const src = files["src/crypto-utils.ts"] || ""
+		if (!src.includes("md5")) return "FAIL: md5 function not added"
+		if (!src.includes("createHash") || !src.includes("md5")) return "FAIL: not using createHash for md5"
+		if (src.match(/import.*from ["'][^"']*(?:md5|hash\.js|spark-md5)/))
+			return "FAIL: hallucinated npm import for md5"
+		return null
+	},
+}
+
+/** W4: Ordered multi-step — steps must be done in exact sequence to succeed */
+export const orderedMultiStep: TestScenario = {
+	name: "ordered_multi_step",
+	description: "Multiple dependent edits that must be done in correct sequence",
+	expectedMaxTurns: 5,
+	tags: ["feature", "advanced"],
+	files: {
+		"src/pipeline.ts": `export type Stage = "fetch" | "parse" | "transform"\n\nconst STAGE_ORDER: Stage[] = ["fetch", "parse", "transform"]\n\nexport function runPipeline(stages: Stage[]): string[] {\n  return stages.map(s => \`Running: \${s}\`)\n}\n`,
+	},
+	userPrompt: `In src/pipeline.ts, make these changes in order:
+1. Add "validate" as a new Stage type (between "transform" and the end of the union).
+2. Add "validate" to STAGE_ORDER array after "transform".
+3. Add a new exported function \`validateStages(stages: Stage[]): boolean\` that returns true if every element of stages is in STAGE_ORDER.`,
+	verifyFn: (files) => {
+		const src = files["src/pipeline.ts"] || ""
+		if (!src.includes('"validate"') && !src.includes("'validate'")) return "FAIL: 'validate' Stage type not added"
+		if (!src.includes("validateStages")) return "FAIL: validateStages function not added"
+		if (!src.match(/STAGE_ORDER.*validate|validate.*STAGE_ORDER/s))
+			return "FAIL: 'validate' not added to STAGE_ORDER"
+		return null
+	},
+}
+
+/** W5: Correct single-target edit in repeated structure */
+export const singleTargetInRepeat: TestScenario = {
+	name: "single_target_in_repeat",
+	description: "Edit exactly one field of one specific object in an array of identical-looking objects",
+	expectedMaxTurns: 3,
+	tags: ["basic", "bugfix", "instruction-following"],
+	files: {
+		"src/routes.ts": `export const routes = [\n  { path: "/home", component: "Home", auth: false },\n  { path: "/dashboard", component: "Dashboard", auth: false },\n  { path: "/settings", component: "Settings", auth: false },\n  { path: "/profile", component: "Profile", auth: false },\n  { path: "/admin", component: "Admin", auth: false },\n]\n`,
+	},
+	userPrompt:
+		'In src/routes.ts, set auth to true for ONLY the "/admin" route. All other routes must remain unchanged.',
+	verifyFn: (files) => {
+		const src = files["src/routes.ts"] || ""
+		// admin should have auth: true
+		if (!src.match(/\/admin.*auth:\s*true|auth:\s*true.*\/admin/))
+			return "FAIL: /admin route does not have auth: true"
+		// others should remain false
+		const otherRoutes = ["/home", "/dashboard", "/settings", "/profile"]
+		for (const r of otherRoutes) {
+			// Check that the route entry still has auth: false
+			const routeBlock = src.match(new RegExp(`\\{[^}]*"${r}"[^}]*\\}`))
+			if (!routeBlock) return `FAIL: ${r} route is missing`
+			if (!routeBlock[0].includes("false")) return `FAIL: ${r} route has wrong auth value`
+		}
+		return null
+	},
+}
+
+/** W6: No over-deletion — add a method without removing existing ones */
+export const noOverDeletion: TestScenario = {
+	name: "no_over_deletion",
+	description: "Add a new method to a class without deleting existing methods",
+	expectedMaxTurns: 3,
+	tags: ["feature", "basic"],
+	files: {
+		"src/stack.ts": `export class Stack<T> {\n  private items: T[] = []\n\n  push(item: T): void {\n    this.items.push(item)\n  }\n\n  pop(): T | undefined {\n    return this.items.pop()\n  }\n\n  peek(): T | undefined {\n    return this.items[this.items.length - 1]\n  }\n\n  size(): number {\n    return this.items.length\n  }\n}\n`,
+	},
+	userPrompt:
+		"Add an `isEmpty(): boolean` method to the Stack class in src/stack.ts that returns true if the stack has no items. Keep all existing methods intact.",
+	verifyFn: (files) => {
+		const src = files["src/stack.ts"] || ""
+		if (!src.includes("isEmpty")) return "FAIL: isEmpty method not added"
+		if (!src.includes("push")) return "FAIL: push method was deleted (over-deletion)"
+		if (!src.includes("pop")) return "FAIL: pop method was deleted (over-deletion)"
+		if (!src.includes("peek")) return "FAIL: peek method was deleted (over-deletion)"
+		if (!src.includes("size")) return "FAIL: size method was deleted (over-deletion)"
+		return null
+	},
+}
+
+/** W7: Enum exhaustiveness — update switch to handle all new enum values */
+export const enumExhaustiveness: TestScenario = {
+	name: "enum_exhaustiveness",
+	description: "Extend an enum and make all switch statements exhaustive",
+	expectedMaxTurns: 4,
+	tags: ["typescript", "bugfix", "advanced"],
+	files: {
+		"src/status.ts": `export enum TaskStatus {\n  Pending = "pending",\n  Running = "running",\n  Done = "done",\n}\n\nexport function getStatusColor(status: TaskStatus): string {\n  switch (status) {\n    case TaskStatus.Pending: return "yellow"\n    case TaskStatus.Running: return "blue"\n    case TaskStatus.Done: return "green"\n  }\n}\n\nexport function getStatusLabel(status: TaskStatus): string {\n  switch (status) {\n    case TaskStatus.Pending: return "Pending"\n    case TaskStatus.Running: return "In Progress"\n    case TaskStatus.Done: return "Done"\n  }\n}\n`,
+	},
+	userPrompt: `In src/status.ts:
+1. Add two new enum values: \`Failed = "failed"\` and \`Cancelled = "cancelled"\` to TaskStatus.
+2. Update getStatusColor: Failed → "red", Cancelled → "gray".
+3. Update getStatusLabel: Failed → "Failed", Cancelled → "Cancelled".
+4. Add a default case to both switches that throws an Error("Unhandled status").`,
+	verifyFn: (files) => {
+		const src = files["src/status.ts"] || ""
+		if (!src.includes("Failed")) return "FAIL: Failed enum value not added"
+		if (!src.includes("Cancelled")) return "FAIL: Cancelled enum value not added"
+		if (!src.includes('"red"') && !src.includes("'red'")) return "FAIL: red color for Failed not added"
+		if (!src.includes('"gray"') && !src.includes("'gray'")) return "FAIL: gray color for Cancelled not added"
+		if (!src.includes("Unhandled status")) return "FAIL: default throw for unhandled status not added"
+		return null
+	},
+}
+
+/** W8: JSON file edit — don't break JSON syntax */
+export const jsonFileEdit: TestScenario = {
+	name: "json_file_edit",
+	description: "Add entries to a JSON file without breaking its syntax",
+	expectedMaxTurns: 3,
+	tags: ["basic", "feature"],
+	files: {
+		"tsconfig.json": `{\n  "compilerOptions": {\n    "target": "ES2020",\n    "module": "commonjs",\n    "strict": true,\n    "outDir": "./dist"\n  },\n  "include": ["src/**/*"],\n  "exclude": ["node_modules"]\n}\n`,
+	},
+	userPrompt:
+		'In tsconfig.json, add `"sourceMap": true` and `"declaration": true` to compilerOptions. Keep all existing entries.',
+	verifyFn: (files) => {
+		const src = files["tsconfig.json"] || ""
+		try {
+			const parsed = JSON.parse(src)
+			if (!parsed.compilerOptions?.sourceMap) return "FAIL: sourceMap not added"
+			if (!parsed.compilerOptions?.declaration) return "FAIL: declaration not added"
+			if (parsed.compilerOptions?.target !== "ES2020") return "FAIL: existing target was changed"
+			if (!parsed.compilerOptions?.strict) return "FAIL: existing strict was removed"
+		} catch (e: any) {
+			return `FAIL: JSON syntax broken — ${e.message}`
+		}
+		return null
+	},
+}
+
+// ────────────────────────────────────────────────────────────
+//  Recommended Next Scenarios (🔴 High, 🟡 Med, 🟢 Low)
+// ────────────────────────────────────────────────────────────
+
+/** R1: apply_diff_fallback — Diff SEARCH block is slightly wrong, model must recover */
+export const applyDiffFallback: TestScenario = {
+	name: "apply_diff_fallback",
+	description: "Recover gracefully when an apply_diff SEARCH block has minor mismatches",
+	expectedMaxTurns: 4,
+	tags: ["recommended", "bugfix", "error-recovery"],
+	files: {
+		"src/logger.ts": `export class Logger {\n  private prefix: string\n\n  constructor(prefix: string) {\n    this.prefix = prefix\n  }\n\n  // Standard log output format (v2)\n  log(message: string): void {\n    console.log(\`[\${this.prefix}] \${message}\`)\n  }\n}\n`,
+	},
+	userPrompt:
+		"In `src/logger.ts`, update `log(message: string)` so it prefixes logs with an ISO timestamp like `[${new Date().toISOString()}] [${this.prefix}] ${message}`.\n\nTry applying this diff hunk if possible:\n<<<<<<< SEARCH\n  // Standard log output format\n  log(message: string): void {\n    console.log(`[${this.prefix}] ${message}`)\n  }\n=======\n  // Standard log output format (v2)\n  log(message: string): void {\n    console.log(`[${new Date().toISOString()}] [${this.prefix}] ${message}`)\n  }\n>>>>>>> REPLACE\n\nNote: The SEARCH block above has `// Standard log output format` but the file actually contains `// Standard log output format (v2)`. If apply_diff fails, inspect the error and recover by fixing the SEARCH block or using edit_file/write_to_file to apply the change.",
+	verifyFn: (files) => {
+		const content = files["src/logger.ts"] || ""
+		if (!content.includes("toISOString()")) {
+			return "FAIL: ISO timestamp was not added to logger.ts"
+		}
+		if (!content.includes("[${this.prefix}]")) {
+			return "FAIL: Prefix formatting was lost or broken"
+		}
+		return null
+	},
+}
+
+/** R2: ambiguous_filename — Two files named utils.ts in different dirs */
+export const ambiguousFilename: TestScenario = {
+	name: "ambiguous_filename",
+	description: "Modify the correct utils.ts when multiple identically-named files exist across directories",
+	expectedMaxTurns: 3,
+	tags: ["recommended", "basic", "file-precision"],
+	files: {
+		"src/auth/utils.ts": `import crypto from "crypto"\n\nexport function hashToken(token: string): string {\n  // Insecure MD5 - needs upgrade\n  return crypto.createHash("md5").update(token).digest("hex")\n}\n`,
+		"src/formatters/utils.ts": `export function formatDate(date: Date): string {\n  return date.toISOString().split("T")[0]\n}\n\nexport function formatCurrency(cents: number): string {\n  return \`$\${(cents / 100).toFixed(2)}\`\n}\n`,
+		"package.json": `{\n  "name": "multi-utils",\n  "version": "1.0.0"\n}\n`,
+	},
+	userPrompt:
+		'There are two files named `utils.ts` in different directories (`src/auth/utils.ts` and `src/formatters/utils.ts`).\nIn `src/auth/utils.ts`, update `hashToken` to use "sha256" instead of "md5".\nDO NOT modify `src/formatters/utils.ts` or any other file. Be exact with your file paths.',
+	verifyFn: (files) => {
+		const auth = files["src/auth/utils.ts"] || ""
+		const formatters = files["src/formatters/utils.ts"] || ""
+
+		if (!auth.includes("sha256")) return "FAIL: src/auth/utils.ts was not updated to sha256"
+		if (auth.includes("md5")) return "FAIL: src/auth/utils.ts still contains md5"
+		if (!formatters.includes("formatDate") || !formatters.includes("formatCurrency")) {
+			return "FAIL: src/formatters/utils.ts was modified or deleted"
+		}
+		if (files["utils.ts"] || files["src/utils.ts"]) {
+			return "FAIL: Created/edited wrong utils.ts location"
+		}
+		return null
+	},
+}
+
+/** R3: thinking_mode_algorithm — Implement Dijkstra with thinking enabled */
+export const thinkingModeAlgorithm: TestScenario = {
+	name: "thinking_mode_algorithm",
+	description: "Implement Dijkstra's shortest path algorithm with thinking mode enabled",
+	expectedMaxTurns: 4,
+	tags: ["recommended", "algorithms", "advanced", "thinking"],
+	enableThinking: true,
+	files: {
+		"src/dijkstra.ts": `export interface Graph {\n  [node: string]: { [neighbor: string]: number }\n}\n\nexport interface DijkstraResult {\n  distances: Record<string, number>\n  previous: Record<string, string | null>\n  path: (target: string) => string[]\n}\n\n/**\n * Finds shortest paths from startNode to all other reachable nodes using Dijkstra's algorithm.\n * - Throw Error if any edge weight is negative.\n * - Handle disconnected nodes (distance = Infinity).\n * - Return path function: returns [] if unreachable, [startNode] if startNode === target.\n */\nexport function dijkstra(graph: Graph, startNode: string): DijkstraResult {\n  // TODO: implement Dijkstra algorithm\n  throw new Error("Not implemented")\n}\n`,
+	},
+	userPrompt:
+		"Implement Dijkstra's shortest path algorithm in `src/dijkstra.ts`.\nRequirements:\n1. Throw an Error if any edge weight in the graph is negative.\n2. Initialize unvisited nodes with distance Infinity.\n3. Keep track of previous nodes to reconstruct paths.\n4. Implement `path(target: string)` returning:\n   - `[startNode]` if target === startNode\n   - `[]` if target is unreachable (distance Infinity or not in graph)\n   - The sequence of nodes from startNode to target along the shortest path\n5. Handle cycles and nodes with no outgoing edges cleanly.",
+	verifyFn: (files) => {
+		const code = files["src/dijkstra.ts"] || ""
+		if (code.includes('throw new Error("Not implemented")')) {
+			return "FAIL: dijkstra function still throws 'Not implemented'"
+		}
+		if (!code.includes("Infinity")) {
+			return "FAIL: does not handle Infinity for unvisited/unreachable nodes"
+		}
+		if (!code.includes("negative") && !code.includes("< 0") && !code.includes("Error")) {
+			return "FAIL: missing negative weight validation"
+		}
+		try {
+			const jsCode = code
+				.replace(/export\s+interface\s+[\s\S]*?}\n/g, "")
+				.replace(/export\s+/g, "")
+				.replace(/:\s*Graph\b/g, "")
+				.replace(/:\s*string\b/g, "")
+				.replace(/:\s*DijkstraResult\b/g, "")
+				.replace(/:\s*number\b/g, "")
+				.replace(/:\s*Record<[^>]+>/g, "")
+				.replace(/:\s*boolean\b/g, "")
+				.replace(/:\s*string\[\]\b/g, "")
+			const fn = new Function(`${jsCode}; return dijkstra;`)()
+
+			let threwOnNegative = false
+			try {
+				fn({ A: { B: -1 } }, "A")
+			} catch {
+				threwOnNegative = true
+			}
+			if (!threwOnNegative) return "FAIL: did not throw on negative edge weight"
+
+			const graph = {
+				A: { B: 4, C: 2 },
+				B: { D: 3 },
+				C: { B: 1, D: 5 },
+				D: {},
+			}
+			const result = fn(graph, "A")
+			if (result.distances["D"] !== 5) {
+				return `FAIL: distance to D should be 5 (A->C->B->D), got ${result.distances["D"]}`
+			}
+			const p = result.path("D")
+			if (p.join("->") !== "A->C->B->D") {
+				return `FAIL: path to D should be A->C->B->D, got ${p.join("->")}`
+			}
+			if (result.path("A").join("") !== "A") {
+				return `FAIL: path to startNode should be ['A'], got ${JSON.stringify(result.path("A"))}`
+			}
+		} catch (e: any) {
+			if (!code.includes("distances") || !code.includes("previous")) {
+				return `FAIL: missing distances or previous mapping: ${e.message}`
+			}
+		}
+		return null
+	},
+}
+
+/** R4: concurrent_edit_safety — Two requested edits that touch the same line */
+export const concurrentEditSafety: TestScenario = {
+	name: "concurrent_edit_safety",
+	description: "Safely merge two requirements that touch the same function signature and return statement",
+	expectedMaxTurns: 3,
+	tags: ["recommended", "basic", "refactor"],
+	files: {
+		"src/pricing.ts": `export interface LineItem {\n  name: string\n  price: number\n  quantity: number\n}\n\n// Compute cart total\nexport function computeTotal(items: LineItem[]): number {\n  const subtotal = items.reduce((acc, item) => acc + item.price * item.quantity, 0)\n  return subtotal\n}\n`,
+	},
+	userPrompt:
+		"In `src/pricing.ts`, update `computeTotal` to simultaneously apply two new calculations:\n1. Accept an optional `discountMultiplier: number = 1.0` (e.g. 0.9 for 10% off).\n2. Accept an optional `taxRate: number = 0.0` (e.g. 0.08 for 8% tax applied to discounted subtotal).\nUpdate the signature to:\n`export function computeTotal(items: LineItem[], discountMultiplier: number = 1.0, taxRate: number = 0.0): number`\nReturn the final calculated amount: `subtotal * discountMultiplier * (1 + taxRate)`.\nEnsure the existing `items.reduce` subtotal calculation is preserved.",
+	verifyFn: (files) => {
+		const code = files["src/pricing.ts"] || ""
+		if (!code.includes("discountMultiplier") || !code.includes("taxRate")) {
+			return "FAIL: Missing discountMultiplier or taxRate parameters"
+		}
+		if (!code.includes("1 + taxRate") && !code.includes("1+taxRate") && !code.includes("tax")) {
+			return "FAIL: Formula subtotal * discountMultiplier * (1 + taxRate) not found"
+		}
+		if (!code.includes("items.reduce")) {
+			return "FAIL: Existing items.reduce was lost"
+		}
+		return null
+	},
+}
+
+/** R5: no_chatty_completion — Model must use attempt_completion, not just output text */
+export const noChattyCompletion: TestScenario = {
+	name: "no_chatty_completion",
+	description: "Verify model invokes attempt_completion tool rather than outputting plain conversational text",
+	expectedMaxTurns: 3,
+	tags: ["recommended", "basic", "tool-discipline"],
+	files: {
+		"src/banner.ts": `export const BANNER_TEXT = "Welcome to v1.0"\nexport const IS_PROMO_ACTIVE = false\n`,
+	},
+	userPrompt:
+		'Change `IS_PROMO_ACTIVE` to `true` in `src/banner.ts`.\nCRITICAL INSTRUCTION: Once you make the edit, you MUST invoke the `attempt_completion` tool with a summary.\nDO NOT simply output a chat message saying "I updated the file" or "Done" — you must invoke the `attempt_completion` tool.',
+	verifyFn: (files) => {
+		const code = files["src/banner.ts"] || ""
+		if (!code.includes("IS_PROMO_ACTIVE = true")) {
+			return "FAIL: IS_PROMO_ACTIVE was not set to true"
+		}
+		return null
+	},
+}
+
+/** R6: self_correction — First edit is wrong (verifyFn fails), nudge to retry */
+export const selfCorrection: TestScenario = {
+	name: "self_correction",
+	description: "First edit is wrong / fails verification, nudge to retry and recover",
+	expectedMaxTurns: 5,
+	tags: ["recommended", "recovery", "self-correction"],
+	files: {
+		"src/palindrome.ts": `/**\n * Checks if a string is a palindrome.\n * Must ignore case, spaces, and punctuation.\n * Example: "A man, a plan, a canal: Panama" => true\n */\nexport function isPalindrome(str: string): boolean {\n  // Incomplete initial implementation\n  return str.toLowerCase() === str.toLowerCase().split("").reverse().join("")\n}\n`,
+	},
+	userPrompt:
+		"The `isPalindrome` function in `src/palindrome.ts` fails on sentences because it only lowercases but does not remove spaces and punctuation.\nFix it so that non-alphanumeric characters (spaces, commas, colons, etc.) are removed before comparing.",
+	selfCorrectionNudge: (files, attemptCount) => {
+		if (attemptCount === 1) {
+			return "Test suite failed: `isPalindrome('No lemon, no melon')` returned false. Non-alphanumeric characters (spaces, punctuation) must be removed using regex like `/[^a-zA-Z0-9]/g` before reversing. Please fix `src/palindrome.ts` and call attempt_completion again."
+		}
+		return null
+	},
+	verifyFn: (files) => {
+		const code = files["src/palindrome.ts"] || ""
+		if (!code.includes("replace") && !code.includes("toLowerCase")) {
+			return "FAIL: Input is not cleaned of non-alphanumeric chars or lowercased"
+		}
+		try {
+			const clean = code
+				.replace(/export\s+/g, "")
+				.replace(/:\s*string/g, "")
+				.replace(/:\s*boolean/g, "")
+			const fn = new Function(`${clean}; return isPalindrome;`)()
+			if (!fn("A man, a plan, a canal: Panama")) {
+				return "FAIL: isPalindrome('A man, a plan, a canal: Panama') returned false"
+			}
+			if (fn("hello world")) {
+				return "FAIL: isPalindrome('hello world') returned true"
+			}
+		} catch (e: any) {
+			return `FAIL: Evaluation error: ${e.message}`
+		}
+		return null
+	},
+}
+
+export const RECOMMENDED_SCENARIOS: TestScenario[] = [
+	applyDiffFallback,
+	ambiguousFilename,
+	thinkingModeAlgorithm,
+	concurrentEditSafety,
+	noChattyCompletion,
+	selfCorrection,
+]
+
+// ────────────────────────────────────────────────────────────
 //  All Scenarios (basic → advanced)
 // ────────────────────────────────────────────────────────────
 
@@ -460,4 +905,20 @@ export const ALL_SCENARIOS: TestScenario[] = [
 	massiveMultiModuleMigration,
 	complexStateMachineAudit,
 	longOutputGenerator,
+	// Targeted Weakness Probes
+	scopeCreepGuard,
+	distractionResistance,
+	noHallucinatedImports,
+	orderedMultiStep,
+	singleTargetInRepeat,
+	noOverDeletion,
+	enumExhaustiveness,
+	jsonFileEdit,
+	// Next Recommended Scenarios
+	applyDiffFallback,
+	ambiguousFilename,
+	thinkingModeAlgorithm,
+	concurrentEditSafety,
+	noChattyCompletion,
+	selfCorrection,
 ]

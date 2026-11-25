@@ -176,6 +176,8 @@ export class StateManager {
 			allowedMaxCost,
 			autoCondenseContext,
 			autoCondenseContextPercent,
+			condenseProvider,
+			condenseModelId,
 			soundEnabled,
 			ttsEnabled,
 			ttsSpeed,
@@ -310,6 +312,8 @@ export class StateManager {
 				status = "interactive"
 			} else if (task.state === TaskState.Error || task.state === TaskState.Aborted) {
 				status = "error"
+			} else if (task.isWaitingForCallback) {
+				status = "waiting_for_callback"
 			} else if (task.isLoopActive && !isCompletionAsk) {
 				status = "streaming"
 			} else if (task.state === TaskState.Streaming) {
@@ -360,6 +364,8 @@ export class StateManager {
 			allowedMaxCost,
 			autoCondenseContext: autoCondenseContext ?? true,
 			autoCondenseContextPercent: autoCondenseContextPercent ?? 75,
+			condenseProvider,
+			condenseModelId,
 			uriScheme: vscode.env.uriScheme,
 			currentTaskId: currentTask?.taskId,
 			currentTaskItem: currentTask?.taskId ? this.provider.taskHistoryStore.get(currentTask.taskId) : undefined,
@@ -367,7 +373,11 @@ export class StateManager {
 			fileEdits: currentTask?.fileEdits || [],
 			currentTaskTodos: currentTask?.todoList || [],
 			messageQueue: currentTask?.messageQueueService?.messages,
-			taskHistory: this.provider.taskHistoryStore.getAll().filter((item: HistoryItem) => item.ts && item.task),
+			taskHistory: this.provider.taskHistoryStore
+				.getAll()
+				.filter(
+					(item: HistoryItem) => item.ts && item.task && !item.task.toLowerCase().includes("(no messages)"),
+				),
 			soundEnabled: soundEnabled ?? false,
 			ttsEnabled: ttsEnabled ?? false,
 			ttsSpeed: ttsSpeed ?? 1.0,
@@ -491,6 +501,8 @@ export class StateManager {
 					type: "ssh" as const,
 				})),
 			],
+			isWaitingForCallback: currentTask?.isWaitingForCallback ?? false,
+			waitingForCallbackCommand: currentTask?.waitingForCallbackCommand,
 			currentSessionId: activeSessionId || currentSessionId,
 			sessionNames: sessionNames ?? {},
 			taskNames: taskNames ?? {},
@@ -564,6 +576,8 @@ export class StateManager {
 			allowedMaxCost: stateValues.allowedMaxCost,
 			autoCondenseContext: stateValues.autoCondenseContext ?? true,
 			autoCondenseContextPercent: stateValues.autoCondenseContextPercent ?? 75,
+			condenseProvider: stateValues.condenseProvider,
+			condenseModelId: stateValues.condenseModelId,
 			taskHistory: provider.taskHistoryStore.getAll(),
 			allowedCommands: stateValues.allowedCommands,
 			deniedCommands: stateValues.deniedCommands,
