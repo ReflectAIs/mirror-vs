@@ -2,6 +2,7 @@ import os from "os"
 import * as path from "path"
 import EventEmitter from "events"
 import pWaitFor from "p-wait-for"
+import { readQueuedMessages } from "../task-persistence/queuedMessages"
 
 import { Anthropic } from "@anthropic-ai/sdk"
 import * as vscode from "vscode"
@@ -112,6 +113,32 @@ export class MirrorProvider
 	private disposables: vscode.Disposable[] = []
 	private webviewDisposables: vscode.Disposable[] = []
 	private view?: vscode.WebviewView | vscode.WebviewPanel
+
+	public get currentView(): vscode.WebviewView | vscode.WebviewPanel | undefined {
+		return this.view
+	}
+
+	public get viewColumn(): vscode.ViewColumn | undefined {
+		if (this.view && "viewColumn" in this.view) {
+			return this.view.viewColumn
+		}
+		return undefined
+	}
+
+	/**
+	 * Focus the provider's panel/view (sidebar or tab) without losing webview state.
+	 */
+	public async focus(): Promise<void> {
+		if (this.view) {
+			if ("onDidChangeVisibility" in this.view && this.view.visible) {
+				await vscode.commands.executeCommand(`${MirrorProvider.sideBarId}.focus`)
+			} else if ("onDidChangeViewState" in this.view && (this.view as vscode.WebviewPanel).visible) {
+				const panel = this.view as vscode.WebviewPanel
+				panel.reveal(panel.viewColumn, false)
+			}
+		}
+	}
+
 	/** @internal Extracted classes (TaskLifecycleManager, etc.) read this directly. */
 	public mirrorStack: Task[] = []
 
@@ -226,8 +253,8 @@ export class MirrorProvider
 
 	constructor(
 		readonly context: vscode.ExtensionContext,
-		private readonly outputChannel: vscode.OutputChannel,
-		private readonly renderContext: "sidebar" | "editor" = "sidebar",
+		public readonly outputChannel: vscode.OutputChannel,
+		public readonly renderContext: "sidebar" | "editor" | "settings" = "sidebar",
 		public readonly contextProxy: ContextProxy,
 	) {
 		super()
@@ -531,6 +558,8 @@ export class MirrorProvider
 		if (!state || typeof state.mode !== "string") {
 			throw new Error(t("common:errors.retrieve_current_mode"))
 		}
+
+		void this.persistOpenTabsState()
 	}
 
 	/**
@@ -682,6 +711,7 @@ export class MirrorProvider
 		// Case 1: Target is in background (parked mid-streaming)
 		if (this.backgroundTasks.has(taskId)) {
 			await this.focusBackgroundTask(taskId)
+			void this.persistOpenTabsState()
 			return
 		}
 
@@ -708,6 +738,7 @@ export class MirrorProvider
 		// Push target to the top of the stack (now it's the "current" task)
 		this.mirrorStack.push(target)
 		target.emit(MirrorVSEventName.TaskFocused)
+		void this.persistOpenTabsState()
 
 		// Start/resume the newly focused task if it has not been started yet
 		target.startRestoredTask().catch((error) => {
@@ -932,6 +963,7 @@ export class MirrorProvider
 		}
 
 		// Post updated state (browser-like 0-tab support in current session)
+		void this.persistOpenTabsState()
 		await this.postStateToWebview()
 	}
 
@@ -1208,6 +1240,37 @@ export class MirrorProvider
 
 	public static getVisibleInstance(): MirrorProvider | undefined {
 		return Helpers.getVisibleInstance(this.activeInstances)
+	}
+
+	public static getSidebarInstance(): MirrorProvider | undefined {
+		for (const instance of this.activeInstances) {
+			if (instance.renderContext === "sidebar") {
+				return instance
+			}
+		}
+		return undefined
+	}
+
+	public static getEditorInstance(): MirrorProvider | undefined {
+		for (const instance of this.activeInstances) {
+			if (instance.renderContext === "editor") {
+				return instance
+			}
+		}
+		return undefined
+	}
+
+	public static getSettingsInstance(): MirrorProvider | undefined {
+		for (const instance of this.activeInstances) {
+			if (instance.renderContext === "settings") {
+				return instance
+			}
+		}
+		return undefined
+	}
+
+	public static async broadcastStateToAllInstances(): Promise<void> {
+		await Promise.all(Array.from(this.activeInstances).map((instance) => instance.postStateToWebview()))
 	}
 
 	public static async getInstance(): Promise<MirrorProvider | undefined> {
@@ -1565,11 +1628,21 @@ export class MirrorProvider
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments } = await this.getState()
 
-		// Preserve queued messages from the existing task instance if rehydrating
+		// Preserve queued messages from the existing task instance or disk if rehydrating/restarting
 		const existingTask = options?.queuedMessages ? undefined : this.getLiveTask(historyItem.id)
+		const persistedQueuedMessages =
+			!options?.queuedMessages && !existingTask
+				? await readQueuedMessages({
+						taskId: historyItem.id,
+						globalStoragePath: this.context.globalStoragePath,
+					})
+				: undefined
 		const preservedQueuedMessages =
 			options?.queuedMessages ??
-			(existingTask?.messageQueueService?.messages ? [...existingTask.messageQueueService.messages] : undefined)
+			(existingTask?.messageQueueService?.messages
+				? [...existingTask.messageQueueService.messages]
+				: undefined) ??
+			(persistedQueuedMessages && persistedQueuedMessages.length > 0 ? persistedQueuedMessages : undefined)
 
 		const task = new Task({
 			provider: this,
@@ -1991,10 +2064,73 @@ export class MirrorProvider
 	 * Safe to call even if the session has no tasks or no session ID is set
 	 * (both are no-ops).
 	 */
+	private isRestoringTabs = false
+
+	private async persistOpenTabsState(): Promise<void> {
+		if (this.isRestoringTabs) return
+		const sessionId = this.getCurrentSessionId()
+		if (!sessionId) return
+
+		const openIds = this.getAllTasksSorted()
+			.filter((t) => !t.sessionId || t.sessionId === sessionId)
+			.map((t) => t.taskId)
+		const activeId = this.getCurrentTask()?.taskId ?? ""
+
+		const openTabsMap: Record<string, string[]> = (await this.contextProxy.getValue("sessionOpenTabs")) || {}
+		openTabsMap[sessionId] = openIds
+		await this.contextProxy.setValue("sessionOpenTabs", openTabsMap)
+
+		const activeTabMap: Record<string, string> = (await this.contextProxy.getValue("sessionActiveTabId")) || {}
+		if (activeId) {
+			activeTabMap[sessionId] = activeId
+		} else {
+			delete activeTabMap[sessionId]
+		}
+		await this.contextProxy.setValue("sessionActiveTabId", activeTabMap)
+	}
+
 	async restoreSessionTabs(): Promise<void> {
-		// Ensure the task history store's in-memory cache is loaded before reading.
 		await this.taskHistoryStore.initialized
-		this.log("[restoreSessionTabs] Skipping automatic tab restoration on startup — user will open tabs manually")
+		const sessionId = this.getCurrentSessionId()
+		if (!sessionId) return
+
+		const openTabsMap: Record<string, string[]> = (await this.contextProxy.getValue("sessionOpenTabs")) || {}
+		const closedTabsMap: Record<string, string[]> = (await this.contextProxy.getValue("sessionClosedTabs")) || {}
+		const activeTabMap: Record<string, string> = (await this.contextProxy.getValue("sessionActiveTabId")) || {}
+
+		const closedSet = new Set(closedTabsMap[sessionId] || [])
+		const savedOpenIds = (openTabsMap[sessionId] || []).filter((id) => !closedSet.has(id))
+		if (savedOpenIds.length === 0) {
+			return
+		}
+
+		this.isRestoringTabs = true
+		try {
+			const restoredIds: string[] = []
+			for (const taskId of savedOpenIds) {
+				if (this.getLiveTask(taskId)) {
+					restoredIds.push(taskId)
+					continue
+				}
+				const historyItem = this.taskHistoryStore.get(taskId)
+				if (historyItem) {
+					await this.createTaskWithHistoryItem(historyItem, { startTask: false })
+					restoredIds.push(taskId)
+				}
+			}
+
+			const savedActiveId = activeTabMap[sessionId]
+			const targetActiveId =
+				savedActiveId && restoredIds.includes(savedActiveId)
+					? savedActiveId
+					: restoredIds[restoredIds.length - 1]
+			if (targetActiveId) {
+				await this.switchToTask(targetActiveId)
+			}
+			this.log(`[restoreSessionTabs] Restored ${restoredIds.length} tabs; active=${targetActiveId ?? "none"}`)
+		} finally {
+			this.isRestoringTabs = false
+		}
 	}
 
 	async exportTaskWithId(id: string) {
@@ -2177,7 +2313,7 @@ export class MirrorProvider
 	/**
 	 * Exposes the render context for StateManager (extracted class).
 	 */
-	public getRenderContext(): "sidebar" | "editor" {
+	public getRenderContext(): "sidebar" | "editor" | "settings" {
 		return this.renderContext
 	}
 

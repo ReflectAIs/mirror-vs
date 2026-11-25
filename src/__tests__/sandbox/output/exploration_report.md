@@ -1,26 +1,38 @@
 # 📊 Sandbox Test Report: exploration
 
 **Model**: deepseek/deepseek-v4-flash-0731
+**Benchmark Grade**: **SOTA (A+)** (Score: 90/100)
 **Status**: ✅ Completed
+
+## 🏆 Competitive SOTA Benchmark
+
+| Metric             | Value         | Target (SOTA) |
+| ------------------ | ------------- | ------------- |
+| Benchmark Grade    | **SOTA (A+)** | SOTA (A+)     |
+| Efficiency Score   | 90 / 100      | > 85          |
+| Cache Hit Rate     | 0.0%          | > 80%         |
+| Cache Cost Savings | 0.0%          | > 60%         |
+| Redundant Reads    | 0             | 0             |
 
 ## Turn Efficiency
 
 | Metric              | Value |
 | ------------------- | ----- |
-| Total Turns         | 2     |
-| Wasted Turns        | 1     |
-| Turns to Completion | 2     |
+| Total Turns         | 1     |
+| Wasted Turns        | 0     |
+| Turns to Completion | 1     |
 
-## Token Usage
+## Token & Cache Economics
 
-| Metric                    | Value    |
-| ------------------------- | -------- |
-| Total Input Tokens        | 4,405    |
-| Total Output Tokens       | 840      |
-| Avg Input/Turn            | 2,203    |
-| Avg Output/Turn           | 420      |
-| Token Efficiency (out/in) | 0.191    |
-| Estimated Cost            | $0.00069 |
+| Metric                         | Value                 |
+| ------------------------------ | --------------------- |
+| Total Input Tokens             | 1,830                 |
+| Cached Input Tokens            | 0 (0.0%)              |
+| Total Output Tokens            | 656                   |
+| Avg Input/Turn                 | 1,830                 |
+| Avg Output/Turn                | 656                   |
+| Token Efficiency (out/in)      | 0.358                 |
+| Net Cost (with Cache Discount) | $0.00044 (0.0% saved) |
 
 ## Tool Usage
 
@@ -41,20 +53,20 @@
 
 | Metric        | Value |
 | ------------- | ----- |
-| Total Latency | 13.3s |
-| Avg per Turn  | 6.6s  |
-| Fastest Turn  | 4.0s  |
-| Slowest Turn  | 9.3s  |
+| Total Latency | 6.5s  |
+| Avg per Turn  | 6.5s  |
+| Fastest Turn  | 6.5s  |
+| Slowest Turn  | 6.5s  |
 
 ## Reasoning
 
 | Metric                   | Value |
 | ------------------------ | ----- |
-| Turns with Reasoning     | 0 / 2 |
+| Turns with Reasoning     | 0 / 1 |
 | Avg Reasoning Chars/Turn | 0     |
 
 ## Behavioral Signals
 
-- 🔄 1 wasted turn(s) with no useful tool calls
-- ✅ Excellent turn efficiency — completed in 2 turn(s)
+- 🏆 SOTA Benchmark Grade: SOTA (A+) (90/100)
+- ✅ Excellent turn efficiency — completed in 1 turn(s)
 - 🧠 No reasoning detected — model may not be using thinking mode

@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils"
 import { formatLargeNumber } from "@src/utils/format"
 import { ContextWindowProgress } from "./ContextWindowProgress"
 import { TodoListDisplay } from "./TodoListDisplay"
+import { useExtensionState } from "@src/context/ExtensionStateContext"
 import { MascotBadge, type MascotStatus } from "./MascotBadge"
 
 // ---------------------------------------------------------------------------
@@ -111,12 +112,15 @@ const ChatToolbar = ({
 		}
 	}, [editingSessionName, currentSessionId, activeSessionName])
 
+	const { isWaitingForCallback } = useExtensionState()
+
 	// Determine mascot status from task state
 	const mascotStatus: MascotStatus = (() => {
 		if (!task) return "idle"
 		if (task.isStreaming || task.isWaitingForFirstChunk) return "streaming"
 		if (task.taskAsk && !task.taskAsk.isAnswered) return "interactive"
 		if (task.state === "error" || task.state === "aborted") return "error"
+		if (isWaitingForCallback) return "waiting_for_callback"
 		if (task.state === "completed") return "completed"
 		return "idle"
 	})()
@@ -126,16 +130,13 @@ const ChatToolbar = ({
 	return (
 		<>
 			{/* Top Header Area */}
-			<div className="flex items-center justify-between px-3 py-2 border-b border-vscode-editorGroup-border/40 bg-vscode-sideBar-background/50 backdrop-blur-md shrink-0 select-none overflow-visible gap-2 relative z-10">
+			<div className="flex items-center justify-between h-11 px-3 border-b border-vscode-editorGroup-border/40 bg-vscode-sideBar-background/60 backdrop-blur-md shrink-0 select-none overflow-visible gap-2 relative z-10">
 				{/* Left Brand + Title Area */}
 				<div className="flex items-center gap-2 min-w-0 flex-1 overflow-visible">
 					<div className="shrink-0 relative z-20">
 						<MirrorHero activity={activity as any} size="small" />
 					</div>
 					<div className="flex flex-col min-w-0 overflow-hidden">
-						<span className="font-semibold text-xs sm:text-sm tracking-tight text-vscode-foreground shrink-0">
-							Mirror VS
-						</span>
 						{isEditingSession ? (
 							<input
 								type="text"
@@ -147,7 +148,7 @@ const ChatToolbar = ({
 								}}
 								onBlur={handleSaveSessionName}
 								autoFocus
-								className="text-[11px] px-1.5 py-0.5 rounded bg-vscode-input-background text-vscode-input-foreground border border-vscode-focusBorder outline-none max-w-[150px]"
+								className="text-xs px-1.5 py-0.5 rounded bg-vscode-input-background text-vscode-input-foreground border border-vscode-focusBorder outline-none max-w-[170px]"
 							/>
 						) : (
 							<div
@@ -155,9 +156,20 @@ const ChatToolbar = ({
 									setEditingSessionName(activeSessionName)
 									setIsEditingSession(true)
 								}}
-								className="group flex items-center gap-1 cursor-pointer min-w-0"
+								className="group flex items-center gap-1.5 cursor-pointer min-w-0"
 								title="Click to rename session">
-								<span className="text-[11px] font-medium text-vscode-descriptionForeground group-hover:text-vscode-foreground truncate transition-colors">
+								<span
+									className={cn(
+										"w-1.5 h-1.5 rounded-full shrink-0",
+										mascotStatus === "streaming" && "bg-emerald-400 animate-pulse",
+										mascotStatus === "interactive" && "bg-amber-400 animate-pulse",
+										mascotStatus === "waiting_for_callback" && "bg-sky-400 animate-pulse",
+										mascotStatus === "error" && "bg-rose-400",
+										mascotStatus === "completed" && "bg-emerald-400",
+										mascotStatus === "idle" && "bg-vscode-descriptionForeground/50",
+									)}
+								/>
+								<span className="text-xs font-medium text-vscode-foreground/90 group-hover:text-vscode-foreground truncate transition-colors">
 									{activeSessionName}
 								</span>
 								<Pencil className="w-2.5 h-2.5 text-vscode-descriptionForeground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
@@ -168,40 +180,6 @@ const ChatToolbar = ({
 
 				{/* Right Action Buttons */}
 				<div className="flex items-center gap-1 shrink-0 ml-auto">
-					{task &&
-						(() => {
-							const currentTotalCost =
-								(currentTaskItem?.id && aggregatedCostsMap.has(currentTaskItem.id)
-									? aggregatedCostsMap.get(currentTaskItem.id)!.totalCost
-									: undefined) ?? apiMetrics.totalCost
-							const hasCost = typeof currentTotalCost === "number" && currentTotalCost > 0
-
-							if (hasCost) {
-								return (
-									<button
-										onClick={() =>
-											setActiveHeaderPanel((prev) => (prev === "stats" ? "none" : "stats"))
-										}
-										className="flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-vscode-button-background/10 text-vscode-button-background hover:bg-vscode-button-background/20 transition-colors border border-vscode-button-background/20 cursor-pointer shrink-0"
-										title="View Session Statistics">
-										<span>⚡</span>
-										<span className="truncate max-w-[55px]">${currentTotalCost.toFixed(3)}</span>
-									</button>
-								)
-							}
-
-							return (
-								<Button
-									variant="ghost"
-									className="p-0 flex items-center justify-center h-6 w-6 hover:bg-vscode-list-hoverBackground text-vscode-foreground"
-									onClick={() =>
-										setActiveHeaderPanel((prev) => (prev === "stats" ? "none" : "stats"))
-									}
-									title="Session Statistics">
-									<span className="text-xs">⚡</span>
-								</Button>
-							)
-						})()}
 					{currentTaskItem?.parentTaskId && (
 						<Button
 							variant="ghost"
@@ -226,9 +204,16 @@ const ChatToolbar = ({
 					<Button
 						variant="ghost"
 						className="p-0 flex items-center justify-center h-6 w-6 hover:bg-vscode-list-hoverBackground"
-						onClick={() => vscode.postMessage({ type: "switchTab", tab: "history" })}
-						title="Task History">
+						onClick={() => vscode.postMessage({ type: "openHistoryInSidebar" })}
+						title="Task History (Sidebar)">
 						<span className="codicon codicon-history text-xs flex items-center justify-center" />
+					</Button>
+					<Button
+						variant="ghost"
+						className="p-0 flex items-center justify-center h-6 w-6 hover:bg-vscode-list-hoverBackground"
+						onClick={() => vscode.postMessage({ type: "openSettingsInTab" })}
+						title="Settings (Open in Page)">
+						<span className="codicon codicon-settings-gear text-xs flex items-center justify-center" />
 					</Button>
 
 					{/* More Actions Dropdown Menu */}
@@ -242,6 +227,16 @@ const ChatToolbar = ({
 							</Button>
 						</DropdownMenuTrigger>
 						<DropdownMenuContent align="end" className="w-48">
+							{task && (
+								<DropdownMenuItem
+									onClick={() =>
+										setActiveHeaderPanel((prev) => (prev === "stats" ? "none" : "stats"))
+									}
+									className="flex items-center gap-2 text-xs">
+									<span className="codicon codicon-pulse text-xs" />
+									<span>Session Statistics</span>
+								</DropdownMenuItem>
+							)}
 							<DropdownMenuItem
 								onClick={() => setActiveHeaderPanel((prev) => (prev === "todos" ? "none" : "todos"))}
 								className="flex items-center gap-2 text-xs">
@@ -267,10 +262,10 @@ const ChatToolbar = ({
 							</DropdownMenuItem>
 							<DropdownMenuSeparator />
 							<DropdownMenuItem
-								onClick={() => vscode.postMessage({ type: "switchTab", tab: "settings" })}
+								onClick={() => vscode.postMessage({ type: "openSettingsInTab" })}
 								className="flex items-center gap-2 text-xs">
 								<span className="codicon codicon-settings-gear text-xs" />
-								<span>Settings</span>
+								<span>Settings (Open in Page)</span>
 							</DropdownMenuItem>
 						</DropdownMenuContent>
 					</DropdownMenu>
