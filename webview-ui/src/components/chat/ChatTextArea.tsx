@@ -1,7 +1,7 @@
 import React, { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useEvent } from "react-use"
 import DynamicTextArea from "react-textarea-autosize"
-import { VolumeX, Image, WandSparkles, SendHorizontal, X, ListEnd, Square, Zap } from "lucide-react"
+import { VolumeX, Image, WandSparkles, SendHorizontal, X, ListEnd, Square, Zap, AlertTriangle } from "lucide-react"
 
 import {
 	getFreeRouterActiveModelId,
@@ -54,6 +54,7 @@ interface ChatTextAreaProps {
 	onSend: () => void
 	onSelectImages: () => void
 	shouldDisableImages: boolean
+	supportsImages?: boolean
 	onHeightChange?: (height: number) => void
 	mode: Mode
 	setMode: (value: Mode) => void
@@ -86,6 +87,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 			onSend,
 			onSelectImages,
 			shouldDisableImages,
+			supportsImages,
 			onHeightChange,
 			mode,
 			setMode,
@@ -270,6 +272,18 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					if (message.requestId === searchRequestId) {
 						setFileSearchResults(message.results || [])
 					}
+				} else if (message.type === "action" && message.action === "focusInput") {
+					if (textAreaRef.current) {
+						textAreaRef.current.focus()
+						if (lastSelectionRef.current) {
+							try {
+								textAreaRef.current.setSelectionRange(
+									lastSelectionRef.current.start,
+									lastSelectionRef.current.end,
+								)
+							} catch {}
+						}
+					}
 				}
 			}
 
@@ -283,6 +297,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		const [cursorPosition, setCursorPosition] = useState(0)
 		const [searchQuery, setSearchQuery] = useState("")
 		const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
+		const lastSelectionRef = useRef<{ start: number; end: number } | null>(null)
 		const [isMouseDownOnMenu, setIsMouseDownOnMenu] = useState(false)
 		const highlightLayerRef = useRef<HTMLDivElement>(null)
 		const [selectedMenuIndex, setSelectedMenuIndex] = useState(-1)
@@ -679,6 +694,10 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 				const newCursorPosition = e.target.selectionStart
 				setCursorPosition(newCursorPosition)
+				lastSelectionRef.current = {
+					start: newCursorPosition,
+					end: e.target.selectionEnd,
+				}
 
 				const showMenu = shouldShowContextMenu(newValue, newCursorPosition)
 				setShowContextMenu(showMenu)
@@ -744,6 +763,13 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		}, [showContextMenu])
 
 		const handleBlur = useCallback(() => {
+			if (textAreaRef.current) {
+				lastSelectionRef.current = {
+					start: textAreaRef.current.selectionStart,
+					end: textAreaRef.current.selectionEnd,
+				}
+			}
+
 			// Only hide the context menu if the user didn't click on it.
 			if (!isMouseDownOnMenu) {
 				setShowContextMenu(false)
@@ -881,7 +907,12 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 
 		const updateCursorPosition = useCallback(() => {
 			if (textAreaRef.current) {
-				setCursorPosition(textAreaRef.current.selectionStart)
+				const pos = textAreaRef.current.selectionStart
+				setCursorPosition(pos)
+				lastSelectionRef.current = {
+					start: pos,
+					end: textAreaRef.current.selectionEnd,
+				}
 			}
 		}, [])
 
@@ -1036,7 +1067,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					"flex flex-col gap-1.5 outline-none box-border",
 					isEditMode
 						? "p-2 w-full bg-editor-background"
-						: "relative px-2.5 pt-2 pb-1.5 mb-1.5 w-[calc(100%-20px)] ml-auto mr-auto rounded-lg border border-vscode-input-border/50 bg-vscode-input-background transition-shadow duration-200 focus-within:shadow-[0_0_0_1px_var(--vscode-focusBorder)] focus-within:border-transparent",
+						: "relative px-3 pt-2.5 pb-2 mb-2 w-[calc(100%-16px)] ml-auto mr-auto rounded-xl border border-vscode-input-border/60 bg-vscode-input-background/95 shadow-sm transition-all duration-200 focus-within:border-vscode-focusBorder focus-within:ring-1 focus-within:ring-vscode-focusBorder/25",
 				)}>
 				<div className={cn(!isEditMode && "relative")}>
 					<div
@@ -1124,7 +1155,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 										: "border border-transparent",
 									"px-1.5",
 									"py-1.5",
-									isEditMode ? "pr-16" : "pr-14",
+									isEditMode ? "pr-16" : "pr-[88px]",
 									"z-10",
 									"forced-color-adjust-none",
 								)}
@@ -1190,7 +1221,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 									"resize-none",
 									"overflow-x-hidden",
 									"overflow-y-auto",
-									isEditMode ? "pr-16" : hasInputContent ? "pr-20" : "pr-8",
+									isEditMode ? "pr-16" : "pr-[88px]",
 									"flex-none flex-grow",
 									"z-[2]",
 									"scrollbar-none",
@@ -1327,6 +1358,15 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						</div>
 					</div>
 				</div>
+
+				{selectedImages.length > 0 && supportsImages === false && (
+					<div
+						data-testid="image-not-supported-warning"
+						className="flex items-center gap-1.5 px-2.5 py-1 mb-1 text-xs rounded-md bg-vscode-inputValidation-warningBackground text-vscode-inputValidation-warningForeground border border-vscode-inputValidation-warningBorder/60">
+						<AlertTriangle className="size-3.5 shrink-0 text-amber-500" />
+						<span>{t("chat:imageNotSupported.warning")}</span>
+					</div>
+				)}
 
 				{selectedImages.length > 0 && (
 					<Thumbnails
