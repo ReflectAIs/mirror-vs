@@ -8,6 +8,9 @@
 import OpenAI from "openai"
 import { executeTool, type ToolInvocation, type SandboxProject } from "./mock-tools"
 import { ToolRepetitionDetector } from "../../core/tools/ToolRepetitionDetector"
+import { NativeToolCallParser } from "../../core/assistant-message/NativeToolCallParser"
+import { isOpenRouterPromptCachingModel } from "../../../packages/types/src/providers/openrouter"
+import { addCacheBreakpoints as addAnthropicCacheBreakpoints } from "../../api/transform/caching/anthropic"
 
 // ────────────────────────────────────────────────────────────
 //  Types
@@ -227,6 +230,7 @@ function buildSystemPrompt(projectRoot: string, fileList: string[], fileContents
 - Only call read_file for files NOT listed below, or files you created/modified mid-task.
 - ACTION-FIRST: You MUST invoke a tool on EVERY turn. Never output introductory chat, explanations, or plans without a tool call.
 - NO VERIFICATION READS: After a successful write_to_file, apply_diff, or edit_file — do NOT re-read the file to verify. Trust the tool success response and immediately proceed.
+- RECOVERY AFTER VERIFICATION FAILURE: If attempt_completion returns [VERIFICATION_FAILED], your previous changes ARE already saved on disk. DO NOT call read_file or list_files to inspect the filesystem. Read the failure feedback, immediately apply the requested fix using edit_file or write_to_file, and re-call attempt_completion.
 - IMMEDIATE COMPLETION: Once changes are applied, immediately call attempt_completion. Put your summary in the 'result' parameter — do not output standalone text.
 - If a tool fails twice with the same approach, change strategy immediately.
 - Be concise. Do not engage in conversation. Never start with "Great", "Sure", "Okay", "Certainly".
@@ -248,6 +252,11 @@ ${fileSection}`
 //  Harness
 // ────────────────────────────────────────────────────────────
 
+export interface ScenarioHooks {
+	enableThinking?: boolean
+	selfCorrectionNudge?: (files: Record<string, string>, attemptCount: number) => string | null
+}
+
 export class SandboxHarness {
 	private client: OpenAI
 	private config: HarnessConfig
@@ -261,7 +270,12 @@ export class SandboxHarness {
 		})
 	}
 
-	async runScenario(scenarioName: string, userPrompt: string, project: SandboxProject): Promise<ConversationTrace> {
+	async runScenario(
+		scenarioName: string,
+		userPrompt: string,
+		project: SandboxProject,
+		hooks?: ScenarioHooks,
+	): Promise<ConversationTrace> {
 		this.repetitionDetector = new ToolRepetitionDetector(3)
 		const fileList = Object.keys(project.files)
 		const systemPrompt = buildSystemPrompt(project.rootDir, fileList, project.files)
@@ -289,10 +303,11 @@ export class SandboxHarness {
 
 		const sessionId = `sandbox-${scenarioName}-${Date.now()}`
 		const scenarioStart = performance.now()
+		const completionTracker = { attempts: 0 }
 
 		try {
 			for (let turn = 0; turn < this.config.maxTurns; turn++) {
-				const turnResult = await this.executeTurn(turn, messages, project, sessionId)
+				const turnResult = await this.executeTurn(turn, messages, project, sessionId, hooks, completionTracker)
 				trace.turns.push(turnResult)
 				trace.totalInputTokens += turnResult.inputTokens
 				trace.totalOutputTokens += turnResult.outputTokens
@@ -306,13 +321,17 @@ export class SandboxHarness {
 					break
 				}
 
-				// If no tool calls and text only, push a nudge
+				// If no tool calls and text only, push an intelligent nudge
 				if (turnResult.toolCalls.length === 0 && turnResult.assistantText) {
+					const mentionCheck = NativeToolCallParser.recoverToolCallsFromText(turnResult.assistantText)
+					const nudgeContent =
+						mentionCheck.mentionedTools.length > 0
+							? `You mentioned using tool(s) "${mentionCheck.mentionedTools.join(", ")}" in your message but did not invoke any tools. In this environment, you must invoke tools directly using the tool call format. Please proceed with the task using the available tools, or call attempt_completion if you're done.`
+							: "You haven't used any tools yet. Please proceed with the task using the available tools, or call attempt_completion if you're done."
 					messages.push({ role: "assistant", content: turnResult.assistantText })
 					messages.push({
 						role: "user",
-						content:
-							"You haven't used any tools yet. Please proceed with the task using the available tools, or call attempt_completion if you're done.",
+						content: nudgeContent,
 					})
 				}
 			}
@@ -337,18 +356,46 @@ export class SandboxHarness {
 		messages: OpenAI.Chat.ChatCompletionMessageParam[],
 		project: SandboxProject,
 		sessionId?: string,
+		hooks?: ScenarioHooks,
+		completionTracker: { attempts: number } = { attempts: 0 },
 	): Promise<TurnTrace> {
 		const requestTimestamp = Date.now()
 		const requestStart = performance.now()
 
-		const response = await this.client.chat.completions.create({
+		let messagesToSend = messages
+		let toolsToSend: any[] = SANDBOX_TOOLS
+
+		const isAnthropic =
+			this.config.model.toLowerCase().includes("anthropic") || this.config.model.toLowerCase().includes("claude")
+
+		if (isAnthropic && messages.length > 0) {
+			// Clone messages for prompt cache control annotation
+			messagesToSend = messages.map((m) => ({ ...m }))
+			const sysContent = typeof messagesToSend[0].content === "string" ? messagesToSend[0].content : ""
+			addAnthropicCacheBreakpoints(sysContent, messagesToSend)
+			toolsToSend = SANDBOX_TOOLS.map((t, idx) =>
+				idx === SANDBOX_TOOLS.length - 1 ? { ...t, cache_control: { type: "ephemeral" } } : t,
+			)
+		}
+
+		const requestParams: any = {
 			model: this.config.model,
-			messages,
-			tools: SANDBOX_TOOLS,
+			messages: messagesToSend,
+			tools: toolsToSend,
 			temperature: this.config.temperature ?? 0,
 			max_tokens: 8192,
 			...(sessionId && { session_id: sessionId }),
-		} as any)
+		}
+
+		if (hooks?.enableThinking) {
+			requestParams.extra_body = {
+				reasoning: {
+					effort: "high",
+				},
+			}
+		}
+
+		const response = await this.client.chat.completions.create(requestParams)
 
 		const responseTimestamp = Date.now()
 		const latencyMs = performance.now() - requestStart
@@ -358,7 +405,8 @@ export class SandboxHarness {
 		const usage = response.usage
 
 		const assistantText = message.content || ""
-		const reasoningText = (message as any).reasoning_content || ""
+		const reasoningText =
+			(message as any).reasoning || (message as any).reasoning_content || (message as any).thought || ""
 
 		// Add assistant message to conversation
 		messages.push(message as any)
@@ -366,8 +414,25 @@ export class SandboxHarness {
 		const toolCalls: ToolInvocation[] = []
 		let isCompletion = false
 
-		if (message.tool_calls && message.tool_calls.length > 0) {
-			for (const tc of message.tool_calls as any[]) {
+		let rawToolCalls = message.tool_calls as any[] | undefined
+
+		// If model emitted text with no native tool calls, attempt recovery
+		if ((!rawToolCalls || rawToolCalls.length === 0) && assistantText) {
+			const recovery = NativeToolCallParser.recoverToolCallsFromText(assistantText)
+			if (recovery.toolCalls.length > 0) {
+				rawToolCalls = recovery.toolCalls.map((tc, idx) => ({
+					id: tc.id || `recovered_call_${Date.now()}_${idx}`,
+					type: "function",
+					function: {
+						name: tc.name,
+						arguments: JSON.stringify((tc as any).params || (tc as any).nativeArgs || {}),
+					},
+				}))
+			}
+		}
+
+		if (rawToolCalls && rawToolCalls.length > 0) {
+			for (const tc of rawToolCalls) {
 				const toolName = tc.function?.name || ""
 				let toolArgs: Record<string, unknown> = {}
 
@@ -404,6 +469,22 @@ export class SandboxHarness {
 					invocation = toolExec.invocation
 				}
 
+				if (toolName === "attempt_completion") {
+					if (hooks?.selfCorrectionNudge) {
+						completionTracker.attempts++
+						const nudge = hooks.selfCorrectionNudge(project.files, completionTracker.attempts)
+						if (nudge) {
+							result = `[VERIFICATION_FAILED] ${nudge}`
+							invocation.result = result
+							isCompletion = false
+						} else {
+							isCompletion = true
+						}
+					} else {
+						isCompletion = true
+					}
+				}
+
 				toolCalls.push(invocation)
 
 				// Add tool result to messages
@@ -412,10 +493,6 @@ export class SandboxHarness {
 					tool_call_id: tc.id,
 					content: result,
 				})
-
-				if (toolName === "attempt_completion") {
-					isCompletion = true
-				}
 			}
 		}
 
