@@ -55,6 +55,22 @@ export type MouseButton = "left" | "right" | "middle"
 export type DeviceExecutionMode = "live" | "background"
 export type DeviceScriptLanguage = "applescript" | "powershell" | "bash" | "python"
 
+export interface SnapshotContext {
+	width: number
+	height: number
+	actualWidth: number
+	actualHeight: number
+	frontmostApp?: string
+	capturedAt: number
+}
+
+export interface DevicePermissionsStatus {
+	screenRecording: boolean
+	accessibility: boolean
+	missing: string[]
+	instructions?: string
+}
+
 export interface DeviceDriver {
 	getScreenSize(): Promise<ScreenSize>
 	getCursorPosition(): Promise<CursorPosition>
@@ -66,6 +82,7 @@ export interface DeviceDriver {
 	pressHotkey(keys: string[]): Promise<void>
 	scroll(dx: number, dy: number, x?: number, y?: number): Promise<void>
 	launchApp(appName: string): Promise<void>
+	getFrontmostApp?(): Promise<string>
 }
 
 export interface DeviceSafetyConfig {
@@ -79,6 +96,10 @@ export interface DeviceSafetyConfig {
 	blockedHotkeys: string[]
 	/** Maximum screenshot width in pixels for token optimization (0 to disable). */
 	maxScreenshotWidth: number
+	/** Reject pointer actions if display geometry changed since the last screenshot. */
+	enforceScreenShiftCheck?: boolean
+	/** Reject keyboard input if active frontmost window changed unexpectedly since last screenshot. */
+	strictFocusCheck?: boolean
 }
 
 export const DEFAULT_SAFETY_CONFIG: DeviceSafetyConfig = {
@@ -86,6 +107,8 @@ export const DEFAULT_SAFETY_CONFIG: DeviceSafetyConfig = {
 	minActionIntervalMs: 80,
 	maxActionsPerSession: 200,
 	maxScreenshotWidth: 1280,
+	enforceScreenShiftCheck: true,
+	strictFocusCheck: true,
 	blockedHotkeys: [
 		"cmd+q",
 		"command+q",
@@ -373,6 +396,22 @@ export class MacDeviceDriver implements DeviceDriver {
 		const args = background ? ["-g", "-a", appName] : ["-a", appName]
 		await execFileAsync("open", args, { timeout: 10000 })
 	}
+
+	async getFrontmostApp(): Promise<string> {
+		try {
+			const { stdout } = await execFileAsync(
+				"osascript",
+				[
+					"-e",
+					'tell application "System Events" to get name of first application process whose frontmost is true',
+				],
+				{ timeout: 3000 },
+			)
+			return stdout.trim()
+		} catch {
+			return ""
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -471,6 +510,16 @@ export class WindowsDeviceDriver implements DeviceDriver {
 	async launchApp(appName: string): Promise<void> {
 		await this.runPs(`Start-Process '${appName.replace(/'/g, "''")}'`)
 	}
+
+	async getFrontmostApp(): Promise<string> {
+		try {
+			return await this.runPs(
+				`Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);' -Name FG -Namespace W; $p=0; $h=[W.FG]::GetForegroundWindow(); [void][W.FG]::GetWindowThreadProcessId($h,[ref]$p); (Get-Process -Id $p -ErrorAction SilentlyContinue).ProcessName`,
+			)
+		} catch {
+			return ""
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -556,6 +605,15 @@ export class LinuxDeviceDriver implements DeviceDriver {
 	async launchApp(appName: string): Promise<void> {
 		await execFileAsync("sh", ["-c", `nohup ${JSON.stringify(appName)} >/dev/null 2>&1 &`], { timeout: 5000 })
 	}
+
+	async getFrontmostApp(): Promise<string> {
+		try {
+			const { stdout } = await execFileAsync("xdotool", ["getactivewindow", "getwindowname"], { timeout: 3000 })
+			return stdout.trim()
+		} catch {
+			return ""
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -570,6 +628,7 @@ export class DeviceControlService {
 	private lastActionAt = 0
 	private lastScaleX = 1
 	private lastScaleY = 1
+	private lastSnapshotContext: SnapshotContext | undefined
 
 	constructor(driver?: DeviceDriver, config: Partial<DeviceSafetyConfig> = {}) {
 		this.driver = driver ?? DeviceControlService.createPlatformDriver()
@@ -593,13 +652,88 @@ export class DeviceControlService {
 	public resetSession(): void {
 		this.actionCount = 0
 		this.lastActionAt = 0
+		this.lastSnapshotContext = undefined
+	}
+
+	public getLastSnapshotContext(): SnapshotContext | undefined {
+		return this.lastSnapshotContext ? { ...this.lastSnapshotContext } : undefined
+	}
+
+	public async checkPermissions(): Promise<DevicePermissionsStatus> {
+		if (process.platform !== "darwin") {
+			return { screenRecording: true, accessibility: true, missing: [] }
+		}
+
+		let accessibility = true
+		try {
+			await execFileAsync("osascript", ["-e", 'tell application "System Events" to get name of first process'], {
+				timeout: 3000,
+			})
+		} catch {
+			accessibility = false
+		}
+
+		let screenRecording = true
+		const tmpProbe = path.join(os.tmpdir(), `mirror-perm-${Date.now()}.jpg`)
+		try {
+			await execFileAsync("screencapture", ["-x", "-t", "jpg", tmpProbe], { timeout: 5000 })
+			const stat = await fs.stat(tmpProbe).catch(() => null)
+			if (!stat || stat.size === 0) {
+				screenRecording = false
+			}
+		} catch {
+			screenRecording = false
+		} finally {
+			await fs.unlink(tmpProbe).catch(() => {})
+		}
+
+		const missing: string[] = []
+		if (!accessibility) missing.push("Accessibility")
+		if (!screenRecording) missing.push("Screen Recording")
+
+		const instructions =
+			missing.length > 0
+				? `Grant ${missing.join(" & ")} permission to your terminal/VS Code in macOS System Settings -> Privacy & Security (x-apple.systempreferences:com.apple.preference.security).`
+				: undefined
+
+		return { screenRecording, accessibility, missing, instructions }
+	}
+
+	private async assertNoScreenShift(currentScreen: ScreenSize): Promise<void> {
+		if (this.config.enforceScreenShiftCheck === false || !this.lastSnapshotContext) {
+			return
+		}
+		if (
+			this.lastSnapshotContext.actualWidth !== currentScreen.width ||
+			this.lastSnapshotContext.actualHeight !== currentScreen.height
+		) {
+			throw new DeviceSafetyError(
+				`Screen geometry changed from ${this.lastSnapshotContext.actualWidth}x${this.lastSnapshotContext.actualHeight} to ${currentScreen.width}x${currentScreen.height} since last screenshot. Take a fresh screenshot before targeting coordinates.`,
+			)
+		}
+	}
+
+	private async assertFocusStable(): Promise<void> {
+		if (
+			this.config.strictFocusCheck === false ||
+			!this.lastSnapshotContext?.frontmostApp ||
+			!this.driver.getFrontmostApp
+		) {
+			return
+		}
+		const currentApp = (await this.driver.getFrontmostApp().catch(() => "")).trim()
+		if (currentApp && currentApp !== this.lastSnapshotContext.frontmostApp) {
+			throw new DeviceSafetyError(
+				`Active window shifted from "${this.lastSnapshotContext.frontmostApp}" to "${currentApp}" since last screenshot. Take a fresh screenshot to verify target focus before typing.`,
+			)
+		}
 	}
 
 	public getActionCount(): number {
 		return this.actionCount
 	}
 
-	private async enforceGuardrails(signal?: AbortSignal): Promise<void> {
+	private async enforceGuardrails(signal?: AbortSignal, checkCursorFailSafe = true): Promise<void> {
 		if (signal?.aborted) {
 			throw new DeviceFailSafeError("Device action aborted by user.")
 		}
@@ -611,7 +745,8 @@ export class DeviceControlService {
 		}
 
 		// Corner fail-safe check: cursor in top-left corner (0,0)
-		if (this.config.failSafeCornerPx > 0) {
+		// Skipped for non-pointer actions (open_url, launch_app, run_script) to avoid blocking on Swift helper compile.
+		if (checkCursorFailSafe && this.config.failSafeCornerPx > 0) {
 			const pos = await this.driver.getCursorPosition()
 			if (pos.x <= this.config.failSafeCornerPx && pos.y <= this.config.failSafeCornerPx) {
 				throw new DeviceFailSafeError(
@@ -644,6 +779,17 @@ export class DeviceControlService {
 		const actualH = result.actualHeight ?? result.height
 		this.lastScaleX = result.width > 0 ? actualW / result.width : 1
 		this.lastScaleY = result.height > 0 ? actualH / result.height : 1
+		const frontmostApp = this.driver.getFrontmostApp
+			? (await this.driver.getFrontmostApp().catch(() => "")).trim() || undefined
+			: undefined
+		this.lastSnapshotContext = {
+			width: result.width,
+			height: result.height,
+			actualWidth: actualW,
+			actualHeight: actualH,
+			frontmostApp,
+			capturedAt: Date.now(),
+		}
 		return result
 	}
 
@@ -656,14 +802,20 @@ export class DeviceControlService {
 	): Promise<CursorPosition> {
 		await this.enforceGuardrails(signal)
 		const screen = await this.driver.getScreenSize()
+		await this.assertNoScreenShift(screen)
 		const clamped = this.toActualCoordinates(x, y, screen)
 		await this.driver.click(clamped.x, clamped.y, button, clicks)
+		if (this.driver.getFrontmostApp && this.lastSnapshotContext) {
+			const focused = (await this.driver.getFrontmostApp().catch(() => "")).trim()
+			if (focused) this.lastSnapshotContext.frontmostApp = focused
+		}
 		return clamped
 	}
 
 	public async move(x: number, y: number, signal?: AbortSignal): Promise<CursorPosition> {
 		await this.enforceGuardrails(signal)
 		const screen = await this.driver.getScreenSize()
+		await this.assertNoScreenShift(screen)
 		const clamped = this.toActualCoordinates(x, y, screen)
 		await this.driver.moveMouse(clamped.x, clamped.y)
 		return clamped
@@ -678,6 +830,7 @@ export class DeviceControlService {
 	): Promise<{ from: CursorPosition; to: CursorPosition }> {
 		await this.enforceGuardrails(signal)
 		const screen = await this.driver.getScreenSize()
+		await this.assertNoScreenShift(screen)
 		const from = this.toActualCoordinates(x1, y1, screen)
 		const to = this.toActualCoordinates(x2, y2, screen)
 		await this.driver.drag(from.x, from.y, to.x, to.y)
@@ -686,6 +839,7 @@ export class DeviceControlService {
 
 	public async typeText(text: string, signal?: AbortSignal): Promise<void> {
 		await this.enforceGuardrails(signal)
+		await this.assertFocusStable()
 		await this.driver.typeText(text)
 	}
 
@@ -697,6 +851,7 @@ export class DeviceControlService {
 			)
 		}
 		await this.enforceGuardrails(signal)
+		await this.assertFocusStable()
 		await this.driver.pressHotkey(keys)
 		return normalized
 	}
@@ -705,6 +860,7 @@ export class DeviceControlService {
 		await this.enforceGuardrails(signal)
 		if (x !== undefined && y !== undefined) {
 			const screen = await this.driver.getScreenSize()
+			await this.assertNoScreenShift(screen)
 			const clamped = this.toActualCoordinates(x, y, screen)
 			await this.driver.scroll(dx, dy, clamped.x, clamped.y)
 		} else {
@@ -713,12 +869,72 @@ export class DeviceControlService {
 	}
 
 	public async launchApp(appName: string, signal?: AbortSignal, mode: DeviceExecutionMode = "live"): Promise<void> {
-		await this.enforceGuardrails(signal)
+		await this.enforceGuardrails(signal, false)
+		if (this.lastSnapshotContext) {
+			// App focus is intentionally transitioning
+			this.lastSnapshotContext.frontmostApp =
+				mode === "background" ? this.lastSnapshotContext.frontmostApp : appName
+		}
 		if (mode === "background" && this.driver instanceof MacDeviceDriver) {
 			await this.driver.launchApp(appName, true)
 			return
 		}
 		await this.driver.launchApp(appName)
+	}
+
+	/**
+	 * Open an http(s) URL directly in the default browser or specified application.
+	 * Validates the URL scheme to prevent file:// or shell injection.
+	 */
+	public async openUrl(
+		rawUrl: string,
+		appName?: string,
+		signal?: AbortSignal,
+		mode: DeviceExecutionMode = "live",
+	): Promise<void> {
+		await this.enforceGuardrails(signal, false)
+		let parsed: URL
+		try {
+			parsed = new URL(rawUrl)
+		} catch {
+			throw new DeviceSafetyError(`Invalid URL: ${rawUrl}`)
+		}
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+			throw new DeviceSafetyError(`Blocked URL scheme "${parsed.protocol}": only http/https are allowed.`)
+		}
+		const safeUrl = parsed.toString()
+
+		if (process.platform === "darwin") {
+			const args: string[] = []
+			if (mode === "background") args.push("-g")
+			if (appName) args.push("-a", appName)
+			args.push(safeUrl)
+			await execFileAsync("open", args, { timeout: 10000 })
+		} else if (process.platform === "win32") {
+			const escapedUrl = safeUrl.replace(/'/g, "''")
+			if (appName) {
+				const escapedApp = appName.replace(/'/g, "''")
+				await execFileAsync(
+					"powershell",
+					[
+						"-NoProfile",
+						"-NonInteractive",
+						"-Command",
+						`Start-Process '${escapedApp}' -ArgumentList '${escapedUrl}'`,
+					],
+					{ timeout: 10000 },
+				)
+			} else {
+				await execFileAsync(
+					"powershell",
+					["-NoProfile", "-NonInteractive", "-Command", `Start-Process '${escapedUrl}'`],
+					{ timeout: 10000 },
+				)
+			}
+		} else {
+			const bin = appName || "xdg-open"
+			await execFileAsync(bin, [safeUrl], { timeout: 10000 })
+		}
 	}
 
 	public async runBackgroundScript(
@@ -730,7 +946,7 @@ export class DeviceControlService {
 				: "bash",
 		signal?: AbortSignal,
 	): Promise<string> {
-		await this.enforceGuardrails(signal)
+		await this.enforceGuardrails(signal, false)
 		if (language === "applescript") {
 			const { stdout } = await execFileAsync("osascript", ["-e", script], { timeout: 60000 })
 			return stdout.trim()

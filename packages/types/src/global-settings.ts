@@ -116,6 +116,7 @@ export const globalSettingsSchema = z.object({
 	allowGitForcePush: z.boolean().optional(),
 	alwaysAllowFollowupQuestions: z.boolean().optional(),
 	alwaysAllowBrowser: z.boolean().optional(),
+	alwaysAllowDevice: z.boolean().optional(),
 	followupAutoApproveTimeoutMs: z.number().optional(),
 	allowedCommands: z.array(z.string()).optional(),
 	deniedCommands: z.array(z.string()).optional(),
@@ -244,6 +245,11 @@ export const globalSettingsSchema = z.object({
 	 * Tools in this list will be excluded from prompt generation and rejected at execution time.
 	 */
 	disabledTools: z.array(toolNamesSchema).optional(),
+
+	/**
+	 * List of skill names to globally disable.
+	 */
+	disabledSkills: z.array(z.string()).optional(),
 
 	/**
 	 * ID of the active session, persisted across restarts.

@@ -423,16 +423,19 @@ export class TaskApiRequest {
 		const remainingMs = rateLimitSeconds * 1000 - timeSinceLastRequest
 		const rateLimitDelay = Math.ceil(Math.min(rateLimitSeconds, Math.max(0, remainingMs) / 1000))
 
-		// Only show the countdown UX on the first attempt. Retry flows have their own delay messaging.
+		// Only show the countdown UX for noticeable waits (>= 3s) on the first attempt.
 		if (rateLimitDelay > 0 && retryAttempt === 0) {
-			for (let i = rateLimitDelay; i > 0; i--) {
-				// Send structured JSON data for i18n-safe transport
-				const delayMessage = JSON.stringify({ seconds: i })
-				await this.task.say("api_req_rate_limit_wait", delayMessage, undefined, true)
-				await delay(1000)
+			if (rateLimitDelay < 3) {
+				await delay(rateLimitDelay * 1000)
+			} else {
+				for (let i = rateLimitDelay; i > 0; i--) {
+					const delayMessage = JSON.stringify({ seconds: i })
+					await this.task.say("api_req_rate_limit_wait", delayMessage, undefined, true)
+					await delay(1000)
+				}
+				// Finalize the partial message so the UI doesn't keep rendering an in-progress spinner.
+				await this.task.say("api_req_rate_limit_wait", undefined, undefined, false)
 			}
-			// Finalize the partial message so the UI doesn't keep rendering an in-progress spinner.
-			await this.task.say("api_req_rate_limit_wait", undefined, undefined, false)
 		}
 	}
 
@@ -591,6 +594,7 @@ export class TaskApiRequest {
 							filesReadByMirror: contextMgmtFilesReadByMirror,
 							cwd: this.task.cwd,
 							mirrorIgnoreController: this.task.mirrorIgnoreController,
+							allowTruncationFallback: !autoCondenseContext,
 						})
 						if (truncateResult.messages !== this.task.apiConversationHistory) {
 							await this.task.overwriteApiConversationHistory(truncateResult.messages)
@@ -623,6 +627,104 @@ export class TaskApiRequest {
 								{ isNonInteractive: true } /* options */,
 								contextCondense,
 							)
+						} else if (truncateResult.needsTruncationApproval) {
+							let currentError = truncateResult.error
+							while (true) {
+								const { response } = await this.task.ask(
+									"context_truncation",
+									JSON.stringify({
+										error: currentError,
+										prevContextTokens: truncateResult.prevContextTokens,
+										messageCount: this.task.apiConversationHistory.length,
+									}),
+									false,
+								)
+
+								if (response === "noButtonClicked") {
+									const { summarizeConversation } = await import("../condense")
+									const retryResult = await summarizeConversation({
+										messages: this.task.apiConversationHistory,
+										apiHandler: condenseApiHandler,
+										systemPrompt,
+										taskId: this.task.taskId,
+										isAutomaticTrigger: false,
+										customCondensingPrompt,
+										metadata: contextMgmtMetadata,
+										environmentDetails: contextMgmtEnvironmentDetails,
+										filesReadByMirror: contextMgmtFilesReadByMirror,
+										cwd: this.task.cwd,
+										mirrorIgnoreController: this.task.mirrorIgnoreController,
+									})
+									if (!retryResult.error && retryResult.summary) {
+										await this.task.overwriteApiConversationHistory(retryResult.messages)
+										const contextCondense: ContextCondense = {
+											summary: retryResult.summary,
+											cost: retryResult.cost,
+											newContextTokens: retryResult.newContextTokens ?? 0,
+											prevContextTokens: truncateResult.prevContextTokens,
+											condenseId: retryResult.condenseId,
+										}
+										await this.task.say(
+											"condense_context",
+											undefined,
+											undefined,
+											false,
+											undefined,
+											undefined,
+											{ isNonInteractive: true },
+											contextCondense,
+										)
+										break
+									}
+									currentError = retryResult.error || "Failed to condense context"
+									await this.task.say("condense_context_error", currentError)
+									continue
+								}
+
+								// Approved manually or auto-approved after 60s in autonomous mode
+								const { truncateConversation, estimateTokenCount } = await import(
+									"../context-management"
+								)
+								const truncationResult = truncateConversation(
+									this.task.apiConversationHistory,
+									0.5,
+									this.task.taskId,
+								)
+								await this.task.overwriteApiConversationHistory(truncationResult.messages)
+								const effectiveMessages = truncationResult.messages.filter(
+									(msg) => !msg.truncationParent && !msg.isTruncationMarker,
+								)
+								const blocksToCount: Array<any> = [{ type: "text", text: systemPrompt }]
+								for (const msg of effectiveMessages) {
+									if (Array.isArray(msg.content)) {
+										blocksToCount.push(...msg.content)
+									} else if (typeof msg.content === "string") {
+										blocksToCount.push({ type: "text", text: msg.content })
+									}
+								}
+								const newContextTokensAfterTruncation = await estimateTokenCount(
+									blocksToCount,
+									condenseApiHandler,
+								)
+								const contextTruncation: ContextTruncation = {
+									truncationId: truncationResult.truncationId,
+									messagesRemoved: truncationResult.messagesRemoved,
+									prevContextTokens: truncateResult.prevContextTokens,
+									newContextTokens: newContextTokensAfterTruncation,
+								}
+								await this.task.say(
+									"sliding_window_truncation",
+									undefined,
+									undefined,
+									false,
+									undefined,
+									undefined,
+									{ isNonInteractive: true },
+									undefined,
+									contextTruncation,
+								)
+								break
+							}
 						} else if (truncateResult.truncationId) {
 							const contextTruncation: ContextTruncation = {
 								truncationId: truncateResult.truncationId,
@@ -785,6 +887,9 @@ export class TaskApiRequest {
 			this.task.apiConfiguration?.apiProvider === "relace" && configuredRateLimit <= 0 ? 2 : configuredRateLimit
 		let didShowGateWait = false
 		const releaseGlobalGate = await Task.acquireGlobalRequestGate(rateLimitSeconds, async (secondsRemaining) => {
+			if (secondsRemaining < 3 && !didShowGateWait) {
+				return
+			}
 			didShowGateWait = true
 			const delayMessage = JSON.stringify({ seconds: secondsRemaining })
 			await this.task.say("api_req_rate_limit_wait", delayMessage, undefined, true)

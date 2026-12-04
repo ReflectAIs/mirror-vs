@@ -88,4 +88,72 @@ describe("filterNativeToolsForMode - disabledTools", () => {
 		expect(resultNames).not.toContain("search_and_replace")
 		expect(resultNames).not.toContain("edit")
 	})
+
+	it("prunes MCP discovery tools when no MCP servers exist, and prunes workspace/session schemas appropriately", () => {
+		const extendedTools: OpenAI.Chat.ChatCompletionTool[] = [
+			...nativeTools,
+			makeTool("search_mcp_tools"),
+			makeTool("activate_mcp_tool"),
+			makeTool("read_session_context"),
+			makeTool("get_workspace_file_tree"),
+			makeTool("get_workspace_pulse"),
+			makeTool("get_git_status"),
+			makeTool("device_action"),
+		]
+
+		const emptyMcpHub = { getServers: () => [] } as any
+		const activeMcpHub = { getServers: () => [{ name: "github", resources: [] }] } as any
+
+		// Single-tab code mode with no MCP servers
+		const codeFiltered = filterNativeToolsForMode(
+			extendedTools,
+			"code",
+			undefined,
+			undefined,
+			undefined,
+			{
+				hasSessionContext: false,
+			},
+			emptyMcpHub,
+		)
+		const codeNames = codeFiltered.map((t) => (t as any).function.name)
+		expect(codeNames).not.toContain("search_mcp_tools")
+		expect(codeNames).not.toContain("activate_mcp_tool")
+		expect(codeNames).not.toContain("read_session_context")
+		expect(codeNames).toContain("get_workspace_file_tree")
+
+		// Connected MCP hub keeps MCP discovery tools
+		const withMcp = filterNativeToolsForMode(
+			extendedTools,
+			"code",
+			undefined,
+			undefined,
+			undefined,
+			{
+				hasSessionContext: true,
+			},
+			activeMcpHub,
+		)
+		const withMcpNames = withMcp.map((t) => (t as any).function.name)
+		expect(withMcpNames).toContain("search_mcp_tools")
+		expect(withMcpNames).toContain("activate_mcp_tool")
+		expect(withMcpNames).toContain("read_session_context")
+
+		// Device mode prunes workspace meta-tools to reduce prompt bloat
+		const deviceFiltered = filterNativeToolsForMode(
+			extendedTools,
+			"device",
+			undefined,
+			undefined,
+			undefined,
+			{},
+			emptyMcpHub,
+		)
+		const deviceNames = deviceFiltered.map((t) => (t as any).function.name)
+		expect(deviceNames).not.toContain("get_workspace_file_tree")
+		expect(deviceNames).not.toContain("get_workspace_pulse")
+		expect(deviceNames).not.toContain("get_git_status")
+		expect(deviceNames).not.toContain("read_session_context")
+		expect(deviceNames).toContain("device_action")
+	})
 })

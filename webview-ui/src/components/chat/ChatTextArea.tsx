@@ -1067,7 +1067,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					"flex flex-col gap-1.5 outline-none box-border",
 					isEditMode
 						? "p-2 w-full bg-editor-background"
-						: "relative px-3 pt-2.5 pb-2 mb-2 w-[calc(100%-16px)] ml-auto mr-auto rounded-xl border border-vscode-input-border/60 bg-vscode-input-background/95 shadow-sm transition-all duration-200 focus-within:border-vscode-focusBorder focus-within:ring-1 focus-within:ring-vscode-focusBorder/25",
+						: "relative px-3 pt-2.5 pb-2 mb-2 w-[calc(100%-16px)] ml-auto mr-auto rounded-2xl border border-white/[0.09] bg-[#1a1a1d]/95 shadow-sm transition-all duration-200 focus-within:border-white/20",
 				)}>
 				<div className={cn(!isEditMode && "relative")}>
 					<div

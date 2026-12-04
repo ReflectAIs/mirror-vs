@@ -107,6 +107,7 @@ export interface UseChatMessagesReturn {
 	isProfileDisabled: boolean
 	optimisticQueue: QueuedMessage[]
 	effectiveQueue: QueuedMessage[]
+	removeOptimisticQueueItem: (id: string, text?: string) => void
 	showRetiredProviderWarning: boolean
 	setShowRetiredProviderWarning: React.Dispatch<React.SetStateAction<boolean>>
 	aggregatedCostsMap: Map<string, { totalCost: number; ownCost: number; childrenCost: number }>
@@ -114,6 +115,9 @@ export interface UseChatMessagesReturn {
 	setShowAnnouncementModal: React.Dispatch<React.SetStateAction<boolean>>
 	messageLimit: number
 	setMessageLimit: React.Dispatch<React.SetStateAction<number>>
+	hasEarlierMessages: boolean
+	hiddenEarlierCount: number
+	loadEarlierMessages: () => void
 
 	// ── Computed values ──
 	task: MirrorMessage | undefined
@@ -188,25 +192,25 @@ const playScifiSuccess = (volume: number) => {
 		const ctx = new AudioContextClass()
 		const now = ctx.currentTime
 
-		// Cute ascending futuristic synth chime arpeggio
-		const notes = [523.25, 659.25, 783.99, 1046.5]
+		// Subtle, clean two-note warm completion chime (E5 -> B5)
+		const notes = [659.25, 987.77]
 		notes.forEach((freq, index) => {
 			const osc = ctx.createOscillator()
 			const gain = ctx.createGain()
 
 			osc.type = "sine"
-			osc.frequency.setValueAtTime(freq, now + index * 0.06)
-			osc.frequency.exponentialRampToValueAtTime(freq * 1.15, now + index * 0.06 + 0.15)
+			const start = now + index * 0.085
+			osc.frequency.setValueAtTime(freq, start)
 
-			gain.gain.setValueAtTime(0, now + index * 0.06)
-			gain.gain.linearRampToValueAtTime(volume * 0.25, now + index * 0.06 + 0.02)
-			gain.gain.exponentialRampToValueAtTime(0.0001, now + index * 0.06 + 0.25)
+			gain.gain.setValueAtTime(0, start)
+			gain.gain.linearRampToValueAtTime(volume * 0.16, start + 0.015)
+			gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.28)
 
 			osc.connect(gain)
 			gain.connect(ctx.destination)
 
-			osc.start(now + index * 0.06)
-			osc.stop(now + index * 0.06 + 0.28)
+			osc.start(start)
+			osc.stop(start + 0.3)
 		})
 	} catch (e) {
 		console.error("Sci-fi sound play error:", e)
@@ -318,6 +322,26 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 	})
 	const modeShortcutText = `${isMac ? "⌘" : "Ctrl"} + . ${t("chat:forNextMode")}, ${isMac ? "⌘" : "Ctrl"} + Shift + . ${t("chat:forPreviousMode")}`
 
+	// ── Optimistic User Messages (for instant render on auto-loaded / existing tabs) ──
+	const [optimisticUserMessages, setOptimisticUserMessages] = useState<MirrorMessage[]>([])
+
+	useEffect(() => {
+		setOptimisticUserMessages([])
+	}, [currentTabId, currentTaskItem?.id])
+
+	useEffect(() => {
+		if (optimisticUserMessages.length === 0) return
+		setOptimisticUserMessages((prev) =>
+			prev.filter(
+				(opt) =>
+					!messages.some(
+						(m) =>
+							m.say === "user_feedback" && (m.text || "") === (opt.text || "") && m.ts >= opt.ts - 5000,
+					),
+			),
+		)
+	}, [messages, optimisticUserMessages.length])
+
 	// ── Optimistic Queue ──
 	const [optimisticQueue, setOptimisticQueue] = useState<QueuedMessage[]>([])
 	const effectiveQueue = useMemo(() => {
@@ -335,6 +359,10 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 			setOptimisticQueue((prev) => prev.filter((m) => !backendTexts.has(m.text)))
 		}
 	}, [messageQueue])
+
+	const removeOptimisticQueueItem = useCallback((id: string, text?: string) => {
+		setOptimisticQueue((prev) => prev.filter((m) => m.id !== id && (text === undefined || m.text !== text)))
+	}, [])
 
 	useEffect(() => {
 		if (optimisticQueue.length > 0) {
@@ -485,6 +513,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 
 	const { soundTheme = "classic" } = useExtensionState()
 	const lastPlayedRef = useRef<Record<string, number>>({})
+	const lastPlayedCelebrationTsRef = useRef<number | null>(null)
 
 	const playSound = useCallback(
 		(audioType: AudioType) => {
@@ -494,7 +523,8 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 
 			const now = Date.now()
 			const lastPlayed = lastPlayedRef.current[audioType] ?? 0
-			if (now - lastPlayed < 100) {
+			const cooldownMs = audioType === "celebration" ? 1500 : 100
+			if (now - lastPlayed < cooldownMs) {
 				return
 			}
 			lastPlayedRef.current[audioType] = now
@@ -657,8 +687,20 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 							setPrimaryButtonText(t("chat:approve.title"))
 							setSecondaryButtonText(t("chat:reject.title"))
 							break
+						case "context_truncation":
+							setSendingDisabled(true)
+							setMirrorAsk("context_truncation")
+							setEnableButtons(true)
+							setPrimaryButtonText("Remove Older Messages")
+							setSecondaryButtonText("Retry Condense")
+							break
 						case "completion_result":
-							if (!isPartial && messageQueue.length === 0) {
+							if (
+								!isPartial &&
+								messageQueue.length === 0 &&
+								lastMessage.ts !== lastPlayedCelebrationTsRef.current
+							) {
+								lastPlayedCelebrationTsRef.current = lastMessage.ts
 								playSound("celebration")
 							}
 							setSendingDisabled(isPartial)
@@ -701,13 +743,22 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 						case "api_req_rate_limit_wait":
 							setSendingDisabled(true)
 							break
-						case "api_req_started":
-							setSendingDisabled(true)
+						case "api_req_started": {
+							const info = safeJsonParse<{
+								cost?: number
+								cancelReason?: string
+								streamingFailedMessage?: string
+							}>(lastMessage.text)
+							const isDoneOrCancelled = Boolean(
+								info && (info.cost !== undefined || info.cancelReason || info.streamingFailedMessage),
+							)
+							setSendingDisabled(!isDoneOrCancelled)
 							setMirrorAsk(undefined)
 							setEnableButtons(false)
 							setPrimaryButtonText(undefined)
 							setSecondaryButtonText(undefined)
 							break
+						}
 						case "api_req_finished":
 						case "error":
 						case "text":
@@ -815,8 +866,8 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 				lastApiReqStarted.say === "api_req_started"
 			) {
 				try {
-					const cost = JSON.parse(lastApiReqStarted.text).cost
-					if (cost === undefined) {
+					const info = JSON.parse(lastApiReqStarted.text)
+					if (info.cost === undefined && !info.cancelReason && !info.streamingFailedMessage) {
 						return true
 					}
 				} catch {}
@@ -1010,6 +1061,19 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 					})
 				}
 
+				if (messagesRef.current.length > 0 && (text || images.length > 0)) {
+					setOptimisticUserMessages((prev) => [
+						...prev,
+						{
+							ts: Date.now(),
+							type: "say",
+							say: "user_feedback",
+							text,
+							images: images.length > 0 ? images : undefined,
+						},
+					])
+				}
+
 				handleChatReset()
 				virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" })
 			}
@@ -1085,6 +1149,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 				case "command":
 				case "tool":
 				case "use_mcp_server":
+				case "context_truncation":
 				case "mistake_limit_reached":
 					vscode.postMessage({
 						type: "askResponse",
@@ -1175,6 +1240,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 				case "command":
 				case "tool":
 				case "use_mcp_server":
+				case "context_truncation":
 					vscode.postMessage({
 						type: "askResponse",
 						askResponse: "noButtonClicked",
@@ -1485,31 +1551,59 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 
 	useEvent("message", handleMessage)
 
+	// Window raw messages in very long chats so per-chunk streaming updates stay O(1)
+	// while still allowing the user to expand earlier history on demand.
+	const rawWindowSize = Math.max(messageLimit * 8, 600)
+	const windowedModifiedMessages = useMemo(() => {
+		if (modifiedMessages.length <= rawWindowSize) {
+			return modifiedMessages
+		}
+		return modifiedMessages.slice(modifiedMessages.length - rawWindowSize)
+	}, [modifiedMessages, rawWindowSize])
+
 	// ── Message filtering & grouping ──
 	const visibleMessages = useMemo(() => {
-		const userMessageCheckpointHashes = new Set<string>()
-		modifiedMessages.forEach((msg) => {
+		// Keep only the latest updateTodoList per user turn so the todo card updates
+		// in-place instead of repeating every time the model advances a step.
+		const latestTodoIndexByTurn = new Set<number>()
+		let currentTurnLastTodoIdx = -1
+		windowedModifiedMessages.forEach((msg, idx) => {
 			if (
+				msg.type === "say" &&
 				msg.say === "user_feedback" &&
-				msg.checkpoint &&
-				msg.checkpoint["type"] === "user_message" &&
-				msg.checkpoint["hash"]
+				!msg.text?.startsWith("[Terminal Callback:") &&
+				!msg.text?.startsWith("[Terminal Notice:")
 			) {
-				userMessageCheckpointHashes.add(msg.checkpoint["hash"] as string)
+				if (currentTurnLastTodoIdx !== -1) {
+					latestTodoIndexByTurn.add(currentTurnLastTodoIdx)
+					currentTurnLastTodoIdx = -1
+				}
+			} else if (msg.type === "ask" && msg.ask === "tool" && msg.text) {
+				const parsed = safeJsonParse<{ tool?: string }>(msg.text)
+				if (parsed?.tool === "updateTodoList") {
+					currentTurnLastTodoIdx = idx
+				}
 			}
 		})
+		if (currentTurnLastTodoIdx !== -1) {
+			latestTodoIndexByTurn.add(currentTurnLastTodoIdx)
+		}
 
-		const newVisibleMessages = modifiedMessages.filter((message) => {
+		const newVisibleMessages = windowedModifiedMessages.filter((message, idx) => {
+			// Checkpoints remain in mirrorMessages so message revert / delete-restore can
+			// roll back workspace files, but we hide standalone checkpoint rows from the chat UI.
 			if (message.say === "checkpoint_saved") {
-				if (
-					message.checkpoint &&
-					typeof message.checkpoint === "object" &&
-					"suppressMessage" in message.checkpoint &&
-					message.checkpoint.suppressMessage
-				) {
-					return false
-				}
-				if (message.text && userMessageCheckpointHashes.has(message.text)) {
+				return false
+			}
+
+			// System-generated browser notifications injected into older sessions must not render as user messages.
+			if (message.say === "user_feedback" && message.text?.startsWith("[Browser Notification]")) {
+				return false
+			}
+
+			if (message.type === "ask" && message.ask === "tool" && message.text) {
+				const parsed = safeJsonParse<{ tool?: string }>(message.text)
+				if (parsed?.tool === "updateTodoList" && !latestTodoIndexByTurn.has(idx)) {
 					return false
 				}
 			}
@@ -1592,7 +1686,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 			.forEach((msg: MirrorMessage) => everVisibleMessagesTsRef.current.set(msg.ts, true))
 
 		return newVisibleMessages
-	}, [modifiedMessages])
+	}, [windowedModifiedMessages, modifiedMessages])
 
 	// LRU cache cleanup interval
 	useEffect(() => {
@@ -1906,11 +2000,43 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 	}, [isCondensing, visibleMessages])
 
 	// Retain 100% of groupedMessages in the frontend so chat history is never truncated.
-	// React Virtuoso natively virtualizes rendering (only mounting DOM nodes for items in the viewport),
-	// providing true infinite scrolling across the entire conversation history without DOM bloat.
-	const displayedMessages = useMemo(() => {
-		return groupedMessages
-	}, [groupedMessages])
+	// Collapse consecutive completed tool/terminal/reasoning steps into Antigravity-style "Worked for Xs >" groups.
+	const { displayedMessages, hasEarlierMessages, hiddenEarlierCount } = useMemo(() => {
+		const grouped = groupWorkMessages(groupedMessages)
+		const isWindowed = grouped.length > messageLimit
+		const sliced = isWindowed ? grouped.slice(grouped.length - messageLimit) : grouped
+		const rawOmitted = Math.max(0, modifiedMessages.length - windowedModifiedMessages.length)
+		const groupedOmitted = Math.max(0, grouped.length - sliced.length)
+
+		if (optimisticUserMessages.length === 0) {
+			return {
+				displayedMessages: sliced,
+				hasEarlierMessages: isWindowed || rawOmitted > 0,
+				hiddenEarlierCount: groupedOmitted + rawOmitted,
+			}
+		}
+		const pending = optimisticUserMessages.filter(
+			(opt) =>
+				!sliced.some(
+					(m) => m.say === "user_feedback" && (m.text || "") === (opt.text || "") && m.ts >= opt.ts - 5000,
+				),
+		)
+		return {
+			displayedMessages: pending.length > 0 ? [...sliced, ...pending] : sliced,
+			hasEarlierMessages: isWindowed || rawOmitted > 0,
+			hiddenEarlierCount: groupedOmitted + rawOmitted,
+		}
+	}, [
+		groupedMessages,
+		optimisticUserMessages,
+		messageLimit,
+		modifiedMessages.length,
+		windowedModifiedMessages.length,
+	])
+
+	const loadEarlierMessages = useCallback(() => {
+		setMessageLimit((prev) => prev + 120)
+	}, [])
 
 	const displayedMessagesRef = useRef(displayedMessages)
 	displayedMessagesRef.current = displayedMessages
@@ -1928,6 +2054,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 					</div>
 				)
 			},
+			Footer: () => <div className="h-4 shrink-0" />,
 		}),
 		[],
 	)
@@ -1935,7 +2062,12 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 	const checkpointIndices = useMemo(() => {
 		const indices: number[] = []
 		for (let i = 0; i < displayedMessages.length; i++) {
-			if (displayedMessages[i]?.say === "checkpoint_saved") {
+			const msg = displayedMessages[i] as any
+			if (
+				msg?.say === "checkpoint_saved" ||
+				(msg?.say === "work_group" &&
+					msg?.workGroupItems?.some((item: any) => item?.say === "checkpoint_saved"))
+			) {
 				indices.push(i)
 			}
 		}
@@ -2159,6 +2291,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 		isProfileDisabled,
 		optimisticQueue,
 		effectiveQueue,
+		removeOptimisticQueueItem,
 		showRetiredProviderWarning,
 		setShowRetiredProviderWarning,
 		aggregatedCostsMap,
@@ -2166,6 +2299,9 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 		setShowAnnouncementModal,
 		messageLimit,
 		setMessageLimit,
+		hasEarlierMessages,
+		hiddenEarlierCount,
+		loadEarlierMessages,
 
 		task,
 		latestTodos,
@@ -2211,4 +2347,135 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 		handleRangeChanged,
 		virtuosoComponents,
 	}
+}
+
+const WORK_SAY_TYPES = new Set([
+	"reasoning",
+	"terminal_callback",
+	"mcp_server_started",
+	"mcp_server_response",
+	"mcp_server_request_started",
+	"browser_action",
+	"browser_action_result",
+	"shell_integration_warning",
+	"command_output",
+])
+
+const WORK_ASK_TYPES = new Set(["tool", "command", "use_mcp_server", "browser_action_launch"])
+
+function isWorkMessage(msg: MirrorMessage, idx: number, total: number): boolean {
+	if (msg.type === "say") {
+		if (msg.say === "user_feedback") {
+			return Boolean(msg.text?.startsWith("[Terminal Callback:") || msg.text?.startsWith("[Terminal Notice:"))
+		}
+		if (msg.say === "api_req_started") {
+			if (idx < total - 1) return true
+			const info = safeJsonParse<{
+				cost?: number
+				cancelReason?: string
+				streamingFailedMessage?: string
+			}>(msg.text)
+			return Boolean(info && info.cost === undefined && !info.cancelReason && !info.streamingFailedMessage)
+		}
+		// Finished / non-active rate-limit or retry messages render null in ChatRow and must not split work groups
+		if (msg.say === "api_req_rate_limit_wait" || msg.say === "api_req_retry_delayed") {
+			return !(idx === total - 1 && msg.partial === true)
+		}
+		if (msg.say === "text" && (msg.text ?? "").trim() === "" && (msg.images?.length ?? 0) === 0) {
+			return true
+		}
+		return Boolean(msg.say && WORK_SAY_TYPES.has(msg.say))
+	}
+	if (msg.type === "ask") {
+		if (msg.ask === "tool") {
+			const parsed = safeJsonParse<{ tool?: string }>(msg.text)
+			if (parsed?.tool === "updateTodoList") {
+				return false
+			}
+		}
+		return Boolean(msg.ask && WORK_ASK_TYPES.has(msg.ask))
+	}
+	return false
+}
+
+function isIntermediateNarrationText(msg: MirrorMessage, idx: number, messages: MirrorMessage[]): boolean {
+	if (msg.type !== "say" || msg.say !== "text") return false
+	if (msg.images && msg.images.length > 0) return false
+	// Must be followed by at least one work step (never swallow final/trailing text)
+	const next = messages[idx + 1]
+	if (!next || !isWorkMessage(next, idx + 1, messages.length)) return false
+	const text = (msg.text || "").trim()
+	if (!text) return true
+	// Keep structured/substantive updates (headings, lists, code blocks, long explanations) visible
+	if (text.length > 220 || text.includes("\n") || text.includes("```")) {
+		return false
+	}
+	return true
+}
+
+function isTerminalCallbackMsg(msg: MirrorMessage): boolean {
+	return (
+		(msg.type === "say" && msg.say === "terminal_callback") ||
+		(msg.type === "say" &&
+			msg.say === "user_feedback" &&
+			Boolean(msg.text?.startsWith("[Terminal Callback:") || msg.text?.startsWith("[Terminal Notice:")))
+	)
+}
+
+function isCommandWithSameCmd(prev: MirrorMessage | undefined, callbackMsg: MirrorMessage): boolean {
+	if (!prev || prev.type !== "ask" || prev.ask !== "command") return false
+	const cbText = callbackMsg.text || ""
+	const cmd = parseCommandAndOutput(prev.text).command.trim()
+	if (!cmd) return false
+	return cbText.includes(`'${cmd}'`)
+}
+
+export function groupWorkMessages(messages: MirrorMessage[]): MirrorMessage[] {
+	// Deduplicate immediate back-to-back command + callback pairs (when nothing ran in between)
+	const deduped: MirrorMessage[] = []
+	for (let i = 0; i < messages.length; i++) {
+		const msg = messages[i]
+		if (isTerminalCallbackMsg(msg) && isCommandWithSameCmd(deduped[deduped.length - 1], msg)) {
+			continue
+		}
+		deduped.push(msg)
+	}
+
+	const result: MirrorMessage[] = []
+	let run: MirrorMessage[] = []
+
+	const flush = () => {
+		if (run.length === 0) return
+		// If the run is only api_req_started with no actual tools/reasoning, emit as-is
+		const hasSubstantiveWork = run.some((m) => m.say !== "api_req_started")
+		if (!hasSubstantiveWork) {
+			result.push(...run)
+		} else {
+			const firstTs = run[0]?.ts ?? 0
+			const lastTs = run[run.length - 1]?.ts ?? firstTs
+			result.push({
+				type: "say",
+				say: "work_group" as any,
+				ts: firstTs,
+				workGroupItems: run,
+				workGroupDurationMs: Math.max(1000, lastTs - firstTs),
+			} as any)
+		}
+		run = []
+	}
+
+	for (let i = 0; i < deduped.length; i++) {
+		const msg = deduped[i]
+		if (isWorkMessage(msg, i, deduped.length)) {
+			run.push(msg)
+		} else if (run.length > 0 && isIntermediateNarrationText(msg, i, deduped)) {
+			// Fold brief "Let me read..." narration into the active work group
+			run.push(msg)
+		} else {
+			flush()
+			result.push(msg)
+		}
+	}
+	flush()
+	return result
 }

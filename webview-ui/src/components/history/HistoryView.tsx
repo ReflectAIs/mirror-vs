@@ -140,7 +140,7 @@ const HistoryView = ({ onDone }: HistoryViewProps) => {
 
 	return (
 		<Tab>
-			<TabHeader className="flex flex-col gap-2.5 px-4 pt-3 pb-1 border-b border-vscode-panel-border/30 bg-vscode-sideBar-background/25">
+			<TabHeader className="flex flex-col gap-2.5 px-4 pt-3 pb-2 border-b border-white/[0.08] bg-transparent">
 				<div className="flex items-center justify-between gap-2">
 					<div className="flex items-center gap-1.5">
 						<Button
@@ -198,7 +198,7 @@ const HistoryView = ({ onDone }: HistoryViewProps) => {
 							type="text"
 							placeholder={t("history:searchPlaceholder")}
 							value={searchQuery}
-							className="w-full h-7 pl-8 pr-7 text-xs bg-vscode-input-background text-vscode-input-foreground border border-vscode-input-border rounded focus:outline-none focus:border-mirror-brand-via"
+							className="w-full h-7 pl-8 pr-7 text-xs bg-white/[0.03] text-vscode-input-foreground border border-white/[0.08] rounded-lg focus:outline-none focus:border-white/[0.2]"
 							data-testid="history-search-input"
 							onInput={(e) => {
 								const newValue = (e.target as HTMLInputElement)?.value

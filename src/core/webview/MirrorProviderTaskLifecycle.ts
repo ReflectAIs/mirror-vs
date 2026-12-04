@@ -220,16 +220,38 @@ export class TaskLifecycleManager {
 		// Immediately cancel the underlying HTTP request if one is in progress
 		task.cancelCurrentRequest()
 
+		// Immediately clear streaming flags and finalize any trailing partial message so the UI
+		// stops showing the Stop button and streaming spinner right away.
+		task.isStreaming = false
+		task.isWaitingForFirstChunk = false
+		const lastMsg = task.mirrorMessages?.at(-1)
+		if (lastMsg && lastMsg.partial === true) {
+			lastMsg.partial = false
+			void task.mirrorMessagesManager?.updateMirrorMessage?.(lastMsg)
+		}
+		if (lastMsg?.type === "say" && lastMsg.say === "api_req_started" && lastMsg.text) {
+			try {
+				const info = JSON.parse(lastMsg.text)
+				if (info.cost === undefined && !info.cancelReason && !info.streamingFailedMessage) {
+					info.cancelReason = "user_cancelled"
+					lastMsg.text = JSON.stringify(info)
+					void task.mirrorMessagesManager?.updateMirrorMessage?.(lastMsg)
+				}
+			} catch {}
+		}
+
 		// Begin abort (non-blocking)
 		task.abortTask()
 
 		// Immediately mark the original instance as abandoned to prevent any residual activity
 		task.abandoned = true
 
+		void this.provider.postStateToWebviewWithoutTaskHistory?.()
+
 		await pWaitFor(
 			() => task.isStreaming === false || task.didFinishAbortingStream || task.isWaitingForFirstChunk,
 			{
-				timeout: 3_000,
+				timeout: 500,
 			},
 		).catch(() => {
 			console.error("Failed to abort task")

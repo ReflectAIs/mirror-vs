@@ -528,5 +528,32 @@ describe("OutputInterceptor", () => {
 			// Should have omission indicator
 			expect(result.preview).toContain("[...")
 		})
+
+		it("should surface diagnostic error lines from omitted middle without duplicating head/tail or matching '0 errors'", async () => {
+			const interceptor = new OutputInterceptor({
+				executionId: "diag-1",
+				taskId: "task-1",
+				command: "vitest run",
+				storageDir,
+				previewSize: "small", // 5KB = 5120, head=2560, tail=2560
+			})
+
+			// Fill head past 2560 bytes
+			interceptor.write("HEAD: starting build...\n" + "H".repeat(2600) + "\n")
+			// Middle content with noise + a real error + a false-positive "0 errors"
+			interceptor.write("M".repeat(2000) + "\n")
+			interceptor.write("0 errors found in lint step\n")
+			interceptor.write("src/auth.ts(42,10): error TS2345: Argument of type 'string' is not assignable\n")
+			interceptor.write("M".repeat(2000) + "\n")
+			// Tail past 2560 bytes so the middle error is pushed out of tailBuffer
+			interceptor.write("T".repeat(3000) + "\nTAIL: done\n")
+
+			const result = await interceptor.finalize()
+
+			expect(result.truncated).toBe(true)
+			expect(result.preview).toContain("key diagnostic lines from omitted middle")
+			expect(result.preview).toContain("error TS2345: Argument of type 'string' is not assignable")
+			expect(result.preview).not.toContain("0 errors found in lint step")
+		})
 	})
 })

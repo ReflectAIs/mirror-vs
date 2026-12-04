@@ -54,8 +54,8 @@ describe("BatchCommandExecution", () => {
 		expect(screen.getByText("mkdir test-dir")).toBeDefined()
 		expect(screen.getByText("echo 'hello world'")).toBeDefined()
 
-		// Outer ToolDisclosure has 1 chevron, plus 2 for the two batch commands
-		const chevrons = container.querySelectorAll(".lucide-chevron-down")
+		// Outer ToolDisclosure has 1 chevron-right, plus 2 chevron-down for the two batch commands
+		const chevrons = container.querySelectorAll(".lucide-chevron-down, .lucide-chevron-right")
 		expect(chevrons.length).toBe(3)
 
 		// Clicking the first command (empty output) expands and shows informative message

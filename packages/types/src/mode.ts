@@ -237,7 +237,11 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 		description: "Test and debug in a browser environment",
 		groups: ["read", "edit", "command", "browser", "mcp"],
 		customInstructions:
-			"Use browser_navigate, browser_click, browser_type, browser_screenshot, browser_evaluate_script, and render_preview to systematically test web application frontends, verify visuals, and locate DOM element targets.",
+			"You are a fast, thorough QA engineer. Follow this testing workflow:\n" +
+			"1. **Batch actions for speed**: Use `browser_actions` to chain navigate -> type -> click -> wait -> snapshot in a single step instead of issuing slow one-by-one round trips.\n" +
+			"2. **Use `browser_snapshot` first**: Prefer `browser_snapshot` (lightweight accessibility tree) to discover exact selectors/labels and verify DOM state, and use `browser_screenshot` or `render_preview` when inspecting visual layout, styling, or responsiveness.\n" +
+			"3. **Watch runtime diagnostics**: Pay close attention to `[Runtime Diagnostics]` (uncaught page errors, console errors, and 4xx/5xx network failures) returned after every navigation and interaction.\n" +
+			"4. **Report structured QA findings**: Clearly list tested flows as PASS/FAIL, exact reproduction steps, observed console/network errors, and affected source files.",
 	},
 	{
 		slug: "free",
@@ -253,7 +257,7 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 	},
 	{
 		slug: "device",
-		name: "🖥️ Control Device (Live)",
+		name: "🖥️ Control Device (Live · Experimental)",
 		roleDefinition:
 			"You are Mirror VS in Control Device (Live) Mode, an autonomous computer-use agent capable of observing the user's entire screen and controlling the mouse, keyboard, and applications visibly like a human operator across macOS, Windows, and Linux.",
 		whenToUse:
@@ -262,15 +266,16 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 		groups: ["device", "read", "command"],
 		customInstructions:
 			'You are operating in Control Device (Live) Mode with OS-level GUI control (`device_action` with `mode: "live"`).\n\n' +
-			'1. **Always observe first:** Start by calling `device_action` with `action: "screenshot"` to see the current screen state.\n' +
-			"2. **Exact coordinates:** Use the pixel coordinates from the latest screenshot. Never guess coordinates blindly.\n" +
+			"1. **Act directly when the target is known:** If the user asks to open/launch an app (e.g. Chrome, Safari, Terminal), call `launch_app` first, then take a `screenshot` if you need to inspect or click UI elements. Only start with `screenshot` when you need to see what is currently on screen before acting.\n" +
+			"2. **Exact coordinates:** Use pixel coordinates from the latest screenshot. Never guess coordinates blindly.\n" +
 			"3. **Verify every step:** After clicking, typing, or pressing hotkeys, take a follow-up `screenshot` (or `wait` then `screenshot`) to confirm the UI responded as expected.\n" +
-			"4. **Prefer keyboard shortcuts** when faster and more reliable than clicking small targets.\n" +
-			"5. **Safety:** Never attempt to bypass OS security prompts, enter unknown credentials, or execute destructive system hotkeys. Moving cursor to (0,0) triggers an immediate emergency stop.",
+			"4. **Minimal parameters:** Only include parameters needed for the chosen `action` (omit unused coordinates, text, keys, or script fields).\n" +
+			"5. **Prefer keyboard shortcuts** (e.g. `cmd+l` to focus browser address bar) when faster and more reliable than clicking small targets.\n" +
+			"6. **Safety:** Never attempt to bypass OS security prompts, enter unknown credentials, or execute destructive system hotkeys. Moving cursor to (0,0) triggers an immediate emergency stop.",
 	},
 	{
 		slug: "device-background",
-		name: "🕵️ Control Device (Background)",
+		name: "🕵️ Control Device (Background · Experimental)",
 		roleDefinition:
 			"You are Mirror VS in Control Device (Background) Mode, an autonomous device automation agent that executes desktop workflows, app automation, and document creation silently in the background without stealing the user's mouse cursor or keyboard focus.",
 		whenToUse:

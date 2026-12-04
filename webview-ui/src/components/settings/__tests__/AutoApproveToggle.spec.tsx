@@ -26,6 +26,7 @@ describe("AutoApproveToggle", () => {
 		alwaysAllowGitCommit: false,
 		alwaysAllowFollowupQuestions: false,
 		alwaysAllowBrowser: false,
+		alwaysAllowDevice: false,
 		onToggle: mockOnToggle,
 	}
 

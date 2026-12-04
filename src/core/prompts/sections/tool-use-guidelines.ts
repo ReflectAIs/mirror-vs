@@ -5,7 +5,8 @@ export function getToolUseGuidelinesSection(): string {
 - Truncated terminal output: when output is truncated or persisted (Artifact ID: cmd-xxx.txt), call \`read_command_output\` with \`artifact_id\` (and optional \`offset\`, \`limit\`, or \`search\`) to read or search the output in parts.
 - Edit code: \`apply_diff\` | Create file: \`write_to_file\` | Shell command: \`execute_command\`
 - Non-interactive execution: always use non-interactive flags (-y, --no-input, -d) and '--progress=plain' with 'docker compose' commands to prevent TTY progress spinners from hanging.
-- Web info: \`web_search\` or \`read_url\` | List files: \`list_files\`
+- Web info: \`web_search\`, \`docs_search\`, \`package_search\`, \`github_search\`, or \`read_url\` | List files: \`list_files\`
+- Browser verification: after UI/frontend changes, verify real user flows in the browser using \`browser_snapshot\` and \`browser_actions\` (check empty states, create/edit/delete forms, and error states); reserve \`browser_screenshot\` for visual layout checks instead of taking screenshots after every step.
 - Refresh context: \`get_workspace_file_tree\`, \`get_workspace_pulse\`, \`get_git_status\`
 - Session shared context: use \`read_session_context\` to pull sibling-tab awareness, shared knowledge notes, and user-curated session notes on demand
 

@@ -47,6 +47,7 @@ export async function getEnvironmentDetails(
 	// Skipping redundant re-generation saves 500-1,200 tokens per turn and prevents
 	// cache-busting timestamp/tab shifts.
 	const isIntermediate = options?.isIntermediateTurn === true
+	const isDeviceMode = effectiveMode === "device" || effectiveMode === "device-background"
 
 	// ── SEMI-STATIC BLOCK (cacheable — changes infrequently) ──────────────
 
@@ -64,8 +65,8 @@ export async function getEnvironmentDetails(
 		details += `<model>${modelId}</model>\n`
 	}
 
-	// 2. Workspace File Tree (semi-static — changes on file create/delete)
-	if (includeFileDetails) {
+	// 2. Workspace File Tree (semi-static — skipped in device control modes to save tokens)
+	if (includeFileDetails && !isDeviceMode) {
 		details += `\n\n# Current Workspace Directory (${mirror.cwd.toPosix()}) Files\n`
 		const isDesktop = arePathsEqual(mirror.cwd, path.join(os.homedir(), "Desktop"))
 
@@ -141,15 +142,16 @@ export async function getEnvironmentDetails(
 		}
 	}
 
-	// 6. Workspace Pulse (semi-static signal about project health)
+	// 6. Workspace Pulse (semi-static signal about project health — skipped in device control modes)
 	// Fetch git status once and share it with both the pulse (architect mode) and the
 	// volatile Git Status block below, avoiding duplicate `getGitStatus` calls.
 	const { maxGitStatusFiles = 0 } = state ?? {}
-	const needsGitStatus = maxGitStatusFiles > 0 || (includeFileDetails && effectiveMode === "architect")
+	const needsGitStatus =
+		!isDeviceMode && (maxGitStatusFiles > 0 || (includeFileDetails && effectiveMode === "architect"))
 	const gitStatusLimit = maxGitStatusFiles > 0 ? maxGitStatusFiles : 50
 	const sharedGitStatus = needsGitStatus ? ((await getGitStatus(mirror.cwd, gitStatusLimit)) ?? undefined) : undefined
 
-	if (includeFileDetails) {
+	if (!isDeviceMode && includeFileDetails) {
 		// Pass the already-read recently-modified files: `getAndClearRecentlyModifiedFiles()`
 		// is a destructive read, so letting the pulse call it again would always yield an
 		// empty list and the pulse's "Recent Changes" section would never appear.
@@ -158,7 +160,7 @@ export async function getEnvironmentDetails(
 			gitStatus: sharedGitStatus,
 		})
 		details += pulse
-	} else if (!isIntermediate) {
+	} else if (!isDeviceMode && !isIntermediate) {
 		details += `\n\n# Workspace Pulse\n(Use \`get_workspace_pulse\` for live project health data — diagnostics, git branch, terminals, recent changes.)`
 	}
 
@@ -284,7 +286,7 @@ export async function getEnvironmentDetails(
 
 	// 11. Sibling Tabs in Session (semi-static overview — deep inspection via read_session_context)
 	// Only injected on initial/non-intermediate turns to prevent cross-tab cache invalidation during multi-tab workflows.
-	if (!isIntermediate && mirror.sessionId && mirrorProvider) {
+	if (!isDeviceMode && !isIntermediate && mirror.sessionId && mirrorProvider) {
 		const sessionContext = await mirrorProvider.buildSessionSharedContext(mirror.taskId)
 		if (sessionContext) {
 			details += `\n\n${sessionContext}`

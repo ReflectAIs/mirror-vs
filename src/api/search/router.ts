@@ -13,6 +13,11 @@
 import type { SearchProvider } from "./provider"
 import type { SearchResult, SearchOptions } from "./types"
 import { SearchProviderRegistry } from "./registry"
+import { bingRssProvider } from "./providers/bing-rss"
+import { wikipediaProvider } from "./providers/wikipedia"
+
+SearchProviderRegistry.register("bing-rss", bingRssProvider)
+SearchProviderRegistry.register("wikipedia", wikipediaProvider)
 
 export type ProviderSelector = () => string | undefined
 
@@ -37,21 +42,38 @@ export class SearchProviderRouter {
 	}
 
 	/**
-	 * Perform a web search using the active provider.
-	 * Falls back to DuckDuckGo if the active provider is unavailable.
+	 * Perform a web search using the active provider, with automatic multi-engine
+	 * fallback (DuckDuckGo → Bing RSS → Wikipedia) if the active provider throws
+	 * (e.g. rate-limited or blocked by a bot challenge).
 	 */
 	static async search(query: string, options?: SearchOptions): Promise<SearchResult[]> {
-		let provider = SearchProviderRouter.getActiveProvider()
-
-		if (!provider) {
-			// Fall back to DuckDuckGo
-			provider = SearchProviderRegistry.get("duckduckgo")
-		}
-		if (!provider) {
+		if (SearchProviderRegistry.getAvailable().length === 0) {
 			throw new Error("No search provider is configured or available.")
 		}
 
-		return provider.search(query, options)
+		const activeProvider = SearchProviderRouter.getActiveProvider() ?? SearchProviderRegistry.get("duckduckgo")
+		if (!activeProvider) {
+			throw new Error("No search provider is configured or available.")
+		}
+
+		try {
+			return await activeProvider.search(query, options)
+		} catch (primaryErr) {
+			const fallbackKeys = ["bing-rss", "wikipedia"].filter(
+				(k) => SearchProviderRegistry.get(k) && SearchProviderRegistry.get(k) !== activeProvider,
+			)
+			for (const key of fallbackKeys) {
+				const fallback = SearchProviderRegistry.get(key)
+				if (!fallback) continue
+				try {
+					const results = await fallback.search(query, options)
+					if (results.length > 0) return results
+				} catch {
+					// try next fallback
+				}
+			}
+			throw primaryErr
+		}
 	}
 
 	/**

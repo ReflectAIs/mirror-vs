@@ -121,4 +121,45 @@ describe("compactStaleToolResults (token-saving micro-compaction)", () => {
 		const latestToolBlock = (res.messages[res.messages.length - 2].content as any[])[0]
 		expect(latestToolBlock.content).toBe(largeOutput)
 	})
+
+	it("quantizes compaction cutoff across consecutive turns to preserve prompt-cache prefix stability", () => {
+		const largeOutput = "z".repeat(2500)
+		const messages: ApiMessage[] = [
+			{
+				role: "assistant",
+				content: [{ type: "tool_use", id: "read_1", name: "read_file", input: { path: "src/auth.ts" } }],
+			},
+			makeToolResultMsg("read_1", largeOutput),
+			makeAssistantMsg("turn 1 done"),
+			{ role: "user", content: "next" },
+			{
+				role: "assistant",
+				content: [{ type: "tool_use", id: "read_2", name: "read_file", input: { path: "src/db.ts" } }],
+			},
+			makeToolResultMsg("read_2", largeOutput),
+			makeAssistantMsg("turn 2 done"),
+			{ role: "user", content: "keep going" },
+			makeAssistantMsg("working"),
+		]
+
+		const r1 = compactStaleToolResults(messages, { keepRecentMessages: 4, minChars: 1000, quantizeBlockSize: 4 })
+		// rawCutoff = 9 - 4 = 5 -> quantized cutoffIndex = 4 (includes src/auth.ts stub)
+		expect(r1.cutoffIndex).toBe(4)
+		expect((r1.messages[1].content as any[])[0].content).toContain("read_file: src/auth.ts")
+
+		// Adding 2 more messages (length = 11 -> rawCutoff = 7 -> still quantized cutoffIndex = 4!)
+		const messagesPlusOneTurn: ApiMessage[] = [
+			...messages,
+			{ role: "user", content: "more" },
+			makeAssistantMsg("still working"),
+		]
+		const r2 = compactStaleToolResults(messagesPlusOneTurn, {
+			keepRecentMessages: 4,
+			minChars: 1000,
+			quantizeBlockSize: 4,
+		})
+		expect(r2.cutoffIndex).toBe(4)
+		// Byte-for-byte identical compacted prefix for prompt cache hit
+		expect(JSON.stringify(r2.messages.slice(0, 4))).toBe(JSON.stringify(r1.messages.slice(0, 4)))
+	})
 })

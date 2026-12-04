@@ -470,29 +470,29 @@ describe("ProviderSettingsManager", () => {
 				}),
 			)
 
-			// Include a legacy provider-specific field (groqApiKey) that is no
-			// longer in the schema — passthrough() must keep it.
+			// Include a legacy provider-specific field (chutesApiKey) on a retired provider —
+			// passthrough() must keep all legacy fields intact.
 			const retiredConfig = {
-				apiProvider: "groq",
+				apiProvider: "chutes",
 				apiKey: "legacy-key",
 				apiModelId: "legacy-model",
 				openAiBaseUrl: "https://legacy.example/v1",
 				openAiApiKey: "legacy-openai-key",
 				modelMaxTokens: 4096,
-				groqApiKey: "legacy-groq-specific-key",
-			} as ProviderSettings
+				chutesApiKey: "legacy-chutes-specific-key",
+			} as unknown as ProviderSettings
 
 			await providerSettingsManager.saveConfig("retired", retiredConfig)
 
 			const storedConfig = JSON.parse(mockSecrets.store.mock.calls[mockSecrets.store.mock.calls.length - 1][1])
-			expect(storedConfig.apiConfigs.retired.apiProvider).toBe("groq")
+			expect(storedConfig.apiConfigs.retired.apiProvider).toBe("chutes")
 			expect(storedConfig.apiConfigs.retired.apiKey).toBe("legacy-key")
 			expect(storedConfig.apiConfigs.retired.apiModelId).toBe("legacy-model")
 			expect(storedConfig.apiConfigs.retired.openAiBaseUrl).toBe("https://legacy.example/v1")
 			expect(storedConfig.apiConfigs.retired.openAiApiKey).toBe("legacy-openai-key")
 			expect(storedConfig.apiConfigs.retired.modelMaxTokens).toBe(4096)
 			// Verify legacy provider-specific field is preserved via passthrough
-			expect(storedConfig.apiConfigs.retired.groqApiKey).toBe("legacy-groq-specific-key")
+			expect(storedConfig.apiConfigs.retired.chutesApiKey).toBe("legacy-chutes-specific-key")
 			expect(storedConfig.apiConfigs.retired.id).toBeTruthy()
 		})
 	})
@@ -799,7 +799,7 @@ describe("ProviderSettingsManager", () => {
 				apiConfigs: {
 					retired: {
 						id: "retired-id",
-						apiProvider: "groq",
+						apiProvider: "chutes",
 						apiKey: "legacy-key",
 						apiModelId: "legacy-model",
 						openAiBaseUrl: "https://legacy.example/v1",
@@ -813,7 +813,7 @@ describe("ProviderSettingsManager", () => {
 
 			const exported = await providerSettingsManager.export()
 
-			expect(exported.apiConfigs.retired.apiProvider).toBe("groq")
+			expect(exported.apiConfigs.retired.apiProvider).toBe("chutes")
 			expect(exported.apiConfigs.retired.apiKey).toBe("legacy-key")
 			expect(exported.apiConfigs.retired.apiModelId).toBe("legacy-model")
 			expect(exported.apiConfigs.retired.openAiBaseUrl).toBe("https://legacy.example/v1")

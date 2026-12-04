@@ -210,3 +210,34 @@ export async function handleOpenSkillFile(provider: MirrorProvider, message: Web
 		vscode.window.showErrorMessage(`Failed to open skill file: ${errorMessage}`)
 	}
 }
+
+/**
+ * Handles the toggleSkill message - enables or disables a skill globally.
+ */
+export async function handleToggleSkill(
+	provider: MirrorProvider,
+	message: WebviewMessage,
+): Promise<SkillMetadata[] | undefined> {
+	try {
+		const skillName = message.skillName
+		const enabled = Boolean(message.bool)
+		if (!skillName) {
+			return undefined
+		}
+
+		const skillsManager = provider.getSkillsManager()
+		if (!skillsManager) {
+			throw new Error(t("skills:errors.manager_unavailable"))
+		}
+
+		await skillsManager.toggleSkill(skillName, enabled)
+		const skills = skillsManager.getSkillsMetadata()
+		await provider.postMessageToWebview({ type: "skills", skills })
+		await provider.postStateToWebviewWithoutMirrorMessages()
+		return skills
+	} catch (error) {
+		const errorMessage = error instanceof Error ? error.message : String(error)
+		provider.log(`Error toggling skill: ${errorMessage}`)
+		return undefined
+	}
+}

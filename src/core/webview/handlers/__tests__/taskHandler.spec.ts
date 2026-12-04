@@ -149,4 +149,76 @@ describe("handleAskResponse", () => {
 		)
 		expect(initiateTaskLoopMock).not.toHaveBeenCalled()
 	})
+
+	it("resumes interrupted/restored task when Run (yesButtonClicked) is clicked with no live ask awaiting without wiping history", async () => {
+		const initiateTaskLoopMock = vi.fn()
+		const startWithContentMock = vi.fn()
+		const handleWebviewAskResponseMock = vi.fn()
+		const lastMsg = { type: "ask", ask: "command", text: "npm run test:live", isAnswered: false }
+
+		const mockTask = {
+			taskId: "task-interrupted",
+			_started: false,
+			isLoopActive: false,
+			isWaitingOnAsk: false,
+			taskAsk: undefined,
+			mirrorMessages: [lastMsg],
+			handleWebviewAskResponse: handleWebviewAskResponseMock,
+			startWithContent: startWithContentMock,
+			initiateTaskLoop: initiateTaskLoopMock,
+			say: vi.fn().mockResolvedValue(undefined),
+		}
+		mockProvider.getCurrentTask.mockReturnValue(mockTask)
+
+		await handleAskResponse(mockProvider as unknown as MirrorProvider, {
+			type: "askResponse",
+			askResponse: "yesButtonClicked",
+		})
+
+		expect(handleWebviewAskResponseMock).not.toHaveBeenCalled()
+		expect(startWithContentMock).not.toHaveBeenCalled()
+		expect(lastMsg.isAnswered).toBe(true)
+		expect(initiateTaskLoopMock).toHaveBeenCalledWith([
+			{
+				type: "text",
+				text: expect.stringContaining("npm run test:live"),
+			},
+		])
+	})
+
+	it("preserves existing chat history when sending a new text message on a restored task (_started === false)", async () => {
+		const initiateTaskLoopMock = vi.fn()
+		const startWithContentMock = vi.fn()
+		const sayMock = vi.fn().mockResolvedValue(undefined)
+
+		const mockTask = {
+			taskId: "task-restored",
+			_started: false,
+			isLoopActive: false,
+			isWaitingOnAsk: false,
+			taskAsk: undefined,
+			mirrorMessages: [{ type: "say", say: "text", text: "Previous chat message", ts: 1000 }],
+			handleWebviewAskResponse: vi.fn(),
+			startWithContent: startWithContentMock,
+			initiateTaskLoop: initiateTaskLoopMock,
+			say: sayMock,
+		}
+		mockProvider.getCurrentTask.mockReturnValue(mockTask)
+
+		await handleAskResponse(mockProvider as unknown as MirrorProvider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text: "All done now?",
+			images: [],
+		})
+
+		expect(startWithContentMock).not.toHaveBeenCalled()
+		expect(sayMock).toHaveBeenCalledWith("user_feedback", "All done now?", [])
+		expect(initiateTaskLoopMock).toHaveBeenCalledWith([
+			{
+				type: "text",
+				text: "<user_message>\nAll done now?\n</user_message>",
+			},
+		])
+	})
 })

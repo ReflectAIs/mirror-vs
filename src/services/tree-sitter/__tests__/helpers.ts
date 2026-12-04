@@ -28,6 +28,8 @@ export const debugLog = (message: string, ...args: any[]) => {
 // Store the initialized TreeSitter for reuse
 let initializedTreeSitter: { Parser: typeof Parser; Language: typeof Language } | null = null
 
+const DIST_DIR = path.resolve(__dirname, "../../../dist")
+
 // Function to initialize tree-sitter
 export async function initializeTreeSitter() {
 	if (!initializedTreeSitter) {
@@ -39,7 +41,7 @@ export async function initializeTreeSitter() {
 
 		Language.load = async (wasmPath: string) => {
 			const filename = path.basename(wasmPath)
-			const correctPath = path.join(process.cwd(), "dist", filename)
+			const correctPath = path.join(DIST_DIR, filename)
 			// console.log(`Redirecting WASM load from ${wasmPath} to ${correctPath}`)
 			return originalLoad(correctPath)
 		}
@@ -84,7 +86,7 @@ export async function testParseSourceCodeDefinitions(
 	const parser = new Parser()
 
 	// Load language and configure parser
-	const wasmPath = path.join(process.cwd(), `dist/${wasmFile}`)
+	const wasmPath = path.join(DIST_DIR, wasmFile)
 	const lang = await Language.load(wasmPath)
 	parser.setLanguage(lang)
 
@@ -113,7 +115,7 @@ export async function testParseSourceCodeDefinitions(
 export async function inspectTreeStructure(content: string, language: string = "typescript"): Promise<string> {
 	const { Parser, Language } = await initializeTreeSitter()
 	const parser = new Parser()
-	const wasmPath = path.join(process.cwd(), `dist/tree-sitter-${language}.wasm`)
+	const wasmPath = path.join(DIST_DIR, `tree-sitter-${language}.wasm`)
 	const lang = await Language.load(wasmPath)
 	parser.setLanguage(lang)
 

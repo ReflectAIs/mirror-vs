@@ -45,6 +45,7 @@ export class ToolRepetitionDetector {
 	private consecutiveBaseCommandCount: number = 0
 
 	private recentToolCalls: string[] = []
+	private lastDevicePointerAction: { action: string; x: number; y: number; count: number } | null = null
 
 	/**
 	 * Checks if the current tool call is identical to the previous one
@@ -155,7 +156,43 @@ export class ToolRepetitionDetector {
 			}
 		}
 
-		if (reachedIdenticalLimit || reachedCliLoopLimit || reachedCycle) {
+		// Detect spatial proximity GUI loops (e.g. clicking/moving around the exact same stuck coordinate +/- 15px)
+		let reachedSpatialGuiLoop = false
+		let spatialLoopAction = ""
+		if (currentToolCallBlock.name === "device_action") {
+			const devArgs = (currentToolCallBlock.nativeArgs as any) ?? (currentToolCallBlock.params as any) ?? {}
+			const action = typeof devArgs.action === "string" ? devArgs.action : ""
+			const xNum = devArgs.x !== undefined ? Number(devArgs.x) : NaN
+			const yNum = devArgs.y !== undefined ? Number(devArgs.y) : NaN
+			if (
+				(action === "click" || action === "move" || action === "scroll") &&
+				Number.isFinite(xNum) &&
+				Number.isFinite(yNum)
+			) {
+				if (
+					this.lastDevicePointerAction &&
+					this.lastDevicePointerAction.action === action &&
+					Math.abs(this.lastDevicePointerAction.x - xNum) <= 15 &&
+					Math.abs(this.lastDevicePointerAction.y - yNum) <= 15
+				) {
+					this.lastDevicePointerAction.count++
+					const spatialLimit =
+						this.consecutiveIdenticalToolCallLimit > 0 ? this.consecutiveIdenticalToolCallLimit : 0
+					if (spatialLimit > 0 && this.lastDevicePointerAction.count >= spatialLimit) {
+						reachedSpatialGuiLoop = true
+						spatialLoopAction = `${action} near (${Math.round(xNum)}, ${Math.round(yNum)})`
+					}
+				} else {
+					this.lastDevicePointerAction = { action, x: xNum, y: yNum, count: 0 }
+				}
+			} else if (action !== "screenshot" && action !== "wait") {
+				this.lastDevicePointerAction = null
+			}
+		} else {
+			this.lastDevicePointerAction = null
+		}
+
+		if (reachedIdenticalLimit || reachedCliLoopLimit || reachedCycle || reachedSpatialGuiLoop) {
 			const stuckCommand = this.previousBaseCommand || "command"
 
 			// Reset counters to allow recovery if user guides the AI past this point
@@ -164,14 +201,17 @@ export class ToolRepetitionDetector {
 			this.consecutiveBaseCommandCount = 0
 			this.previousBaseCommand = null
 			this.recentToolCalls = []
+			this.lastDevicePointerAction = null
 
-			const loopDetail = reachedCliLoopLimit
-				? `Repeated CLI execution loop detected for '${stuckCommand}'. If the command requires non-interactive flags (e.g., '--non-interactive' for Firebase), browser authentication, or is stuck waiting for input, please guide the model or provide the required input.`
-				: reachedCycle
-					? detectedCycleLength === 2
-						? `Alternating tool repetition loop detected between tools. Please try a different approach.`
-						: `Cyclic tool repetition loop detected across ${detectedCycleLength} tools. Please try a different approach.`
-					: t("tools:toolRepetitionLimitReached", { toolName: currentToolCallBlock.name })
+			const loopDetail = reachedSpatialGuiLoop
+				? `Repeated spatial GUI loop detected for device_action (${spatialLoopAction}). The UI element may not have responded; take a fresh screenshot or try an alternative interaction.`
+				: reachedCliLoopLimit
+					? `Repeated CLI execution loop detected for '${stuckCommand}'. If the command requires non-interactive flags (e.g., '--non-interactive' for Firebase), browser authentication, or is stuck waiting for input, please guide the model or provide the required input.`
+					: reachedCycle
+						? detectedCycleLength === 2
+							? `Alternating tool repetition loop detected between tools. Please try a different approach.`
+							: `Cyclic tool repetition loop detected across ${detectedCycleLength} tools. Please try a different approach.`
+						: t("tools:toolRepetitionLimitReached", { toolName: currentToolCallBlock.name })
 
 			// Return result indicating execution should not be allowed
 			return {

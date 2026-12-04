@@ -28,12 +28,15 @@ export async function handleWebviewDidLaunch(provider: MirrorProvider): Promise<
 		// so no AI loop runs — the user can interact with it by clicking.
 		await provider.restoreSessionTabs()
 
-		// If an empty task already exists in memory, switch to it.
-		const allTasks = provider.getAllTasksSorted()
-		const emptyTask = allTasks.find((t) => t.mirrorMessages.length === 0 && !t._started)
+		// If no non-empty active tab is focused and an empty task already exists in memory, switch to it.
+		const activeAfterRestore = provider.getCurrentTask()
+		if (!activeAfterRestore || activeAfterRestore.mirrorMessages.length === 0) {
+			const allTasks = provider.getAllTasksSorted()
+			const emptyTask = allTasks.find((t) => t.mirrorMessages.length === 0 && !t._started)
 
-		if (emptyTask) {
-			await provider.switchToTask(emptyTask.taskId)
+			if (emptyTask) {
+				await provider.switchToTask(emptyTask.taskId)
+			}
 		}
 	} catch (error) {
 		provider.log(`Error restoring session/modes on launch: ${error}`)
@@ -333,9 +336,48 @@ export async function handleAskResponse(provider: MirrorProvider, message: Webvi
 				`lastMsgType=${lastMsg?.type} lastMsgAsk=${lastMsg?.ask} started=${(currentTask as any)._started} isLoopActive=${currentTask.isLoopActive}`,
 		)
 
-		if (isWaitingOnAsk || isButtonResponse || hasPendingAsk) {
+		const lastAsk = [...(currentTask.mirrorMessages ?? [])].reverse().find((m) => m.type === "ask")
+		const hasExistingHistory =
+			(currentTask.mirrorMessages?.length ?? 0) > 0 || Boolean((currentTask as any).historyItem)
+		const isInterruptedAsk =
+			isButtonResponse &&
+			!isWaitingOnAsk &&
+			!hasPendingAsk &&
+			!currentTask.isLoopActive &&
+			lastAsk !== undefined &&
+			!lastAsk.isAnswered
+
+		if (isInterruptedAsk) {
+			// Task was interrupted/restored from history with a pending ask (e.g. Run/Deny on command),
+			// but no live ask() promise is awaiting. Resume the loop directly with the user's decision.
+			lastAsk.isAnswered = true
+			const pendingCmd =
+				lastAsk.ask === "command" && lastAsk.text ? lastAsk.text.split("\n")[0]?.trim() : undefined
+			const resumePrompt =
+				resolved.text?.trim() ||
+				(message.askResponse === "yesButtonClicked"
+					? pendingCmd
+						? `Approved. Please execute the pending command (\`${pendingCmd}\`) and continue the task.`
+						: "Approved. Please continue the task."
+					: "The user denied the pending action. Adjust your approach or ask how to proceed.")
+
+			if (!(currentTask as any)._started && !hasExistingHistory && currentTask.startWithContent) {
+				await currentTask.startWithContent(resumePrompt, resolved.images)
+			} else if (currentTask.initiateTaskLoop) {
+				;(currentTask as any)._started = true
+				currentTask.abort = false
+				await currentTask.say?.("user_feedback", resumePrompt, resolved.images)
+				const { formatResponse } = await import("../../prompts/responses")
+				const imageBlocks = formatResponse.imageBlocks(resolved.images)
+				void currentTask.initiateTaskLoop([
+					{ type: "text" as const, text: `<user_message>\n${resumePrompt}\n</user_message>` },
+					...imageBlocks,
+				])
+			}
+			await provider.postStateToWebview?.()
+		} else if (isWaitingOnAsk || isButtonResponse || hasPendingAsk) {
 			currentTask.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images)
-		} else if (!(currentTask as any)._started && currentTask.startWithContent) {
+		} else if (!(currentTask as any)._started && !hasExistingHistory && currentTask.startWithContent) {
 			await currentTask.startWithContent(resolved.text, resolved.images)
 		} else if (
 			!currentTask.isLoopActive &&
@@ -343,6 +385,10 @@ export async function handleAskResponse(provider: MirrorProvider, message: Webvi
 			currentTask.say &&
 			currentTask.initiateTaskLoop
 		) {
+			;(currentTask as any)._started = true
+			if (lastAsk && !lastAsk.isAnswered) {
+				lastAsk.isAnswered = true
+			}
 			currentTask.abort = false
 			await currentTask.say("user_feedback", resolved.text, resolved.images)
 			const { formatResponse } = await import("../../prompts/responses")

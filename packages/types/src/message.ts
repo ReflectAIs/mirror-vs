@@ -36,6 +36,7 @@ export const mirrorAsks = [
 	"mistake_limit_reached",
 	"use_mcp_server",
 	"auto_approval_max_req_reached",
+	"context_truncation",
 ] as const
 
 export const mirrorAskSchema = z.enum(mirrorAsks)
@@ -81,7 +82,13 @@ export function isResumableAsk(ask: MirrorAsk): ask is ResumableAsk {
  * Asks that put the task into an "user interaction required" state.
  */
 
-export const interactiveAsks = ["followup", "command", "tool", "use_mcp_server"] as const satisfies readonly MirrorAsk[]
+export const interactiveAsks = [
+	"followup",
+	"command",
+	"tool",
+	"use_mcp_server",
+	"context_truncation",
+] as const satisfies readonly MirrorAsk[]
 
 export type InteractiveAsk = (typeof interactiveAsks)[number]
 

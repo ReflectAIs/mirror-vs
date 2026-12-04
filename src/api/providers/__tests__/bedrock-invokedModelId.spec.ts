@@ -107,8 +107,8 @@ describe("AwsBedrockHandler with invokedModelId", () => {
 
 		// Verify that getModel returns the updated model info
 		const initialModel = handler.getModel()
-		//the default prompt router model has an input price of 3. After the stream is handled it should be updated to 8
-		expect(initialModel.info.inputPrice).toBe(3)
+		// The default prompt router model (claude-3-5-haiku) has input price 0.8. After stream handles claude-3-opus it updates to 15.
+		expect(initialModel.info.inputPrice).toBe(0.8)
 
 		// Create a spy on the getModel
 		const getModelByIdSpy = vitest.spyOn(handler, "getModelById")

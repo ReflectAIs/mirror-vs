@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next"
 import { useExtensionState } from "@src/context/ExtensionStateContext"
 
 import MarkdownBlock from "../common/MarkdownBlock"
-import { Lightbulb, ChevronUp } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 interface ReasoningBlockProps {
@@ -92,42 +92,31 @@ export const ReasoningBlock = ({ content, ts, isStreaming, isLast, isPartial, du
 		<div className="my-1 group">
 			<div
 				className={cn(
-					"inline-flex items-center gap-1.5 py-0.5 text-[11px] cursor-pointer select-none transition-colors duration-150",
+					"inline-flex items-center gap-1 py-0.5 text-[12px] cursor-pointer select-none transition-colors duration-150",
 					isActivelyThinking
-						? "text-vscode-foreground font-medium"
-						: "text-vscode-descriptionForeground hover:text-vscode-foreground",
+						? "text-vscode-foreground/90 font-medium animate-pulse"
+						: "text-vscode-descriptionForeground/75 hover:text-vscode-foreground",
 				)}
 				onClick={handleToggle}>
-				<Lightbulb
-					className={cn(
-						"size-3 shrink-0",
-						isActivelyThinking
-							? "text-amber-400 animate-pulse"
-							: "text-vscode-descriptionForeground/70 group-hover:text-vscode-descriptionForeground",
-					)}
-				/>
 				<span className="tracking-tight">
 					{isActivelyThinking
 						? t("chat:reasoning.thinking")
-						: t("chat:reasoning.thought", { defaultValue: "Thought" })}
+						: `${t("chat:reasoning.thought", { defaultValue: "Thought" })} for ${secondsLabel}`}
 				</span>
-				{seconds > 0 && (
-					<span className="text-[10px] font-mono opacity-60">
-						· {secondsLabel}
-						{isActivelyThinking && " …"}
-					</span>
+				{isActivelyThinking && seconds > 0 && (
+					<span className="text-[11px] font-mono opacity-60">({secondsLabel})</span>
 				)}
-				<ChevronUp
+				<ChevronRight
 					className={cn(
-						"size-2.5 shrink-0 transition-transform duration-150 text-vscode-descriptionForeground/50 group-hover:text-vscode-descriptionForeground",
-						isCollapsed && "-rotate-180",
+						"size-3 shrink-0 transition-transform duration-150 text-vscode-descriptionForeground/60 group-hover:text-vscode-foreground",
+						!isCollapsed && "rotate-90",
 					)}
 				/>
 			</div>
 			{(content?.trim()?.length ?? 0) > 0 && !isCollapsed && (
 				<div
 					ref={contentRef}
-					className="mt-1.5 pl-3 border-l border-vscode-editorGroup-border/40 py-1 text-[11px] leading-relaxed text-vscode-descriptionForeground/85 font-mono break-words max-h-64 overflow-y-auto">
+					className="mt-1 pl-3 border-l border-white/[0.08] py-1 text-[11.5px] leading-relaxed text-vscode-descriptionForeground/85 break-words max-h-64 overflow-y-auto">
 					<MarkdownBlock markdown={content} />
 				</div>
 			)}

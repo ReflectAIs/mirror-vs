@@ -557,4 +557,17 @@ describe("getEnvironmentDetails", () => {
 		expect(third).toContain("# Git Status")
 		expect(third).toContain("M src/new-file.ts")
 	})
+
+	it("should omit workspace file tree and workspace pulse in device control modes to save tokens", async () => {
+		mockProvider.getState.mockResolvedValue({
+			...mockState,
+			mode: "device",
+			apiConfiguration: { todoListEnabled: false },
+		})
+
+		const result = await getEnvironmentDetails(mockMirror as Task, true, "device")
+		expect(result).toContain("<slug>device</slug>")
+		expect(result).not.toContain("# Current Workspace Directory")
+		expect(result).not.toContain("# Workspace Pulse")
+	})
 })

@@ -67,6 +67,7 @@ export default defineConfig(({ mode }) => {
 		...(gitSha ? { "process.env.PKG_SHA": JSON.stringify(gitSha) } : {}),
 	}
 
+	const isProd = mode === "production"
 	const plugins: PluginOption[] = [
 		react({
 			babel: {
@@ -76,7 +77,7 @@ export default defineConfig(({ mode }) => {
 		tailwindcss(),
 		persistPortPlugin(),
 		wasmPlugin(),
-		sourcemapPlugin(),
+		...(!isProd ? [sourcemapPlugin()] : []),
 	]
 
 	return {
@@ -92,10 +93,8 @@ export default defineConfig(({ mode }) => {
 			outDir,
 			emptyOutDir: true,
 			reportCompressedSize: false,
-			// Generate complete source maps with original TypeScript sources
-			sourcemap: true,
-			// Ensure source maps are properly included in the build
-			minify: mode === "production" ? "esbuild" : false,
+			sourcemap: !isProd,
+			minify: isProd ? "esbuild" : false,
 			// Use a single combined CSS bundle so all webviews share styles
 			cssCodeSplit: false,
 			rollupOptions: {

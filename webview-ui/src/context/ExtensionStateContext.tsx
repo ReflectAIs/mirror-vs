@@ -46,6 +46,8 @@ export interface ExtensionStateContextType extends ExtensionState {
 	setAlwaysAllowFollowupQuestions: (value: boolean) => void // Setter for the new property
 	alwaysAllowBrowser: boolean
 	setAlwaysAllowBrowser: (value: boolean) => void
+	alwaysAllowDevice: boolean
+	setAlwaysAllowDevice: (value: boolean) => void
 	followupAutoApproveTimeoutMs: number | undefined // Timeout in ms for auto-approving follow-up questions
 	setFollowupAutoApproveTimeoutMs: (value: number) => void // Setter for the timeout
 	profileThresholds: Record<string, number>
@@ -185,14 +187,39 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 			newState.activeTabId !== prevState.activeTabId)
 
 	if (!isTaskSwitch) {
+		const incomingLen = newState.mirrorMessages?.length ?? 0
+		const prevLen = prevState.mirrorMessages?.length ?? 0
 		if (
 			newState.mirrorMessagesSeq !== undefined &&
 			prevState.mirrorMessagesSeq !== undefined &&
 			newState.mirrorMessagesSeq <= prevState.mirrorMessagesSeq &&
-			newState.mirrorMessages !== undefined
+			newState.mirrorMessages !== undefined &&
+			incomingLen <= prevLen
 		) {
 			rest.mirrorMessages = prevState.mirrorMessages
 			rest.mirrorMessagesSeq = prevState.mirrorMessagesSeq
+		} else if (newState.mirrorMessages !== undefined && prevState.mirrorMessages.length > 0) {
+			// Guard against an in-flight state snapshot overwriting newer streaming chunks
+			// or completed messages delivered via `messageUpdated`.
+			const prevLast = prevState.mirrorMessages[prevState.mirrorMessages.length - 1]
+			const nextLast = newState.mirrorMessages[newState.mirrorMessages.length - 1]
+			if (prevLast && (!nextLast || prevLast.ts > nextLast.ts)) {
+				const nextTs = nextLast?.ts ?? -1
+				const newerFromPrev = prevState.mirrorMessages.filter((m) => m.ts > nextTs)
+				rest.mirrorMessages = [...newState.mirrorMessages, ...newerFromPrev]
+			} else if (
+				prevLast &&
+				nextLast &&
+				prevLast.ts === nextLast.ts &&
+				((!prevLast.partial && nextLast.partial) ||
+					(prevLast.partial &&
+						nextLast.partial &&
+						(prevLast.text?.length ?? 0) > (nextLast.text?.length ?? 0)))
+			) {
+				const merged = [...newState.mirrorMessages]
+				merged[merged.length - 1] = prevLast
+				rest.mirrorMessages = merged
+			}
 		}
 	}
 
@@ -299,6 +326,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 	const [extensionRouterModels, setExtensionRouterModels] = useState<RouterModels | undefined>(undefined)
 	const [alwaysAllowFollowupQuestions, setAlwaysAllowFollowupQuestions] = useState(false) // Add state for follow-up questions auto-approve
 	const [alwaysAllowBrowser, setAlwaysAllowBrowser] = useState(false)
+	const [alwaysAllowDevice, setAlwaysAllowDevice] = useState(false)
 	const [followupAutoApproveTimeoutMs, setFollowupAutoApproveTimeoutMs] = useState<number | undefined>(undefined) // Will be set from global settings
 	const [skills, setSkills] = useState<SkillMetadata[]>([])
 	const [includeTaskHistoryInEnhance, setIncludeTaskHistoryInEnhance] = useState(true)
@@ -336,6 +364,9 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 					// Update alwaysAllowBrowser if present in state message
 					if ((newState as any).alwaysAllowBrowser !== undefined) {
 						setAlwaysAllowBrowser((newState as any).alwaysAllowBrowser)
+					}
+					if ((newState as any).alwaysAllowDevice !== undefined) {
+						setAlwaysAllowDevice((newState as any).alwaysAllowDevice)
 					}
 					// Update followupAutoApproveTimeoutMs if present in state message
 					if ((newState as any).followupAutoApproveTimeoutMs !== undefined) {
@@ -509,6 +540,8 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		alwaysAllowFollowupQuestions,
 		alwaysAllowBrowser,
 		setAlwaysAllowBrowser,
+		alwaysAllowDevice,
+		setAlwaysAllowDevice,
 		followupAutoApproveTimeoutMs,
 		setExperimentEnabled: (id, enabled) => {
 			setState((prevState) => ({ ...prevState, experiments: { ...prevState.experiments, [id]: enabled } }))

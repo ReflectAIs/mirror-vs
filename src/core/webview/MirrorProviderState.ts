@@ -64,7 +64,7 @@ export class StateManager {
 	 *   `taskHistoryUpdated` / `taskHistoryItemUpdated`.
 	 */
 	async postStateToWebviewWithoutTaskHistory(): Promise<void> {
-		const state = await this.getStateToPostToWebview()
+		const state = await this.getStateToPostToWebview({ includeTaskHistory: false })
 		const seq = this.provider.incrementMirrorMessagesSeq()
 		state.mirrorMessagesSeq = seq
 		const { taskHistory: _omit, ...rest } = state
@@ -83,7 +83,10 @@ export class StateManager {
 	 *   without interfering with task message streaming.
 	 */
 	async postStateToWebviewWithoutMirrorMessages(): Promise<void> {
-		const state = await this.getStateToPostToWebview()
+		const state = await this.getStateToPostToWebview({
+			includeTaskHistory: false,
+			includeMirrorMessages: false,
+		})
 		const { mirrorMessages: _omitMessages, fileEdits: _omitEdits, taskHistory: _omitHistory, ...rest } = state
 		this.provider.postMessageToWebview({ type: "state", state: rest })
 	}
@@ -148,7 +151,12 @@ export class StateManager {
 
 	// ── State assembly ─────────────────────────────────────────────────────
 
-	async getStateToPostToWebview(): Promise<ExtensionState> {
+	async getStateToPostToWebview(options?: {
+		includeTaskHistory?: boolean
+		includeMirrorMessages?: boolean
+	}): Promise<ExtensionState> {
+		const includeTaskHistory = options?.includeTaskHistory ?? true
+		const includeMirrorMessages = options?.includeMirrorMessages ?? true
 		// Ensure the store is initialized before reading task history, with a 1s timeout safeguard
 		await Promise.race([
 			this.provider.taskHistoryStore.initialized,
@@ -171,6 +179,7 @@ export class StateManager {
 			alwaysAllowMcp,
 			alwaysAllowModeSwitch,
 			alwaysAllowBrowser,
+			alwaysAllowDevice,
 			alwaysAllowSubtasks,
 			allowedMaxRequests,
 			allowedMaxCost,
@@ -369,15 +378,29 @@ export class StateManager {
 			uriScheme: vscode.env.uriScheme,
 			currentTaskId: currentTask?.taskId,
 			currentTaskItem: currentTask?.taskId ? this.provider.taskHistoryStore.get(currentTask.taskId) : undefined,
-			mirrorMessages: currentTask?.mirrorMessages || [],
-			fileEdits: currentTask?.fileEdits || [],
+			mirrorMessages: includeMirrorMessages
+				? (() => {
+						const raw = currentTask?.mirrorMessages || []
+						const sliced = raw.length > 400 ? [raw[0], ...raw.slice(raw.length - 399)] : raw
+						const imageKeepFrom = Math.max(0, sliced.length - 40)
+						return sliced.map((msg, idx) =>
+							idx < imageKeepFrom && msg.images && msg.images.length > 0
+								? { ...msg, images: undefined }
+								: msg,
+						)
+					})()
+				: [],
+			fileEdits: includeMirrorMessages ? currentTask?.fileEdits || [] : [],
 			currentTaskTodos: currentTask?.todoList || [],
 			messageQueue: currentTask?.messageQueueService?.messages,
-			taskHistory: this.provider.taskHistoryStore
-				.getAll()
-				.filter(
-					(item: HistoryItem) => item.ts && item.task && !item.task.toLowerCase().includes("(no messages)"),
-				),
+			taskHistory: includeTaskHistory
+				? this.provider.taskHistoryStore
+						.getAll()
+						.filter(
+							(item: HistoryItem) =>
+								item.ts && item.task && !item.task.toLowerCase().includes("(no messages)"),
+						)
+				: [],
 			soundEnabled: soundEnabled ?? false,
 			ttsEnabled: ttsEnabled ?? false,
 			ttsSpeed: ttsSpeed ?? 1.0,
@@ -416,6 +439,7 @@ export class StateManager {
 			customSupportPrompts: customSupportPrompts ?? {},
 			enhancementApiConfigId,
 			alwaysAllowBrowser: alwaysAllowBrowser ?? false,
+			alwaysAllowDevice: alwaysAllowDevice ?? false,
 			autoApprovalEnabled: autoApprovalEnabled ?? false,
 			autonomousMode: autonomousMode ?? false,
 			customModes,
@@ -614,6 +638,7 @@ export class StateManager {
 			experiments: stateValues.experiments ?? experimentDefault,
 			autoApprovalEnabled: stateValues.autoApprovalEnabled ?? false,
 			alwaysAllowBrowser: stateValues.alwaysAllowBrowser ?? false,
+			alwaysAllowDevice: stateValues.alwaysAllowDevice ?? false,
 			autonomousMode: stateValues.autonomousMode ?? false,
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,

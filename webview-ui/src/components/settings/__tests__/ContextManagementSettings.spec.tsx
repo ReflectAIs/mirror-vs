@@ -333,9 +333,9 @@ describe("ContextManagementSettings", () => {
 		const slider = screen.getByTestId("condense-threshold-slider")
 		expect(slider).toBeInTheDocument()
 
-		// Should render the profile select dropdown
+		// Should render profile select dropdown + compression provider & model selects
 		const selects = screen.getAllByRole("combobox")
-		expect(selects).toHaveLength(1)
+		expect(selects).toHaveLength(3)
 	})
 
 	describe("Auto Condense Context functionality", () => {
@@ -368,8 +368,8 @@ describe("ContextManagementSettings", () => {
 
 			// Threshold settings should be visible
 			expect(screen.getByTestId("condense-threshold-slider")).toBeInTheDocument()
-			// One combobox for profile selection
-			expect(screen.getAllByRole("combobox")).toHaveLength(1)
+			// Profile selection + Compression Provider + Compression Model comboboxes
+			expect(screen.getAllByRole("combobox")).toHaveLength(3)
 		})
 
 		it("updates auto condense context percent", () => {

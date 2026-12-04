@@ -68,7 +68,6 @@ import { SectionHeader } from "./SectionHeader"
 import ApiConfigManager from "./ApiConfigManager"
 import ApiOptions from "./ApiOptions"
 import { AutoApproveSettings } from "./AutoApproveSettings"
-import { CheckpointSettings } from "./CheckpointSettings"
 import { NotificationSettings } from "./NotificationSettings"
 import { ContextManagementSettings } from "./ContextManagementSettings"
 import { TerminalSettings } from "./TerminalSettings"
@@ -129,7 +128,6 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
 			{ id: "worktrees", icon: GitMerge },
 			{ id: "terminal", icon: Code2 },
 			{ id: "contextManagement", icon: Workflow },
-			{ id: "checkpoints", icon: History },
 		],
 	},
 	{
@@ -1106,15 +1104,6 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 								{/* Skills Section */}
 								{renderTab === "skills" && <SkillsSettings />}
-
-								{/* Checkpoints Section */}
-								{renderTab === "checkpoints" && (
-									<CheckpointSettings
-										enableCheckpoints={enableCheckpoints}
-										checkpointTimeout={checkpointTimeout}
-										setCachedStateField={setCachedStateField}
-									/>
-								)}
 
 								{/* Notifications Section */}
 								{renderTab === "notifications" && (

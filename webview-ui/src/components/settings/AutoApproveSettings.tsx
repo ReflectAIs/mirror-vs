@@ -33,6 +33,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	allowGitForcePush?: boolean
 	alwaysAllowFollowupQuestions?: boolean
 	alwaysAllowBrowser?: boolean
+	alwaysAllowDevice?: boolean
 	autonomousMode?: boolean
 	followupAutoApproveTimeoutMs?: number
 	allowedCommands?: string[]
@@ -54,6 +55,8 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "allowGitForcePush"
 		| "alwaysAllowFollowupQuestions"
 		| "alwaysAllowBrowser"
+		| "alwaysAllowDevice"
+		| "alwaysAllowDevice"
 		| "autonomousMode"
 		| "followupAutoApproveTimeoutMs"
 		| "allowedCommands"
@@ -78,6 +81,7 @@ export const AutoApproveSettings = ({
 	allowGitForcePush = false,
 	alwaysAllowFollowupQuestions,
 	alwaysAllowBrowser,
+	alwaysAllowDevice,
 	autonomousMode,
 	followupAutoApproveTimeoutMs = 60000,
 	allowedCommands,
@@ -190,6 +194,7 @@ export const AutoApproveSettings = ({
 						alwaysAllowGitCommit={alwaysAllowGitCommit}
 						alwaysAllowFollowupQuestions={alwaysAllowFollowupQuestions}
 						alwaysAllowBrowser={alwaysAllowBrowser}
+						alwaysAllowDevice={alwaysAllowDevice}
 						onToggle={(key, value) => setCachedStateField(key, value)}
 					/>
 

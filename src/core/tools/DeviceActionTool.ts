@@ -11,6 +11,51 @@ import {
 	type DeviceScriptLanguage,
 	type MouseButton,
 } from "../../services/device-control-service"
+import { DeviceOverlayService } from "../../services/device-overlay-service"
+
+let activeOverlayTask: Task | undefined
+let activeOverlayAbortController: AbortController | undefined
+let overlayWired = false
+
+/**
+ * Releases any active Device Control overlay & abort controller owned by `taskId`.
+ * Safe to invoke on task completion, abort, or disposal when no overlay was opened.
+ */
+export function releaseDeviceOverlayForTask(taskId: string): void {
+	if (activeOverlayTask?.taskId !== taskId) {
+		return
+	}
+	activeOverlayAbortController?.abort()
+	activeOverlayAbortController = undefined
+	activeOverlayTask = undefined
+	DeviceOverlayService.getInstance().hide()
+}
+
+function ensureOverlayWired(overlay: DeviceOverlayService): void {
+	if (overlayWired) return
+	overlayWired = true
+
+	overlay.on("stop", () => {
+		activeOverlayAbortController?.abort()
+		overlay.updateStatus("Stopped by user", false)
+		overlay.hide()
+		const task = activeOverlayTask
+		if (task) {
+			task.abort = true
+			void task.providerRef.deref()?.cancelTask(task.taskId)
+		}
+	})
+
+	overlay.on("command", (text: string) => {
+		const task = activeOverlayTask
+		const provider = task?.providerRef.deref()
+		if (task && !task.abort) {
+			void task.injectInBetweenMessage(text)
+		} else if (provider) {
+			void provider.createTask(text)
+		}
+	})
+}
 
 export interface DeviceActionParams {
 	action:
@@ -22,6 +67,7 @@ export interface DeviceActionParams {
 		| "hotkey"
 		| "scroll"
 		| "launch_app"
+		| "open_url"
 		| "run_script"
 		| "wait"
 	mode?: DeviceExecutionMode
@@ -36,6 +82,7 @@ export interface DeviceActionParams {
 	dx?: number
 	dy?: number
 	app_name?: string
+	url?: string
 	script?: string
 	language?: DeviceScriptLanguage
 	duration_ms?: number
@@ -68,9 +115,22 @@ export class DeviceActionTool extends BaseTool<"device_action"> {
 		}
 
 		const service = DeviceControlService.getInstance()
-		const signal = task.abort ? AbortSignal.abort() : undefined
+		const overlay = DeviceOverlayService.getInstance()
+		ensureOverlayWired(overlay)
+		activeOverlayTask = task
+		const actionAbortController = new AbortController()
+		activeOverlayAbortController = actionAbortController
+		if (task.abort) {
+			actionAbortController.abort()
+		}
+		const signal = actionAbortController.signal
 		const execMode: DeviceExecutionMode =
 			params.mode ?? ((await task.getTaskMode?.()) === "device-background" ? "background" : "live")
+
+		// Show cross-platform screen-edge border + floating HUD (non-blocking)
+		if (execMode === "live") {
+			void overlay.show(summary, true)
+		}
 
 		if (
 			execMode === "background" &&
@@ -88,10 +148,12 @@ export class DeviceActionTool extends BaseTool<"device_action"> {
 			switch (params.action) {
 				case "screenshot": {
 					const capture = await service.screenshot(signal)
+					const ctx = service.getLastSnapshotContext()
+					const appNote = ctx?.frontmostApp ? ` Active app: "${ctx.frontmostApp}".` : ""
 					const dataUrl = `data:${capture.mimeType};base64,${capture.buffer.toString("base64")}`
 					pushToolResult(
 						formatResponse.toolResult(
-							`Captured screen (${capture.width}x${capture.height}). Use these pixel coordinates for subsequent actions.`,
+							`Captured screen (${capture.width}x${capture.height}).${appNote} Use these pixel coordinates for subsequent actions.`,
 							[dataUrl],
 						),
 					)
@@ -183,6 +245,19 @@ export class DeviceActionTool extends BaseTool<"device_action"> {
 					pushToolResult(formatResponse.toolResult(`Launched/focused app (${execMode}): ${params.app_name}.`))
 					break
 				}
+				case "open_url": {
+					if (!params.url) {
+						pushToolResult(formatResponse.toolError("Missing required 'url' for open_url."))
+						return
+					}
+					await service.openUrl(params.url, params.app_name, signal, execMode)
+					pushToolResult(
+						formatResponse.toolResult(
+							`Opened URL (${execMode})${params.app_name ? ` in ${params.app_name}` : ""}: ${params.url}`,
+						),
+					)
+					break
+				}
 				case "run_script": {
 					if (!params.script) {
 						pushToolResult(formatResponse.toolError("Missing required 'script' for run_script."))
@@ -232,6 +307,8 @@ export class DeviceActionTool extends BaseTool<"device_action"> {
 				return `Scroll (dx=${params.dx ?? 0}, dy=${params.dy ?? 0})`
 			case "launch_app":
 				return `Launch app "${params.app_name}"`
+			case "open_url":
+				return `Open URL "${params.url}"${params.app_name ? ` in "${params.app_name}"` : ""}`
 			case "wait":
 				return `Wait ${params.duration_ms ?? 1000}ms`
 			default:
@@ -240,7 +317,8 @@ export class DeviceActionTool extends BaseTool<"device_action"> {
 	}
 
 	override async handlePartial(task: Task, block: ToolUse<"device_action">): Promise<void> {
-		const action = block.params.action || "..."
+		const action =
+			(block.nativeArgs as Partial<DeviceActionParams> | undefined)?.action || block.params.action || "..."
 		await task.ask("tool", JSON.stringify({ tool: "device_action", action }), block.partial).catch(() => {})
 	}
 }

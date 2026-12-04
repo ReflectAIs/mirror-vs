@@ -24,6 +24,7 @@ import ChatActionBar from "./ChatActionBar"
 import ChatWelcomeContent from "./ChatWelcomeContent"
 import FloatingChatHud from "./FloatingChatHud"
 import { StickyUserMessageHud } from "./StickyUserMessageHud"
+import { WorkGroupRow } from "./WorkGroupRow"
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -94,7 +95,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	} = useExtensionState()
 
 	const scrollLifecycleRef = useRef<ReturnType<typeof useScrollLifecycle> | null>(null)
+	const pendingAnchorNewPromptRef = useRef(false)
 	const handleSendMessageScroll = useCallback(() => {
+		pendingAnchorNewPromptRef.current = true
 		scrollLifecycleRef.current?.resetToBottom()
 	}, [])
 
@@ -143,6 +146,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		isProfileDisabled,
 		optimisticQueue,
 		effectiveQueue,
+		removeOptimisticQueueItem,
 		showRetiredProviderWarning,
 		setShowRetiredProviderWarning,
 		aggregatedCostsMap,
@@ -150,6 +154,9 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		setShowAnnouncementModal,
 		messageLimit,
 		setMessageLimit,
+		hasEarlierMessages,
+		hiddenEarlierCount,
+		loadEarlierMessages,
 
 		task,
 		latestTodos,
@@ -225,6 +232,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 	useEffect(() => {
 		if (isTaskCompleted) {
+			setFooterMinHeight(16)
 			resetToBottom2()
 			const rafId = requestAnimationFrame(() => {
 				scrollToBottomAuto2()
@@ -232,6 +240,132 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			return () => cancelAnimationFrame(rafId)
 		}
 	}, [isTaskCompleted, lastDisplayedMessage?.ts, resetToBottom2, scrollToBottomAuto2])
+
+	// ── Anchor newly sent user_feedback at the top of the viewport with clean space below ──
+	const [footerMinHeight, setFooterMinHeight] = useState<number>(16)
+	const latestUserFeedback = useMemo(() => {
+		for (let i = displayedMessages.length - 1; i >= 0; i--) {
+			const m = displayedMessages[i]
+			if (
+				m.say === "user_feedback" &&
+				!m.text?.startsWith("[Terminal Callback:") &&
+				!m.text?.startsWith("[Terminal Notice:")
+			) {
+				return { index: i, ts: m.ts }
+			}
+		}
+		return null
+	}, [displayedMessages])
+	const latestUserFeedbackTs = latestUserFeedback?.ts
+	const latestUserFeedbackIndex = latestUserFeedback?.index
+	const prevUserFeedbackKeyRef = useRef<{ taskId?: string; ts?: number }>({})
+	const anchoredPromptIndexRef = useRef<number | null>(null)
+
+	useEffect(() => {
+		const activeKey = activeTabId || currentTaskId || currentTaskItem?.id
+		const prev = prevUserFeedbackKeyRef.current
+		prevUserFeedbackKeyRef.current = { taskId: activeKey, ts: latestUserFeedbackTs }
+
+		// Reset spacer when switching tasks/tabs
+		if (prev.taskId !== activeKey) {
+			pendingAnchorNewPromptRef.current = false
+			anchoredPromptIndexRef.current = null
+			setFooterMinHeight(16)
+			return
+		}
+
+		if (
+			pendingAnchorNewPromptRef.current &&
+			latestUserFeedbackTs !== undefined &&
+			latestUserFeedbackIndex !== undefined &&
+			latestUserFeedbackTs !== prev.ts
+		) {
+			pendingAnchorNewPromptRef.current = false
+			anchoredPromptIndexRef.current = latestUserFeedbackIndex
+			const viewportHeight = scrollContainerRef.current?.clientHeight ?? 0
+			const nextFooterHeight = viewportHeight > 200 ? Math.max(16, viewportHeight - 140) : 16
+			setFooterMinHeight(nextFooterHeight)
+
+			let raf2: number | null = null
+			const raf1 = requestAnimationFrame(() => {
+				raf2 = requestAnimationFrame(() => {
+					virtuosoRef.current?.scrollToIndex({
+						index: latestUserFeedbackIndex,
+						align: "start",
+						offset: -40,
+						behavior: "auto",
+					})
+				})
+			})
+			return () => {
+				cancelAnimationFrame(raf1)
+				if (raf2 !== null) cancelAnimationFrame(raf2)
+			}
+		}
+	}, [
+		activeTabId,
+		currentTaskId,
+		currentTaskItem?.id,
+		latestUserFeedbackTs,
+		latestUserFeedbackIndex,
+		scrollContainerRef,
+		virtuosoRef,
+	])
+
+	// Collapse the bottom spacer once the model finishes working or when the new turn fills the viewport
+	useEffect(() => {
+		if (footerMinHeight <= 16) return
+		if (!isStreaming && !isWaitingForCallback && !pendingAnchorNewPromptRef.current) {
+			// Give a brief moment for the final message to settle before collapsing if not streaming
+			const timer = setTimeout(() => {
+				if (!isStreaming && !isWaitingForCallback) {
+					anchoredPromptIndexRef.current = null
+					setFooterMinHeight(16)
+				}
+			}, 300)
+			return () => clearTimeout(timer)
+		}
+		if (anchoredPromptIndexRef.current === null) return
+		const container = scrollContainerRef.current
+		if (!container) return
+		const promptEl = container.querySelector<HTMLElement>(`[data-index="${anchoredPromptIndexRef.current}"]`)
+		if (!promptEl) return
+		const containerRect = container.getBoundingClientRect()
+		const promptTop = promptEl.getBoundingClientRect().top
+		const lastIdx = displayedMessages.length - 1
+		const lastEl = container.querySelector<HTMLElement>(`[data-index="${lastIdx}"]`)
+		if (!lastEl) return
+		const turnHeight = lastEl.getBoundingClientRect().bottom - promptTop
+		if (turnHeight >= containerRect.height - 60) {
+			anchoredPromptIndexRef.current = null
+			setFooterMinHeight(16)
+		}
+	}, [displayedMessages, footerMinHeight, isStreaming, isWaitingForCallback, scrollContainerRef])
+
+	const chatVirtuosoComponents = useMemo(
+		() => ({
+			...virtuosoComponents,
+			Header: hasEarlierMessages
+				? () => (
+						<div className="flex justify-center py-2">
+							<button
+								type="button"
+								onClick={loadEarlierMessages}
+								className="px-3 py-1 text-xs rounded-full bg-vscode-button-secondaryBackground hover:bg-vscode-button-secondaryHoverBackground text-vscode-button-secondaryForeground border border-vscode-panel-border cursor-pointer">
+								Show earlier messages ({hiddenEarlierCount} more)
+							</button>
+						</div>
+					)
+				: undefined,
+			Footer: () => <div style={{ minHeight: footerMinHeight }} className="shrink-0" />,
+		}),
+		[virtuosoComponents, footerMinHeight, hasEarlierMessages, hiddenEarlierCount, loadEarlierMessages],
+	)
+
+	const followOutputWithAnchor = useCallback(() => {
+		if (footerMinHeight > 16) return false
+		return followOutputCallback2()
+	}, [footerMinHeight, followOutputCallback2])
 
 	// ── Row expansion → notify scroll lifecycle ──
 	const prevExpandedRef = useRef<Record<number, boolean>>({})
@@ -254,12 +388,74 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		startIndex: 0,
 		endIndex: 0,
 	})
+	const visibleRangeRef = useRef(visibleRange)
+	visibleRangeRef.current = visibleRange
+
+	const updateStickyRange = useCallback(
+		(fallbackRange?: { startIndex: number; endIndex: number }) => {
+			const container = scrollContainerRef.current
+			const baseRange = fallbackRange ?? visibleRangeRef.current
+			if (!container) {
+				if (fallbackRange) setVisibleRange(fallbackRange)
+				return
+			}
+			const containerRect = container.getBoundingClientRect()
+			const itemEls = container.querySelectorAll<HTMLElement>("[data-index]")
+			if (itemEls.length === 0) {
+				if (fallbackRange) setVisibleRange(fallbackRange)
+				return
+			}
+			let firstVisibleIndex: number | null = null
+			let lastVisibleIndex: number | null = null
+			const topThreshold = containerRect.top + 32
+			itemEls.forEach((el) => {
+				const idxAttr = el.getAttribute("data-index")
+				if (idxAttr === null) return
+				const idx = Number(idxAttr)
+				if (Number.isNaN(idx)) return
+				const rect = el.getBoundingClientRect()
+				if (rect.bottom > topThreshold && firstVisibleIndex === null) {
+					firstVisibleIndex = idx
+				}
+				if (rect.top < containerRect.bottom && rect.bottom > containerRect.top) {
+					lastVisibleIndex = idx
+				}
+			})
+			const nextStart = firstVisibleIndex ?? baseRange.startIndex
+			const nextEnd = lastVisibleIndex ?? baseRange.endIndex
+			setVisibleRange((prev) =>
+				prev.startIndex === nextStart && prev.endIndex === nextEnd
+					? prev
+					: { startIndex: nextStart, endIndex: nextEnd },
+			)
+		},
+		[scrollContainerRef],
+	)
+
+	useEffect(() => {
+		const container = scrollContainerRef.current
+		if (!container) return
+		let rafId: number | null = null
+		const onScroll = () => {
+			if (rafId !== null) return
+			rafId = requestAnimationFrame(() => {
+				rafId = null
+				updateStickyRange()
+			})
+		}
+		container.addEventListener("scroll", onScroll, { passive: true })
+		return () => {
+			container.removeEventListener("scroll", onScroll)
+			if (rafId !== null) cancelAnimationFrame(rafId)
+		}
+	}, [scrollContainerRef, updateStickyRange, displayedMessages.length])
+
 	const handleRangeChanged = useCallback(
 		(range: { startIndex: number; endIndex: number }) => {
 			_handleRangeChanged?.(range)
-			setVisibleRange(range)
+			updateStickyRange(range)
 		},
-		[_handleRangeChanged],
+		[_handleRangeChanged, updateStickyRange],
 	)
 
 	const handleNavigateToMessageSafe = useCallback(
@@ -284,17 +480,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	// ── itemContent: Virtuoso item renderer (needs child components) ──
-	const itemContent = useCallback(
-		(index: number, messageOrGroup: MirrorMessage) => {
+	const renderChatRow = useCallback(
+		(msgItem: MirrorMessage, isLastItem: boolean, nextMessage?: MirrorMessage) => {
 			const hasCheckpoint = modifiedMessages.some((message) => message.say === "checkpoint_saved")
 
-			const isAskTool = messageOrGroup.type === "ask" && messageOrGroup.ask === "tool"
-			const isUpdateTodoList = isAskTool && messageOrGroup.text?.includes("updateTodoList")
-			const previousTodos = isUpdateTodoList ? getPreviousTodos(displayedMessages, messageOrGroup.ts) : undefined
+			const isAskTool = msgItem.type === "ask" && msgItem.ask === "tool"
+			const isUpdateTodoList = isAskTool && msgItem.text?.includes("updateTodoList")
+			const previousTodos = isUpdateTodoList ? getPreviousTodos(displayedMessages, msgItem.ts) : undefined
 
 			let childTaskId: string | undefined = undefined
 			let isFollowedBySubtaskResult: boolean | undefined = undefined
-			if (isAskTool && messageOrGroup.text?.includes("newTask")) {
+			if (isAskTool && msgItem.text?.includes("newTask")) {
 				const newTaskMessages = displayedMessages.filter((msg) => {
 					if (msg.type === "ask" && msg.ask === "tool") {
 						const t = safeJsonParse<MirrorSayTool>(msg.text)
@@ -302,38 +498,37 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					}
 					return false
 				})
-				const thisNewTaskIndex = newTaskMessages.findIndex((msg) => msg.ts === messageOrGroup.ts)
+				const thisNewTaskIndex = newTaskMessages.findIndex((msg) => msg.ts === msgItem.ts)
 				const childIds = currentTaskItem?.childIds || []
 				childTaskId =
 					thisNewTaskIndex >= 0 && thisNewTaskIndex < childIds.length ? childIds[thisNewTaskIndex] : undefined
 
-				const nextMessage = displayedMessages[index + 1]
 				isFollowedBySubtaskResult = nextMessage?.type === "say" && nextMessage?.say === "subtask_result"
 			}
 
 			return (
 				<ChatRow
-					key={messageOrGroup.ts}
-					message={messageOrGroup}
-					isExpanded={expandedRows[messageOrGroup.ts] || false}
+					key={msgItem.ts}
+					message={msgItem}
+					isExpanded={expandedRows[msgItem.ts] || false}
 					onToggleExpand={msg.toggleRowExpansion}
 					lastModifiedMessage={modifiedMessages.at(-1)}
-					isLast={index === displayedMessages.length - 1}
+					isLast={isLastItem}
 					onHeightChange={handleRowHeightChange2}
 					isStreaming={isStreaming}
 					onSuggestionClick={handleSuggestionClickInRow}
 					onBatchFileResponse={handleBatchFileResponse}
 					onFollowUpUnmount={handleFollowUpUnmount}
-					isFollowUpAnswered={messageOrGroup.isAnswered === true || messageOrGroup.ts === currentFollowUpTs}
+					isFollowUpAnswered={msgItem.isAnswered === true || msgItem.ts === currentFollowUpTs}
 					isFollowUpAutoApprovalPaused={msg.isFollowUpAutoApprovalPaused}
 					editable={
 						isAskTool &&
 						(() => {
 							let tool: any = {}
 							try {
-								tool = JSON.parse(messageOrGroup.text || "{}")
+								tool = JSON.parse(msgItem.text || "{}")
 							} catch (_) {
-								if (messageOrGroup.text?.includes("updateTodoList")) {
+								if (msgItem.text?.includes("updateTodoList")) {
 									tool = { tool: "updateTodoList" }
 								}
 							}
@@ -368,6 +563,29 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			handleScrollToLatestCheckpoint,
 			handleNavigateToMessageSafe,
 		],
+	)
+
+	const itemContent = useCallback(
+		(index: number, messageOrGroup: MirrorMessage) => {
+			if ((messageOrGroup as any).say === "work_group") {
+				const workItems: MirrorMessage[] = (messageOrGroup as any).workGroupItems || []
+				const durationMs: number = (messageOrGroup as any).workGroupDurationMs ?? 1000
+				const isLastGroup = index === displayedMessages.length - 1
+				return (
+					<WorkGroupRow
+						items={workItems}
+						durationMs={durationMs}
+						isWorking={isStreaming && isLastGroup}
+						renderItem={(item, idx) =>
+							renderChatRow(item, isLastGroup && idx === workItems.length - 1, workItems[idx + 1])
+						}
+					/>
+				)
+			}
+
+			return renderChatRow(messageOrGroup, index === displayedMessages.length - 1, displayedMessages[index + 1])
+		},
+		[displayedMessages, isStreaming, renderChatRow],
 	)
 
 	// ── Imperative handle (acceptInput) ──
@@ -482,22 +700,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 							scrollerRef={(ref) => {
 								;(scrollContainerRef as any).current = ref as HTMLDivElement | null
 							}}
-							key={
+							key={`${
 								activeTabId ||
 								currentTaskId ||
 								currentTaskItem?.id ||
 								(task?.ts ? String(task.ts) : "chat-virtuoso")
-							}
+							}-${displayedMessages.length > 0 ? "populated" : "empty"}`}
 							className="scrollable grow overflow-y-auto overflow-x-hidden min-w-0 max-w-full"
 							increaseViewportBy={{ top: 800, bottom: 800 }}
 							initialTopMostItemIndex={displayedMessages.length > 0 ? displayedMessages.length - 1 : 0}
 							data={displayedMessages}
 							itemContent={itemContent}
-							followOutput={followOutputCallback2}
+							followOutput={followOutputWithAnchor}
 							atBottomStateChange={atBottomStateChangeCallback2}
 							atBottomThreshold={48}
 							rangeChanged={handleRangeChanged}
-							components={virtuosoComponents}
+							components={chatVirtuosoComponents}
 						/>
 						<StickyUserMessageHud
 							displayedMessages={displayedMessages}
@@ -538,11 +756,17 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				queue={effectiveQueue}
 				onRemove={(index) => {
 					if (effectiveQueue[index]) {
+						const queuedMsg = effectiveQueue[index]
+						removeOptimisticQueueItem(queuedMsg.id, queuedMsg.text)
 						const targetTaskId = activeTabId || currentTaskId
 						vscode.postMessage({
 							type: "removeQueuedMessage",
-							text: effectiveQueue[index].id,
+							text: queuedMsg.id,
 							...(targetTaskId ? { taskId: targetTaskId } : {}),
+							payload: {
+								id: queuedMsg.id,
+								text: queuedMsg.text,
+							},
 						})
 					}
 				}}
@@ -562,9 +786,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}}
 				onForceSend={(index) => {
 					if (effectiveQueue[index]) {
-						resetToBottom2()
+						handleSendMessageScroll()
 						const targetTaskId = activeTabId || currentTaskId
 						const queuedMsg = effectiveQueue[index]
+						removeOptimisticQueueItem(queuedMsg.id, queuedMsg.text)
 						vscode.postMessage({
 							type: "forceSendQueuedMessage",
 							text: queuedMsg.id,

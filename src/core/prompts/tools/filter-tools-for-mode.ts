@@ -337,6 +337,26 @@ export function filterNativeToolsForMode(
 		allowedToolNames.delete("access_mcp_resource")
 	}
 
+	// Cost optimization: prune MCP discovery schemas when no MCP servers are configured at all
+	if (!mcpHub || mcpHub.getServers().length === 0) {
+		allowedToolNames.delete("search_mcp_tools")
+		allowedToolNames.delete("activate_mcp_tool")
+	}
+
+	// Cost optimization: prune workspace code & package/repo research meta-tools in pure desktop device control modes
+	if (modeSlug === "device" || modeSlug === "device-background") {
+		allowedToolNames.delete("get_workspace_file_tree")
+		allowedToolNames.delete("get_workspace_pulse")
+		allowedToolNames.delete("get_git_status")
+		allowedToolNames.delete("read_session_context")
+		allowedToolNames.delete("github_search")
+		allowedToolNames.delete("docs_search")
+		allowedToolNames.delete("package_search")
+	} else if (settings?.hasSessionContext === false) {
+		// Prune session sharing schema on single-tab sessions with no shared context
+		allowedToolNames.delete("read_session_context")
+	}
+
 	// Filter native tools based on allowed tool names and apply alias renames
 	const filteredTools: OpenAI.Chat.ChatCompletionTool[] = []
 

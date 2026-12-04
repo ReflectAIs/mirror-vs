@@ -59,16 +59,16 @@ describe("ErrorBoundary", () => {
 		)
 
 		// Verify error boundary elements are displayed - using partial matchers to account for version info
-		expect(screen.getByText(/errorBoundary.title/)).toBeInTheDocument()
+		expect(screen.getByText(/An unexpected error occurred/)).toBeInTheDocument()
 
 		// Check for the GitHub link
-		const githubLink = screen.getByRole("link", { name: /errorBoundary.githubText/ })
+		const githubLink = screen.getByRole("link", { name: /GitHub Issues/ })
 		expect(githubLink).toBeInTheDocument()
 		expect(githubLink).toHaveAttribute("href", "https://github.com/ReflectAIs/mirror-vs/issues")
 
-		// Check for other error boundary elements
-		expect(screen.getByText(/errorBoundary.copyInstructions/)).toBeInTheDocument()
-		expect(screen.getByText(/errorBoundary.errorStack/)).toBeInTheDocument()
+		// Check for action buttons and error details header
+		expect(screen.getByRole("button", { name: /Copy Error Details/ })).toBeInTheDocument()
+		expect(screen.getByRole("heading", { name: "Error Details" })).toBeInTheDocument()
 
 		// In test environments, the componentStack might not always be available
 		// so we don't check for it to make the test more reliable

@@ -188,6 +188,7 @@ import {
 	handleMoveSkill,
 	handleUpdateSkillModes,
 	handleOpenSkillFile,
+	handleToggleSkill,
 } from "./skillsMessageHandler"
 
 // ── Pipeline handlers ──────────────────────────────────────────
@@ -726,6 +727,9 @@ export async function routeMessage(provider: MirrorProvider, message: WebviewMes
 			break
 		case "openSkillFile":
 			await handleOpenSkillFile(provider, message)
+			break
+		case "toggleSkill":
+			await handleToggleSkill(provider, message)
 			break
 
 		// ── Pipelines ───────────────────────────────────────

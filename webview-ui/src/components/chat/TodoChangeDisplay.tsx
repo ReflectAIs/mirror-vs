@@ -1,5 +1,5 @@
-import { t } from "i18next"
-import { ArrowRight, Check, ListChecks, SquareDashed } from "lucide-react"
+import { CheckCircle2, Circle } from "lucide-react"
+import { cn } from "@/lib/utils"
 
 type TodoStatus = "completed" | "in_progress" | "pending"
 
@@ -14,73 +14,61 @@ interface TodoChangeDisplayProps {
 	newTodos: TodoItem[]
 }
 
-function getTodoIcon(status: TodoStatus | null) {
+function InProgressDotsIcon() {
+	return (
+		<svg
+			viewBox="0 0 16 16"
+			fill="currentColor"
+			aria-hidden="true"
+			className="size-3.5 shrink-0 text-vscode-foreground/75 animate-pulse">
+			<circle cx="5.25" cy="5.25" r="1.45" />
+			<circle cx="10.75" cy="5.25" r="1.45" />
+			<circle cx="5.25" cy="10.75" r="1.45" />
+			<circle cx="10.75" cy="10.75" r="1.45" />
+		</svg>
+	)
+}
+
+function getTodoIcon(status: TodoStatus) {
 	switch (status) {
 		case "completed":
-			return <Check className="size-3 mt-1 shrink-0" />
+			return <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400/80" />
 		case "in_progress":
-			return <ArrowRight className="size-3 mt-1 shrink-0" />
+			return <InProgressDotsIcon />
 		default:
-			return <SquareDashed className="size-3 mt-1 shrink-0" />
+			return <Circle className="size-3.5 shrink-0 text-vscode-descriptionForeground/45" />
 	}
 }
 
-export function TodoChangeDisplay({ previousTodos, newTodos }: TodoChangeDisplayProps) {
-	const isInitialState = previousTodos.length === 0
-
-	// Determine which todos to display
-	let todosToDisplay: TodoItem[]
-
-	if (isInitialState && newTodos.length > 0) {
-		// For initial state, show all todos in their original order
-		todosToDisplay = newTodos
-	} else {
-		// For updates, only show changes (completed or started) in their original order
-		todosToDisplay = newTodos.filter((newTodo) => {
-			if (newTodo.status === "completed") {
-				const previousTodo = previousTodos.find((p) => p.id === newTodo.id || p.content === newTodo.content)
-				return !previousTodo || previousTodo.status !== "completed"
-			}
-			if (newTodo.status === "in_progress") {
-				const previousTodo = previousTodos.find((p) => p.id === newTodo.id || p.content === newTodo.content)
-				return !previousTodo || previousTodo.status !== "in_progress"
-			}
-			return false
-		})
-	}
-
-	// If no todos to display, don't render anything
-	if (todosToDisplay.length === 0) {
+export function TodoChangeDisplay({ newTodos }: TodoChangeDisplayProps) {
+	if (!newTodos || newTodos.length === 0) {
 		return null
 	}
 
 	return (
-		<div data-todo-changes className="overflow-hidden">
-			<div className="flex items-center gap-2">
-				<ListChecks className="size-4 shrink-0" />
-				<span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-base font-semibold">
-					{t("chat:todo.updated")}
-				</span>
-			</div>
-
-			<div className="pl-1 pr-1 pt-1 font-light leading-normal">
-				<ul className="list-none space-y-1 my-1">
-					{todosToDisplay.map((todo) => {
-						const status = (todo.status || "pending") as TodoStatus
-						const icon = getTodoIcon(status)
-						return (
-							<li
-								key={todo.id || todo.content}
-								className={`flex flex-row gap-2 items-start ${
-									status === "in_progress" ? "text-vscode-charts-yellow" : ""
-								}`}>
-								{icon}
-								<span>{todo.content}</span>
-							</li>
-						)
-					})}
-				</ul>
-			</div>
+		<div
+			data-todo-changes
+			className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-2.5 my-1 overflow-hidden">
+			<ul className="list-none m-0 p-0 flex flex-col gap-1.5">
+				{newTodos.map((todo) => {
+					const status = (todo.status || "pending") as TodoStatus
+					return (
+						<li
+							key={todo.id || todo.content}
+							className="flex flex-row gap-2.5 items-center text-[13px] leading-snug">
+							{getTodoIcon(status)}
+							<span
+								className={cn(
+									status === "in_progress" && "text-vscode-foreground",
+									status === "completed" && "text-vscode-descriptionForeground/60 line-through",
+									status !== "in_progress" && status !== "completed" && "text-vscode-foreground/85",
+								)}>
+								{todo.content}
+							</span>
+						</li>
+					)
+				})}
+			</ul>
 		</div>
 	)
 }

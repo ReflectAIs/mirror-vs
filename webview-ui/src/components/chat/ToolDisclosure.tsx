@@ -1,5 +1,5 @@
 import React, { memo, useState } from "react"
-import { ChevronDown } from "lucide-react"
+import { ChevronRight } from "lucide-react"
 import { cn } from "@src/lib/utils"
 
 interface ToolDisclosureProps {
@@ -47,33 +47,33 @@ export const ToolDisclosure = memo(
 		}
 
 		return (
-			<div className={cn("my-1 select-none min-w-0 max-w-full", className)}>
+			<div className={cn("my-0.5 select-none min-w-0 max-w-full", className)}>
 				<div
 					onClick={handleRowClick}
-					className="flex items-center gap-1.5 py-1 px-1 rounded hover:bg-vscode-list-hoverBackground/30 text-xs text-vscode-descriptionForeground hover:text-vscode-foreground cursor-pointer transition-colors group min-w-0 max-w-full overflow-hidden">
+					className="inline-flex items-center gap-1.5 py-0.5 px-1 -mx-1 rounded hover:bg-white/[0.04] text-[12px] text-vscode-descriptionForeground/80 hover:text-vscode-foreground cursor-pointer transition-colors group min-w-0 max-w-full overflow-hidden">
 					<span
-						className="font-normal flex items-center gap-1.5 min-w-0 flex-1 truncate"
+						className="font-normal flex items-center gap-1.5 min-w-0 truncate"
 						title={typeof title === "string" ? title : undefined}>
 						{title}
 					</span>
 					<button
 						type="button"
 						onClick={handleToggle}
-						className="p-0.5 rounded hover:bg-vscode-toolbar-hoverBackground/60 text-vscode-descriptionForeground hover:text-vscode-foreground transition-colors shrink-0 flex items-center justify-center cursor-pointer"
+						className="p-0.5 rounded text-vscode-descriptionForeground/60 group-hover:text-vscode-foreground transition-colors shrink-0 flex items-center justify-center cursor-pointer"
 						title={isExpanded ? "Collapse" : "Expand preview"}>
-						<ChevronDown
+						<ChevronRight
 							className={cn(
-								"size-3.5 text-vscode-descriptionForeground/70 group-hover:text-vscode-foreground transition-transform duration-150 shrink-0",
-								isExpanded ? "rotate-0" : "-rotate-90",
+								"size-3 transition-transform duration-150 shrink-0",
+								isExpanded && "rotate-90",
 							)}
 						/>
 					</button>
-					{status && <div className="ml-auto text-[11px] shrink-0 font-normal pl-1">{status}</div>}
+					{status && <div className="ml-1 text-[11px] shrink-0 font-normal">{status}</div>}
 				</div>
 				{isExpanded && (
 					<div
 						className={cn(
-							"pl-2 pt-0.5 pb-1 flex flex-col gap-0.5 min-w-0 max-w-full overflow-hidden",
+							"pl-3 mt-1 border-l border-white/[0.08] pt-0.5 pb-1 flex flex-col gap-0.5 min-w-0 max-w-full overflow-hidden",
 							contentClassName,
 						)}>
 						{children}

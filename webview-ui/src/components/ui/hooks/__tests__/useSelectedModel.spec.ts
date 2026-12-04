@@ -790,7 +790,7 @@ describe("useSelectedModel", () => {
 		})
 
 		it("should return specified free model when configured", () => {
-			const targetModel = "deepseek/deepseek-r1:free"
+			const targetModel = "qwen/qwen3.8-27b:free"
 			const apiConfiguration: ProviderSettings = {
 				apiProvider: "free-router",
 				apiModelId: targetModel,

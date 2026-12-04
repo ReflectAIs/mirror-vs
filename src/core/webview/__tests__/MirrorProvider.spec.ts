@@ -1298,12 +1298,12 @@ describe("MirrorProvider", () => {
 				text: "Edited message content",
 			})
 
-			// Verify correct messages were kept - rewind to the preceding user message (ts 3000)
-			// preserves all messages before it
-			expect(mockMirror.overwriteMirrorMessages).toHaveBeenCalledWith([mockMessages[0], mockMessages[1]])
+			// Verify correct messages were kept - rewind to the preceding user_feedback (ts 1000)
+			// removes that user message and everything after it so submitUserMessage cleanly replays it
+			expect(mockMirror.overwriteMirrorMessages).toHaveBeenCalledWith([])
 
 			// Verify correct API messages were kept
-			expect(mockMirror.overwriteApiConversationHistory).toHaveBeenCalledWith([{ ts: 1000 }, { ts: 2000 }])
+			expect(mockMirror.overwriteApiConversationHistory).toHaveBeenCalledWith([])
 
 			// The new flow calls webviewMessageHandler recursively with askResponse
 			// We need to verify the recursive call happened by checking if the handler was called again
@@ -2641,9 +2641,10 @@ describe("MirrorProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				text: "Edited message with preserved images",
 			})
 
-			// Verify messages were edited correctly - messages before the edited message (ts 3000) are preserved
-			expect(mockMirror.overwriteMirrorMessages).toHaveBeenCalledWith([mockMessages[0], mockMessages[1]])
-			expect(mockMirror.overwriteApiConversationHistory).toHaveBeenCalledWith([{ ts: 1000 }, { ts: 2000 }])
+			// Verify messages were edited correctly - rewinds to the preceding user_feedback (ts 2000),
+			// keeping earlier messages before ts 2000 intact
+			expect(mockMirror.overwriteMirrorMessages).toHaveBeenCalledWith([mockMessages[0]])
+			expect(mockMirror.overwriteApiConversationHistory).toHaveBeenCalledWith([{ ts: 1000 }])
 			// Verify submitUserMessage was called with the edited content
 			expect(mockMirror.submitUserMessage).toHaveBeenCalledWith("Edited message with preserved images", [])
 		})
@@ -3493,6 +3494,48 @@ describe("MirrorProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 			// Restore the spy
 			vi.mocked(fsUtils.fileExistsAtPath).mockRestore()
+		})
+	})
+
+	describe("switchToTask", () => {
+		it("starts an unstarted restored active task when already focused on stack", async () => {
+			const startRestoredTask = vi.fn().mockResolvedValue(undefined)
+			const restoredTask = {
+				taskId: "auto-loaded-task",
+				_started: false,
+				mirrorMessages: [{ ts: 1, type: "say", say: "text", text: "Previous reply" }],
+				startRestoredTask,
+			}
+			;(provider as any).mirrorStack = [restoredTask]
+
+			await provider.switchToTask("auto-loaded-task")
+
+			expect(startRestoredTask).toHaveBeenCalledTimes(1)
+		})
+
+		it("does not call startRestoredTask for an already-started or empty active task", async () => {
+			const startRestoredTask = vi.fn().mockResolvedValue(undefined)
+			const emptyTask = {
+				taskId: "empty-tab",
+				_started: false,
+				mirrorMessages: [],
+				startRestoredTask,
+			}
+			;(provider as any).mirrorStack = [emptyTask]
+
+			await provider.switchToTask("empty-tab")
+			expect(startRestoredTask).not.toHaveBeenCalled()
+
+			const startedTask = {
+				taskId: "started-tab",
+				_started: true,
+				mirrorMessages: [{ ts: 1, type: "say", say: "text", text: "Hi" }],
+				startRestoredTask,
+			}
+			;(provider as any).mirrorStack = [startedTask]
+
+			await provider.switchToTask("started-tab")
+			expect(startRestoredTask).not.toHaveBeenCalled()
 		})
 	})
 })

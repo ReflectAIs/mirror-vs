@@ -18,6 +18,7 @@ import { getTaskDirectoryPath } from "../../utils/storage"
 
 // checkpoints
 import { getCheckpointService } from "../checkpoints"
+import { releaseDeviceOverlayForTask } from "../tools/DeviceActionTool"
 
 // task persistence
 import { readApiMessages } from "../task-persistence"
@@ -194,6 +195,24 @@ export class TaskLifecycle {
 		try {
 			const savedMirrorMessages = await this.task.mirrorMessagesManager.getSavedMirrorMessages()
 			if (savedMirrorMessages.length > 0) {
+				// A task loaded from disk has no active HTTP stream; clear any stale partial flags
+				// and finalize any trailing incomplete api_req_started so the UI does not falsely
+				// appear stuck in a streaming state with a dead Stop button.
+				for (const msg of savedMirrorMessages) {
+					if (msg.partial === true) {
+						msg.partial = false
+					}
+				}
+				const lastLoaded = savedMirrorMessages[savedMirrorMessages.length - 1]
+				if (lastLoaded?.type === "say" && lastLoaded.say === "api_req_started" && lastLoaded.text) {
+					try {
+						const info = JSON.parse(lastLoaded.text)
+						if (info.cost === undefined && !info.cancelReason && !info.streamingFailedMessage) {
+							info.cancelReason = "user_cancelled"
+							lastLoaded.text = JSON.stringify(info)
+						}
+					} catch {}
+				}
 				this.task.mirrorMessages = savedMirrorMessages
 			}
 			const savedFileEdits = await this.task.mirrorMessagesManager.getSavedFileEdits()
@@ -334,7 +353,12 @@ export class TaskLifecycle {
 						const toolResponses: Anthropic.ToolResultBlockParam[] = toolUseBlocks.map((block) => ({
 							type: "tool_result",
 							tool_use_id: block.id,
-							content: "Task was interrupted before this tool call could be completed.",
+							content:
+								askType === "resume_completed_task" && block.name === "attempt_completion"
+									? responseText
+										? "The user reviewed your completion result and provided a new follow-up request below. Do NOT repeat the previous completion result — address the user's new request."
+										: "Task completed."
+									: "Task was interrupted before this tool call could be completed.",
 						}))
 						modifiedApiConversationHistory = [...existingApiConversationHistory] // no changes
 						modifiedOldUserContent = [...toolResponses]
@@ -509,6 +533,13 @@ export class TaskLifecycle {
 
 		this.task.emit(MirrorVSEventName.TaskAborted)
 
+		// Release any active Device Control HUD overlay owned by this task.
+		try {
+			releaseDeviceOverlayForTask(this.task.taskId)
+		} catch {
+			// Ignore cleanup failures during abort
+		}
+
 		// Save all streamed messages to disk BEFORE disposing resources
 		try {
 			await this.task.mirrorMessagesManager.saveMirrorMessages()
@@ -534,6 +565,13 @@ export class TaskLifecycle {
 			this.cancelCurrentRequest()
 		} catch (error) {
 			console.error("Error cancelling current request:", error)
+		}
+
+		// Ensure any active Device Control HUD overlay owned by this task is hidden
+		try {
+			releaseDeviceOverlayForTask(this.task.taskId)
+		} catch {
+			// Ignore cleanup failures during dispose
 		}
 
 		// Remove provider profile change listener

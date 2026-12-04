@@ -97,6 +97,7 @@ describe("Single-open-task invariant", () => {
 
 		const provider = {
 			getCurrentTask: vi.fn(() => undefined), // ensure not rehydrating
+			getLiveTask: vi.fn(() => undefined),
 			removeMirrorFromStack,
 			addMirrorToStack,
 			updateGlobalState,

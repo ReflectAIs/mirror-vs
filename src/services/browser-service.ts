@@ -21,6 +21,9 @@ export class BrowserService {
 	private isProgrammaticClose: boolean = false
 	private activeTask: WeakRef<any> | null = null
 	private tabCloseListeners: Array<(info: BrowserTabCloseEvent) => void> = []
+	private consoleErrors: string[] = []
+	private pageErrors: string[] = []
+	private failedRequests: string[] = []
 
 	private constructor() {}
 
@@ -185,6 +188,12 @@ export class BrowserService {
 		return null
 	}
 
+	private isHeadlessMode(): boolean {
+		if (process.env.BROWSER_HEADLESS === "true") return true
+		if (process.env.BROWSER_HEADLESS === "false") return false
+		return process.env.CI === "true" || process.env.NODE_ENV === "test" || Boolean(process.env.VITEST)
+	}
+
 	/**
 	 * Attempts to launch a browser using Playwright as a fallback.
 	 * Playwright downloads its own browser binaries, so this works
@@ -194,7 +203,7 @@ export class BrowserService {
 		try {
 			// @ts-ignore — playwright is an optional fallback dependency
 			const { chromium } = await import("playwright")
-			const isHeadless = process.env.BROWSER_HEADLESS !== "false"
+			const isHeadless = this.isHeadlessMode()
 			const browser = await chromium.launch({
 				headless: isHeadless,
 				args: [
@@ -203,9 +212,12 @@ export class BrowserService {
 					"--disable-extensions",
 					"--disable-gpu",
 					"--disable-dev-shm-usage",
+					"--window-size=1280,860",
 				],
 			})
-			const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+			const context = await browser.newContext(
+				isHeadless ? { viewport: { width: 1280, height: 800 } } : { viewport: null },
+			)
 			const page = await context.newPage()
 			return { browser, page }
 		} catch {
@@ -271,7 +283,7 @@ export class BrowserService {
 				const task = this.activeTask?.deref()
 				if (task && !task.abort && typeof task.injectInBetweenMessage === "function") {
 					const notice = `[Browser Notification] The Chrome browser tab was closed by the user (last URL: ${closedUrl}). The webpage is no longer open. If you need to interact with the browser again, use browser_navigate to reopen it.`
-					task.injectInBetweenMessage(notice, undefined, "user_feedback").catch((e: any) => {
+					task.injectInBetweenMessage(notice, undefined, "system_notice").catch((e: any) => {
 						console.error("[BrowserService] Failed to inject browser tab close notification:", e)
 					})
 				}
@@ -284,7 +296,70 @@ export class BrowserService {
 					}
 				}
 			})
+
+			page.on("console", (msg: any) => {
+				try {
+					if (typeof msg?.type === "function" && msg.type() === "error") {
+						const text = typeof msg.text === "function" ? msg.text() : String(msg)
+						if (text && this.consoleErrors.length < 30) {
+							this.consoleErrors.push(text.slice(0, 300))
+						}
+					}
+				} catch {}
+			})
+
+			page.on("pageerror", (err: any) => {
+				try {
+					const text = err instanceof Error ? err.message : String(err)
+					if (text && this.pageErrors.length < 30) {
+						this.pageErrors.push(text.slice(0, 300))
+					}
+				} catch {}
+			})
+
+			page.on("requestfailed", (req: any) => {
+				try {
+					const url = typeof req?.url === "function" ? req.url() : ""
+					const reason = typeof req?.failure === "function" ? req.failure()?.errorText : "failed"
+					if (url && !url.endsWith("/favicon.ico") && this.failedRequests.length < 30) {
+						this.failedRequests.push(`${req?.method?.() ?? "GET"} ${url} (${reason || "failed"})`)
+					}
+				} catch {}
+			})
+
+			page.on("response", (res: any) => {
+				try {
+					const status = typeof res?.status === "function" ? res.status() : 0
+					const url = typeof res?.url === "function" ? res.url() : ""
+					if (status >= 400 && url && !url.endsWith("/favicon.ico") && this.failedRequests.length < 30) {
+						this.failedRequests.push(`HTTP ${status} ${url}`)
+					}
+				} catch {}
+			})
 		}
+	}
+
+	public clearDiagnostics(): void {
+		this.consoleErrors = []
+		this.pageErrors = []
+		this.failedRequests = []
+	}
+
+	public consumeDiagnosticsSummary(): string {
+		const parts: string[] = []
+		if (this.pageErrors.length > 0) {
+			parts.push(`Uncaught page errors (${this.pageErrors.length}):\n  - ${this.pageErrors.join("\n  - ")}`)
+		}
+		if (this.consoleErrors.length > 0) {
+			parts.push(`Console errors (${this.consoleErrors.length}):\n  - ${this.consoleErrors.join("\n  - ")}`)
+		}
+		if (this.failedRequests.length > 0) {
+			parts.push(
+				`Failed network requests (${this.failedRequests.length}):\n  - ${this.failedRequests.join("\n  - ")}`,
+			)
+		}
+		this.clearDiagnostics()
+		return parts.length > 0 ? `\n\n[Runtime Diagnostics]\n${parts.join("\n")}` : ""
 	}
 
 	private attachBrowserListeners(browser: PuppeteerBrowser): void {
@@ -311,7 +386,7 @@ export class BrowserService {
 				const task = this.activeTask?.deref()
 				if (task && !task.abort && typeof task.injectInBetweenMessage === "function") {
 					const notice = `[Browser Notification] The Chrome browser window was closed by the user (last URL: ${closedUrl}). The browser session has ended. Use browser_navigate if you need to open a URL again.`
-					task.injectInBetweenMessage(notice, undefined, "user_feedback").catch((e: any) => {
+					task.injectInBetweenMessage(notice, undefined, "system_notice").catch((e: any) => {
 						console.error("[BrowserService] Failed to inject browser close notification:", e)
 					})
 				}
@@ -349,17 +424,18 @@ export class BrowserService {
 					const executablePath = await this.getChromePath()
 					// Use dynamic import for ESM-only puppeteer-core
 					const puppeteer = await import("puppeteer-core")
-					const isHeadless = process.env.BROWSER_HEADLESS !== "false"
+					const isHeadless = this.isHeadlessMode()
 					this.browser = await puppeteer.launch({
 						executablePath,
 						headless: (isHeadless ? "new" : false) as any,
-						defaultViewport: { width: 1280, height: 800 },
+						defaultViewport: isHeadless ? { width: 1280, height: 800 } : null,
 						args: [
 							"--no-first-run",
 							"--no-default-browser-check",
 							"--disable-extensions",
 							"--disable-gpu",
 							"--disable-dev-shm-usage",
+							"--window-size=1280,860",
 						],
 					})
 				} catch (browserError) {
@@ -395,7 +471,7 @@ export class BrowserService {
 	 * Smart page stabilization that waits for document completion and network quiescence
 	 * with a responsive ceiling instead of an arbitrary long sleep.
 	 */
-	public async waitForPageStabilization(page: PuppeteerPage, maxWaitMs = 1200, minWaitMs = 250): Promise<void> {
+	public async waitForPageStabilization(page: PuppeteerPage, maxWaitMs = 750, minWaitMs = 120): Promise<void> {
 		const start = Date.now()
 		// Minimum wait so hydration / mounting starts
 		await new Promise((r) => setTimeout(r, minWaitMs))
@@ -405,21 +481,22 @@ export class BrowserService {
 			const isComplete = await page.evaluate(() => document.readyState === "complete").catch(() => true)
 			if (isComplete && Date.now() - start >= minWaitMs) {
 				// Wait for network idle or micro-quiescence up to remaining maxWaitMs
-				const remainingMs = Math.max(100, maxWaitMs - (Date.now() - start))
+				const remainingMs = Math.max(80, maxWaitMs - (Date.now() - start))
 				if (typeof page.waitForNetworkIdle === "function") {
-					await page.waitForNetworkIdle({ idleTime: 150, timeout: remainingMs }).catch(() => {})
+					await page.waitForNetworkIdle({ idleTime: 100, timeout: remainingMs }).catch(() => {})
 				} else {
-					await new Promise((r) => setTimeout(r, Math.min(remainingMs, 200)))
+					await new Promise((r) => setTimeout(r, Math.min(remainingMs, 150)))
 				}
 			}
 		} catch {
 			// Fallback: small graceful delay
-			await new Promise((r) => setTimeout(r, 150))
+			await new Promise((r) => setTimeout(r, 100))
 		}
 	}
 
 	public async navigate(url: string): Promise<{ title: string; textContent: string }> {
 		try {
+			this.clearDiagnostics()
 			this.lastUrl = url
 			const page = await this.getPage({ forNavigation: true })
 			// Use 'domcontentloaded' — 'networkidle2' hangs indefinitely on dev servers
@@ -457,41 +534,61 @@ export class BrowserService {
 	public async click(selector: string): Promise<string> {
 		try {
 			const page = await this.getPage()
-			// Auto-wait for element to be visible before clicking
-			try {
-				if (typeof page.waitForSelector === "function") {
-					await page.waitForSelector(selector, { visible: true, timeout: 2500 })
-				}
-				await page.click(selector)
-			} catch (err: any) {
-				// Resilient text-based fallback: if selector didn't match, attempt finding by visible text or aria-label
-				const clickedByText = await page
+			const isTextTarget =
+				selector.startsWith("text=") || (!/[#.\[\]>:()]/.test(selector) && !/^[a-z]+$/i.test(selector.trim()))
+
+			const tryClickByText = async (): Promise<boolean> => {
+				return page
 					.evaluate((target: string) => {
 						const cleanTarget = target.startsWith("text=") ? target.slice(5).trim() : target.trim()
+						const lower = cleanTarget.toLowerCase()
 						const clickable = Array.from(
 							document.querySelectorAll(
-								'button, a, input[type="submit"], input[type="button"], [role="button"], span, div',
+								'button, a, input[type="submit"], input[type="button"], [role="button"], [role="link"], label, span, div',
 							),
 						)
-						const match = clickable.find((el) => {
-							const text = (el.textContent || "").trim()
-							const aria = el.getAttribute("aria-label") || ""
-							return (
-								text === cleanTarget ||
-								aria === cleanTarget ||
-								text.toLowerCase() === cleanTarget.toLowerCase()
-							)
-						})
+						const match =
+							clickable.find((el) => {
+								const text = (el.textContent || "").trim()
+								const aria = el.getAttribute("aria-label") || ""
+								return text === cleanTarget || aria === cleanTarget || text.toLowerCase() === lower
+							}) ||
+							clickable.find((el) => {
+								const text = (el.textContent || "").trim().toLowerCase()
+								const aria = (el.getAttribute("aria-label") || "").toLowerCase()
+								return text.includes(lower) || aria.includes(lower)
+							})
 						if (match && typeof (match as any).click === "function") {
+							match.scrollIntoView?.({ block: "center", inline: "nearest" })
 							;(match as any).click()
 							return true
 						}
 						return false
 					}, selector)
 					.catch(() => false)
+			}
 
-				if (!clickedByText) {
-					throw err
+			let clicked = false
+			if (isTextTarget) {
+				clicked = await tryClickByText()
+			}
+
+			if (!clicked) {
+				try {
+					if (typeof page.waitForSelector === "function") {
+						await page.waitForSelector(selector, { visible: true, timeout: 1200 })
+					}
+					await page
+						.evaluate((sel: string) => {
+							document.querySelector(sel)?.scrollIntoView?.({ block: "center", inline: "nearest" })
+						}, selector)
+						.catch(() => {})
+					await page.click(selector)
+				} catch (err: any) {
+					const clickedByText = await tryClickByText()
+					if (!clickedByText) {
+						throw err
+					}
 				}
 			}
 			try {
@@ -510,32 +607,46 @@ export class BrowserService {
 	public async type(selector: string, text: string): Promise<string> {
 		try {
 			const page = await this.getPage()
-			// Auto-wait for input/textarea to be available
-			try {
-				if (typeof page.waitForSelector === "function") {
-					await page.waitForSelector(selector, { visible: true, timeout: 2500 })
-				}
-				await page.type(selector, text)
-			} catch (err: any) {
-				// Fallback: match input by placeholder or name or aria-label
-				const typedByAttr = await page
+			const isSemanticTarget =
+				selector.startsWith("placeholder=") || selector.startsWith("label=") || !/[#.\[\]>:()]/.test(selector)
+
+			const tryTypeBySemantic = async (): Promise<boolean> => {
+				return page
 					.evaluate(
 						(target: string, value: string) => {
-							const cleanTarget = target.startsWith("placeholder=")
-								? target.slice(12).trim()
-								: target.trim()
+							const cleanTarget = target
+								.replace(/^(placeholder|label)=/i, "")
+								.trim()
+								.toLowerCase()
 							const inputs = Array.from(document.querySelectorAll("input, textarea")) as Array<
 								HTMLInputElement | HTMLTextAreaElement
 							>
-							const match = inputs.find(
-								(el) =>
-									el.placeholder === cleanTarget ||
-									el.name === cleanTarget ||
-									el.getAttribute("aria-label") === cleanTarget,
-							)
+							const match = inputs.find((el) => {
+								const placeholder = (el.placeholder || "").toLowerCase()
+								const name = (el.name || "").toLowerCase()
+								const aria = (el.getAttribute("aria-label") || "").toLowerCase()
+								if (placeholder === cleanTarget || name === cleanTarget || aria === cleanTarget) {
+									return true
+								}
+								const labelEl = el.id
+									? document.querySelector(`label[for="${el.id}"]`)
+									: el.closest("label")
+								const labelText = (labelEl?.textContent || "").trim().toLowerCase()
+								return labelText === cleanTarget || labelText.includes(cleanTarget)
+							})
 							if (match) {
+								match.scrollIntoView?.({ block: "center", inline: "nearest" })
 								match.focus()
-								match.value = value
+								const proto =
+									match instanceof HTMLTextAreaElement
+										? HTMLTextAreaElement.prototype
+										: HTMLInputElement.prototype
+								const nativeSetter = Object.getOwnPropertyDescriptor(proto, "value")?.set
+								if (nativeSetter) {
+									nativeSetter.call(match, value)
+								} else {
+									match.value = value
+								}
 								match.dispatchEvent(new Event("input", { bubbles: true }))
 								match.dispatchEvent(new Event("change", { bubbles: true }))
 								return true
@@ -546,9 +657,33 @@ export class BrowserService {
 						text,
 					)
 					.catch(() => false)
+			}
 
-				if (!typedByAttr) {
-					throw err
+			let typed = false
+			if (isSemanticTarget) {
+				typed = await tryTypeBySemantic()
+			}
+
+			if (!typed) {
+				try {
+					if (typeof page.waitForSelector === "function") {
+						await page.waitForSelector(selector, { visible: true, timeout: 1200 })
+					}
+					await page
+						.evaluate((sel: string) => {
+							const el = document.querySelector(sel) as HTMLInputElement | HTMLTextAreaElement | null
+							if (el) {
+								el.scrollIntoView?.({ block: "center", inline: "nearest" })
+								el.value = ""
+							}
+						}, selector)
+						.catch(() => {})
+					await page.type(selector, text)
+				} catch (err: any) {
+					const typedBySemantic = await tryTypeBySemantic()
+					if (!typedBySemantic) {
+						throw err
+					}
 				}
 			}
 			try {
@@ -624,7 +759,26 @@ export class BrowserService {
 	public async evaluate(script: string): Promise<string> {
 		try {
 			const page = await this.getPage()
-			const result = await page.evaluate(script)
+			const isAlreadyWrapped =
+				/^\s*(?:\(\s*(?:async\s*)?(?:\([^)]*\)|[a-zA-Z_$][\w$]*)\s*=>|\(\s*(?:async\s+)?function)/.test(script)
+			const needsAsyncWrapper = !isAlreadyWrapped && /(?:^|[;\n{}])\s*(?:return|await)\b/.test(script)
+			const wrappedScript = `(async () => {\n${script}\n})()`
+
+			let result: any
+			if (needsAsyncWrapper) {
+				result = await page.evaluate(wrappedScript)
+			} else {
+				try {
+					result = await page.evaluate(script)
+				} catch (evalErr: any) {
+					const msg = evalErr instanceof Error ? evalErr.message : String(evalErr)
+					if (/Illegal return|await is only valid/i.test(msg)) {
+						result = await page.evaluate(wrappedScript)
+					} else {
+						throw evalErr
+					}
+				}
+			}
 			return `Script executed. Result: ${JSON.stringify(result) || "undefined"}`
 		} catch (error) {
 			this.logError("evaluate", error)

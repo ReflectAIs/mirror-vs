@@ -84,7 +84,8 @@ describe("ChatRow - inline diff stats and actions", () => {
 
 		renderChatRow(message, false)
 
-		expect(screen.getByText("Edited file.ts")).toBeInTheDocument()
+		expect(screen.getByText("Edited")).toBeInTheDocument()
+		expect(screen.getByText("file.ts")).toBeInTheDocument()
 		expect(screen.getByText("+1")).toBeInTheDocument()
 		expect(screen.getByText("-1")).toBeInTheDocument()
 	})
@@ -100,7 +101,8 @@ describe("ChatRow - inline diff stats and actions", () => {
 
 		renderChatRow(message)
 
-		expect(screen.getByText("Edited file.ts")).toBeInTheDocument()
+		expect(screen.getByText("Edited")).toBeInTheDocument()
+		expect(screen.getByText("file.ts")).toBeInTheDocument()
 		expect(screen.getByText("+1")).toBeInTheDocument()
 		expect(screen.getByText("-1")).toBeInTheDocument()
 	})
@@ -116,7 +118,8 @@ describe("ChatRow - inline diff stats and actions", () => {
 
 		renderChatRow(message)
 
-		expect(screen.getByText("Edited file.ts")).toBeInTheDocument()
+		expect(screen.getByText("Edited")).toBeInTheDocument()
+		expect(screen.getByText("file.ts")).toBeInTheDocument()
 		expect(screen.getByText("+1")).toBeInTheDocument()
 		expect(screen.getByText("-2")).toBeInTheDocument()
 	})
@@ -132,7 +135,8 @@ describe("ChatRow - inline diff stats and actions", () => {
 
 		renderChatRow(message)
 
-		expect(screen.getByText("Edited new-file.ts")).toBeInTheDocument()
+		expect(screen.getByText("Edited")).toBeInTheDocument()
+		expect(screen.getByText("new-file.ts")).toBeInTheDocument()
 		expect(screen.getByText("+3")).toBeInTheDocument()
 	})
 
@@ -145,7 +149,7 @@ describe("ChatRow - inline diff stats and actions", () => {
 		})
 
 		renderChatRow(message)
-		const row = screen.getByText("Edited new-file.ts")
+		const row = screen.getByText("new-file.ts")
 		fireEvent.click(row)
 
 		expect(mockPostMessage).toHaveBeenCalledWith({

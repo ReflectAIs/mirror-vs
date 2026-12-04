@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback } from "react"
 import { Trans } from "react-i18next"
-import { Plus, Globe, Folder, Edit, Trash2, Settings } from "lucide-react"
+import { Plus, Globe, Folder, Edit, Trash2, Settings, Search, Sparkles } from "lucide-react"
 
 import type { SkillMetadata } from "@mirror-vs/types"
 
@@ -41,6 +41,7 @@ export const SkillsSettings: React.FC = () => {
 	const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
 	const [skillToDelete, setSkillToDelete] = useState<SkillMetadata | null>(null)
 	const [createDialogOpen, setCreateDialogOpen] = useState(false)
+	const [searchQuery, setSearchQuery] = useState("")
 
 	// Mode selection modal state
 	const [modeDialogOpen, setModeDialogOpen] = useState(false)
@@ -157,49 +158,96 @@ export const SkillsSettings: React.FC = () => {
 	// No-op callback - the backend sends updated skills list via ExtensionStateContext
 	const handleSkillCreated = useCallback(() => {}, [])
 
-	// Group skills by source
-	const projectSkills = useMemo(() => skills.filter((skill) => skill.source === "project"), [skills])
-	const globalSkills = useMemo(() => skills.filter((skill) => skill.source === "global"), [skills])
+	const handleToggleSkill = useCallback((skill: SkillMetadata) => {
+		vscode.postMessage({
+			type: "toggleSkill",
+			skillName: skill.name,
+			bool: Boolean(skill.disabled),
+		})
+	}, [])
+
+	// Group & filter skills by source
+	const filteredSkills = useMemo(() => {
+		const q = searchQuery.trim().toLowerCase()
+		if (!q) return skills
+		return skills.filter((s) => s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q))
+	}, [skills, searchQuery])
+
+	const projectSkills = useMemo(() => filteredSkills.filter((skill) => skill.source === "project"), [filteredSkills])
+	const globalSkills = useMemo(() => filteredSkills.filter((skill) => skill.source === "global"), [filteredSkills])
 
 	// Render a single skill item
 	const renderSkillItem = useCallback(
 		(skill: SkillMetadata) => {
+			const isDisabled = Boolean(skill.disabled)
+			const modeCount = skill.modeSlugs?.length ?? 0
 			return (
 				<div
 					key={`${skill.source}-${skill.name}-${skill.modeSlugs?.join(",") || "any"}`}
-					className="p-2.5 px-2 rounded-xl border border-transparent">
-					<div className="flex items-start justify-between gap-2 flex-col min-[400px]:flex-row overflow-hidden">
-						<div className="flex-1 min-w-0">
-							{/* Skill name */}
-							<div className="flex items-center gap-2 overflow-hidden">
-								<span className="font-medium truncate">{skill.name}</span>
+					data-testid={`skill-item-${skill.name}`}
+					className={`group rounded-xl border border-white/[0.08] bg-white/[0.02] hover:border-white/[0.14] hover:bg-white/[0.04] px-3 py-2.5 transition-all duration-150 ${
+						isDisabled ? "opacity-65" : ""
+					}`}>
+					<div className="flex items-start justify-between gap-3">
+						<div className="flex items-start gap-2.5 flex-1 min-w-0">
+							<div className="pt-0.5 shrink-0">
+								<Checkbox
+									checked={!isDisabled}
+									onCheckedChange={() => handleToggleSkill(skill)}
+									aria-label={`${isDisabled ? "Enable" : "Disable"} ${skill.name}`}
+									data-testid={`skill-toggle-${skill.name}`}
+								/>
 							</div>
-							{/* Skill description */}
-							{skill.description && (
-								<div className="text-xs text-vscode-descriptionForeground mt-1 line-clamp-3">
-									{skill.description}
+
+							<div className="flex-1 min-w-0">
+								{/* Skill name + badges */}
+								<div className="flex items-center gap-1.5 flex-wrap">
+									<span className="font-medium text-[13px] text-vscode-foreground truncate">
+										{skill.name}
+									</span>
+									{skill.predefined && (
+										<span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-medium bg-white/[0.06] text-vscode-descriptionForeground border border-white/[0.06]">
+											<Sparkles className="size-2.5" />
+											Built-in
+										</span>
+									)}
+									<span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/[0.04] text-vscode-descriptionForeground/80 border border-white/[0.06]">
+										{modeCount > 0 ? `${modeCount} mode${modeCount > 1 ? "s" : ""}` : "Any mode"}
+									</span>
+									{isDisabled && (
+										<span className="px-1.5 py-0.5 rounded-full text-[10px] bg-white/[0.04] text-vscode-descriptionForeground/60">
+											Disabled
+										</span>
+									)}
 								</div>
-							)}
+
+								{/* Skill description */}
+								{skill.description && (
+									<div className="text-xs text-vscode-descriptionForeground/85 mt-1 line-clamp-2 leading-relaxed">
+										{skill.description}
+									</div>
+								)}
+							</div>
 						</div>
 
 						{/* Actions */}
-						<div className="flex items-center gap-1 px-0 ml-0 min-[400px]:ml-0 min-[400px]:mt-4 flex-shrink-0">
+						<div className="flex items-center gap-0.5 shrink-0 opacity-80 group-hover:opacity-100 transition-opacity">
 							{/* Mode settings button (gear icon) */}
 							<StandardTooltip content={t("settings:skills.configureModes")}>
 								<Button variant="ghost" size="icon" onClick={() => handleOpenModeDialog(skill)}>
-									<Settings className="size-4" />
+									<Settings className="size-3.5" />
 								</Button>
 							</StandardTooltip>
 
 							<StandardTooltip content={t("settings:skills.editSkill")}>
 								<Button variant="ghost" size="icon" onClick={() => handleEditClick(skill)}>
-									<Edit />
+									<Edit className="size-3.5" />
 								</Button>
 							</StandardTooltip>
 
 							<StandardTooltip content={t("settings:skills.deleteSkill")}>
 								<Button variant="ghost" size="icon" onClick={() => handleDeleteClick(skill)}>
-									<Trash2 className="text-destructive" />
+									<Trash2 className="size-3.5 text-destructive" />
 								</Button>
 							</StandardTooltip>
 						</div>
@@ -207,7 +255,7 @@ export const SkillsSettings: React.FC = () => {
 				</div>
 			)
 		},
-		[t, handleOpenModeDialog, handleEditClick, handleDeleteClick],
+		[t, handleToggleSkill, handleOpenModeDialog, handleEditClick, handleDeleteClick],
 	)
 
 	return (
@@ -233,11 +281,26 @@ export const SkillsSettings: React.FC = () => {
 						/>
 					</p>
 
-					{/* Add Skill button */}
-					<Button variant="secondary" className="py-1" onClick={() => setCreateDialogOpen(true)}>
-						<Plus />
-						{t("settings:skills.addSkill")}
-					</Button>
+					{/* Search & Add Skill row */}
+					<div className="flex items-center gap-2">
+						<div className="relative flex-1">
+							<Search className="size-3.5 text-vscode-descriptionForeground/60 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+							<input
+								type="text"
+								value={searchQuery}
+								onChange={(e) => setSearchQuery(e.target.value)}
+								placeholder="Filter skills..."
+								className="w-full h-7 pl-8 pr-2.5 text-xs rounded-lg bg-white/[0.03] text-vscode-input-foreground border border-white/[0.08] focus:outline-none focus:border-white/[0.2]"
+							/>
+						</div>
+						<Button
+							variant="secondary"
+							className="h-7 px-3 text-xs rounded-lg shrink-0"
+							onClick={() => setCreateDialogOpen(true)}>
+							<Plus className="size-3.5" />
+							{t("settings:skills.addSkill")}
+						</Button>
+					</div>
 				</div>
 			</div>
 

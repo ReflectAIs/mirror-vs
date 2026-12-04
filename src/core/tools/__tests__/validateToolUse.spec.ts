@@ -15,12 +15,21 @@ describe("mode-validator", () => {
 	describe("isToolAllowedForMode", () => {
 		describe("code mode", () => {
 			it("allows all code mode tools", () => {
-				// Code mode has all groups
-				Object.entries(TOOL_GROUPS).forEach(([_, config]) => {
+				// Code mode has all workspace groups except device (which is exclusive to device modes)
+				Object.entries(TOOL_GROUPS).forEach(([group, config]) => {
+					if (group === "device") {
+						return
+					}
 					config.tools.forEach((tool: string) => {
 						expect(isToolAllowedForMode(tool, codeMode, [])).toBe(true)
 					})
 				})
+				expect(isToolAllowedForMode("device_action", codeMode, [])).toBe(false)
+			})
+
+			it("allows device_action in device and device-background modes", () => {
+				expect(isToolAllowedForMode("device_action", "device", [])).toBe(true)
+				expect(isToolAllowedForMode("device_action", "device-background", [])).toBe(true)
 			})
 
 			it("disallows unknown tools", () => {

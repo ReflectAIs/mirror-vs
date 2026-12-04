@@ -200,6 +200,37 @@ export type NativeToolArgs = {
 		character?: number
 		symbol?: string
 	}
+	// OS Device Control (Experimental)
+	device_action: {
+		action:
+			| "screenshot"
+			| "click"
+			| "move"
+			| "drag"
+			| "type"
+			| "hotkey"
+			| "scroll"
+			| "launch_app"
+			| "open_url"
+			| "run_script"
+			| "wait"
+		mode?: "live" | "background"
+		x?: number
+		y?: number
+		x2?: number
+		y2?: number
+		button?: "left" | "right" | "middle"
+		clicks?: 1 | 2
+		text?: string
+		keys?: string[]
+		dx?: number
+		dy?: number
+		app_name?: string
+		url?: string
+		script?: string
+		language?: "applescript" | "powershell" | "python" | "bash"
+		duration_ms?: number
+	}
 	// Add more tools as they are migrated to native protocol
 }
 

@@ -1,7 +1,7 @@
 // pnpm --filter @mirror-vs/vscode-webview test src/components/chat/__tests__/CommandExecution.spec.tsx
 
 import React from "react"
-import { render, screen, fireEvent } from "@testing-library/react"
+import { render, screen, fireEvent, act } from "@testing-library/react"
 
 import { CommandExecution, detectInteractivePrompt } from "../CommandExecution"
 import { ExtensionStateContext } from "../../../context/ExtensionStateContext"
@@ -663,6 +663,96 @@ Output:
 			)
 
 			expect(screen.getByText(/Waiting/i)).toBeInTheDocument()
+		})
+	})
+
+	describe("Enhanced Terminal UI Controls", () => {
+		it("should display line count and Trimmed badge when output is truncated", () => {
+			const truncatedText = "npm test\nOutput:\nline 1\n[...1234 bytes omitted...]\nline 3"
+
+			render(
+				<ExtensionStateWrapper>
+					<CommandExecution executionId="test-trim-1" text={truncatedText} />
+				</ExtensionStateWrapper>,
+			)
+
+			expect(screen.getByText("3 lines")).toBeInTheDocument()
+			expect(screen.getByText("Trimmed")).toBeInTheDocument()
+		})
+
+		it("should render Copy Output and Expand/Compact output height controls when output exists", () => {
+			const textWithOutput = "npm test\nOutput:\nAll tests passed"
+
+			render(
+				<ExtensionStateWrapper>
+					<CommandExecution executionId="test-ui-controls" text={textWithOutput} />
+				</ExtensionStateWrapper>,
+			)
+
+			// Expand the command card first
+			fireEvent.click(screen.getByTestId("code-block"))
+
+			expect(screen.getByTitle("Copy output")).toBeInTheDocument()
+			const expandBtn = screen.getByTitle("Expand output height")
+			expect(expandBtn).toBeInTheDocument()
+
+			fireEvent.click(expandBtn)
+			expect(screen.getByTitle("Compact output height")).toBeInTheDocument()
+		})
+
+		it("should preserve streamed output and exited status across collapse and remount", async () => {
+			const { useEvent } = await import("react-use")
+			;(useEvent as any).mockClear()
+
+			const { unmount } = render(
+				<ExtensionStateWrapper>
+					<CommandExecution executionId="test-persist-1" text="pnpm test" />
+				</ExtensionStateWrapper>,
+			)
+
+			const messageHandler = (useEvent as any).mock.calls.find((c: any[]) => c[0] === "message")?.[1]
+			expect(typeof messageHandler).toBe("function")
+
+			// Simulate streamed output + exit via the registered message handler
+			act(() => {
+				messageHandler({
+					data: {
+						type: "commandExecutionStatus",
+						text: JSON.stringify({
+							executionId: "test-persist-1",
+							status: "output",
+							output: "All 42 specs passed",
+						}),
+					},
+				})
+				messageHandler({
+					data: {
+						type: "commandExecutionStatus",
+						text: JSON.stringify({
+							executionId: "test-persist-1",
+							status: "exited",
+							exitCode: 0,
+						}),
+					},
+				})
+			})
+
+			expect(screen.getByText("All 42 specs passed")).toBeInTheDocument()
+
+			// Collapse, unmount (Virtuoso virtualization), and remount
+			fireEvent.click(screen.getByTestId("code-block"))
+			unmount()
+
+			render(
+				<ExtensionStateWrapper>
+					<CommandExecution executionId="test-persist-1" text="pnpm test" />
+				</ExtensionStateWrapper>,
+			)
+
+			// Reopen
+			fireEvent.click(screen.getByTestId("code-block"))
+			expect(screen.getByText("All 42 specs passed")).toBeInTheDocument()
+			expect(screen.queryByText("Executing in background...")).not.toBeInTheDocument()
 		})
 	})
 })
