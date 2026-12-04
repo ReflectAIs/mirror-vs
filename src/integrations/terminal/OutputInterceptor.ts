@@ -89,6 +89,17 @@ export class OutputInterceptor {
 	/** Budget for the tail buffer (50% of total preview) */
 	private readonly tailBudget: number
 
+	/** Lightweight ring of unique diagnostic/error lines seen past the head buffer */
+	private lineRemainder: string = ""
+	private diagnosticHighlights: string[] = []
+	private diagnosticHighlightsBytes: number = 0
+	private seenHighlights: Set<string> = new Set()
+	private static readonly MAX_DIAGNOSTIC_HIGHLIGHTS = 15
+	private static readonly MAX_DIAGNOSTIC_BYTES = 2048
+	private static readonly DIAGNOSTIC_LINE_REGEX =
+		/(?:\b(?:error|failed|failure|exception|fatal|panic|traceback|assertionerror|typeerror|syntaxerror|referenceerror|err!|enoent|econnrefused|eacces|ts\d{4,5}|fail)\b|^\s*(?:×|✗|✖)\s+)/i
+	private static readonly ZERO_COUNT_REGEX = /\b0\s+(?:errors?|failed|failures?|warnings?)\b/i
+
 	/**
 	 * Creates a new OutputInterceptor instance.
 	 *
@@ -124,6 +135,11 @@ export class OutputInterceptor {
 
 		// Always update the head/tail preview buffers
 		this.addToPreviewBuffers(chunk)
+
+		// Capture key diagnostic lines once past head buffer so omitted middle errors stay visible
+		if (this.headBytes >= this.headBudget) {
+			this.scanDiagnosticLines(chunk)
+		}
 
 		// When alwaysPersistLog is enabled, immediately start persisting all chunks to disk
 		if (this.options.alwaysPersistLog && !this.spilledToDisk) {
@@ -345,10 +361,22 @@ export class OutputInterceptor {
 			}
 		}
 
-		// Prepare preview: head + [omission indicator] + tail
+		// Flush any trailing partial diagnostic line
+		if (this.lineRemainder.trim()) {
+			this.maybeRecordDiagnosticLine(this.lineRemainder)
+			this.lineRemainder = ""
+		}
+
+		// Prepare preview: head + [omission indicator + middle diagnostics] + tail
 		let preview: string
 		if (this.omittedBytes > 0) {
-			const omissionIndicator = `\n[...${this.omittedBytes} bytes omitted...]\n`
+			const uniqueHighlights = this.diagnosticHighlights.filter(
+				(line) => !this.headBuffer.includes(line) && !this.tailBuffer.includes(line),
+			)
+			const omissionIndicator =
+				uniqueHighlights.length > 0
+					? `\n[...${this.omittedBytes} bytes omitted — key diagnostic lines from omitted middle:]\n${uniqueHighlights.join("\n")}\n[...end omitted middle highlights (${this.omittedBytes} bytes omitted)...]\n`
+					: `\n[...${this.omittedBytes} bytes omitted...]\n`
 			preview = this.headBuffer + omissionIndicator + this.tailBuffer
 		} else {
 			// No truncation, just combine head and tail (or head alone if tail is empty)
@@ -470,5 +498,53 @@ export class OutputInterceptor {
 		} catch {
 			// Directory doesn't exist, nothing to clean
 		}
+	}
+
+	/**
+	 * Scan incoming output chunks for diagnostic/error lines so key failures in an
+	 * omitted middle section can still be surfaced in the preview without extra tool calls.
+	 */
+	private scanDiagnosticLines(chunk: string): void {
+		if (
+			this.diagnosticHighlights.length >= OutputInterceptor.MAX_DIAGNOSTIC_HIGHLIGHTS ||
+			this.diagnosticHighlightsBytes >= OutputInterceptor.MAX_DIAGNOSTIC_BYTES
+		) {
+			return
+		}
+		const combined = this.lineRemainder + chunk
+		const lines = combined.split(/\r?\n/)
+		this.lineRemainder = lines.pop() ?? ""
+		for (const line of lines) {
+			this.maybeRecordDiagnosticLine(line)
+			if (
+				this.diagnosticHighlights.length >= OutputInterceptor.MAX_DIAGNOSTIC_HIGHLIGHTS ||
+				this.diagnosticHighlightsBytes >= OutputInterceptor.MAX_DIAGNOSTIC_BYTES
+			) {
+				break
+			}
+		}
+	}
+
+	private maybeRecordDiagnosticLine(rawLine: string): void {
+		// Strip ANSI CSI sequences for clean matching & compact preview display
+		// eslint-disable-next-line no-control-regex
+		const clean = rawLine.replace(/\x1B\[[0-9;?]*[A-Za-z]/g, "").trim()
+		if (clean.length < 4 || clean.length > 500) {
+			return
+		}
+		if (!OutputInterceptor.DIAGNOSTIC_LINE_REGEX.test(clean) || OutputInterceptor.ZERO_COUNT_REGEX.test(clean)) {
+			return
+		}
+		const normalized = clean.length > 200 ? `${clean.slice(0, 197)}...` : clean
+		if (this.seenHighlights.has(normalized)) {
+			return
+		}
+		const lineBytes = Buffer.byteLength(normalized, "utf8") + 1
+		if (this.diagnosticHighlightsBytes + lineBytes > OutputInterceptor.MAX_DIAGNOSTIC_BYTES) {
+			return
+		}
+		this.seenHighlights.add(normalized)
+		this.diagnosticHighlights.push(normalized)
+		this.diagnosticHighlightsBytes += lineBytes
 	}
 }

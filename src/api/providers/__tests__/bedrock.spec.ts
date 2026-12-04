@@ -88,7 +88,8 @@ describe("AwsBedrockHandler", () => {
 				"arn:aws:bedrock:ap-northeast-3:123456789012:default-prompt-router/my_router_arn_no_model",
 			)
 			expect(modelInfo.info).toBeDefined()
-			expect(modelInfo.info.maxTokens).toBe(4096)
+			// Default prompt router model is anthropic.claude-3-5-haiku-20241022-v1:0 (maxTokens: 8192)
+			expect(modelInfo.info.maxTokens).toBe(8192)
 		})
 	})
 

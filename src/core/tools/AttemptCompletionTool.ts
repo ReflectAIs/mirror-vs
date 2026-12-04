@@ -210,7 +210,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 				await task.say("user_feedback", text ?? "", images)
 			}
 
-			const feedbackText = `<user_message>\n${text}\n</user_message>`
+			const feedbackText = `The user reviewed your completion result and sent a new follow-up message. Do NOT repeat the previous completion result — address their new request below.\n\n<user_message>\n${text}\n</user_message>`
 			pushToolResult(formatResponse.toolResult(feedbackText, images))
 		} catch (error) {
 			await handleError("inspecting site", error as Error)

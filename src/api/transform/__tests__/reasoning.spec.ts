@@ -251,7 +251,7 @@ describe("reasoning.ts", () => {
 			expect(result).toEqual({ max_tokens: 0 })
 		})
 
-		it("should not use reasoning budget when supportsReasoningBudget is true but enableReasoningEffort is false", () => {
+		it("should exclude reasoning when supportsReasoningBudget is true and enableReasoningEffort is false", () => {
 			const modelWithSupported: ModelInfo = {
 				...baseModel,
 				supportsReasoningBudget: true,
@@ -269,7 +269,7 @@ describe("reasoning.ts", () => {
 
 			const result = getOpenRouterReasoning(options)
 
-			expect(result).toBeUndefined()
+			expect(result).toEqual({ exclude: true })
 		})
 
 		it("should not use reasoning effort when supportsReasoningEffort is true but no effort is specified", () => {
@@ -618,7 +618,7 @@ describe("reasoning.ts", () => {
 			expect(result).toEqual({ thinkingLevel: "high", includeThoughts: true })
 		})
 
-		it("should still return thinkingLevel when enableReasoningEffort is false but effort is explicitly set", () => {
+		it("should return undefined when enableReasoningEffort is explicitly false even if effort is set", () => {
 			const geminiModel: ModelInfo = {
 				...baseModel,
 				// Effort-only reasoning model
@@ -628,7 +628,6 @@ describe("reasoning.ts", () => {
 
 			const settings: ProviderSettings = {
 				apiProvider: "gemini",
-				// Even with this flag false, an explicit effort selection should win
 				enableReasoningEffort: false,
 				reasoningEffort: "high",
 			}
@@ -641,7 +640,7 @@ describe("reasoning.ts", () => {
 			}
 
 			const result = getGeminiReasoning(options) as GeminiReasoningParams | undefined
-			expect(result).toEqual({ thinkingLevel: "high", includeThoughts: true })
+			expect(result).toBeUndefined()
 		})
 
 		it("should return thinkingLevel for minimal effort", () => {

@@ -144,7 +144,7 @@ export async function handleUpdateSettings(
 		await handleRequestPipelines(provider)
 	}
 
-	await MirrorProvider.broadcastStateToAllInstances()
+	await MirrorProvider.broadcastStateToAllInstances(provider)
 }
 
 /**
@@ -154,7 +154,7 @@ export async function handleTtsEnabled(provider: MirrorProvider, bool?: boolean)
 	const ttsEnabled = bool ?? true
 	await updateGlobalState(provider, "ttsEnabled", ttsEnabled)
 	setTtsEnabled(ttsEnabled)
-	await MirrorProvider.broadcastStateToAllInstances()
+	await MirrorProvider.broadcastStateToAllInstances(provider)
 }
 
 /**
@@ -164,7 +164,7 @@ export async function handleTtsSpeed(provider: MirrorProvider, value?: number): 
 	const ttsSpeed = value ?? 1.0
 	await updateGlobalState(provider, "ttsSpeed", ttsSpeed)
 	setTtsSpeed(ttsSpeed)
-	await MirrorProvider.broadcastStateToAllInstances()
+	await MirrorProvider.broadcastStateToAllInstances(provider)
 }
 
 /**
@@ -260,5 +260,5 @@ export async function handleDebugSetting(provider: MirrorProvider, bool?: boolea
 	await vscode.workspace
 		.getConfiguration(Package.name)
 		.update("debug", bool ?? false, vscode.ConfigurationTarget.Global)
-	await MirrorProvider.broadcastStateToAllInstances()
+	await MirrorProvider.broadcastStateToAllInstances(provider)
 }

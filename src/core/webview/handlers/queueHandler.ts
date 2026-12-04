@@ -42,7 +42,17 @@ export async function handleQueueMessage(provider: MirrorProvider, message: Webv
  */
 export async function handleRemoveQueuedMessage(provider: MirrorProvider, message: WebviewMessage): Promise<void> {
 	const currentTask = provider.getLiveTask ? provider.getLiveTask(message.taskId) : provider.getCurrentTask?.()
-	currentTask?.messageQueueService.removeMessage(message.text ?? "")
+	if (currentTask) {
+		const payload = message.payload as { id?: string; text?: string } | undefined
+		const idToRemove = payload?.id || message.text || ""
+		const removed = idToRemove ? currentTask.messageQueueService.removeMessage(idToRemove) : false
+		if (!removed && payload?.text) {
+			const match = currentTask.messageQueueService.messages.find((m) => m.text === payload.text)
+			if (match) {
+				currentTask.messageQueueService.removeMessage(match.id)
+			}
+		}
+	}
 	await provider.postStateToWebviewWithoutMirrorMessages()
 }
 
@@ -69,7 +79,13 @@ export async function handleForceSendQueuedMessage(provider: MirrorProvider, mes
 	const payload = message.payload as { id?: string; text?: string; images?: string[] } | undefined
 	const idToRemove = payload?.id || message.text
 	if (idToRemove) {
-		currentTask.messageQueueService.removeMessage(idToRemove)
+		const removed = currentTask.messageQueueService.removeMessage(idToRemove)
+		if (!removed && payload?.text) {
+			const match = currentTask.messageQueueService.messages.find((m) => m.text === payload.text)
+			if (match) {
+				currentTask.messageQueueService.removeMessage(match.id)
+			}
+		}
 	}
 
 	// Always sync updated queue state to webview immediately
@@ -90,7 +106,9 @@ export async function handleForceSendQueuedMessage(provider: MirrorProvider, mes
 	if (currentTask.isLoopActive) {
 		await currentTask.injectInBetweenMessage(resolved.text, resolved.images)
 		await provider.postStateToWebviewWithoutMirrorMessages()
-	} else if ((currentTask as any)._started) {
+	} else {
+		;(currentTask as any)._started = true
+		currentTask.abort = false
 		await currentTask.say("user_feedback", resolved.text, resolved.images)
 		const { formatResponse } = await import("../../prompts/responses")
 		const imageBlocks = formatResponse.imageBlocks(resolved.images)

@@ -23,6 +23,76 @@ import { t } from "../../i18n"
 // Re-export for convenience
 export type { SkillMetadata, SkillContent }
 
+interface PredefinedSkillTemplate {
+	name: string
+	description: string
+	instructions: string
+	modeSlugs?: string[]
+}
+
+const PREDEFINED_SKILLS: PredefinedSkillTemplate[] = [
+	{
+		name: "qa-browser-tester",
+		description:
+			"Systematic end-to-end web app QA testing: verifies flows, console/network errors, form validation, responsive layouts, and visual regressions.",
+		modeSlugs: ["browser-tester", "code"],
+		instructions: `# QA Browser Testing Workflow
+
+1. **Preflight**: Confirm the dev server URL and inspect key routes/components before opening the browser.
+2. **Happy-path & Edge Cases**: Navigate to the target page, test primary user flows, empty states, invalid inputs, and boundary values.
+3. **Runtime Health**: Check for uncaught console errors, failed network requests (4xx/5xx), and broken assets.
+4. **Layout & Responsiveness**: Verify desktop and mobile viewports using \`browser_screenshot\` / \`render_preview\`, checking for overlap, clipping, or horizontal overflow.
+5. **Report**: Summarize exact pass/fail checks, reproduction steps for any bugs, and file/line references.`,
+	},
+	{
+		name: "security-audit",
+		description:
+			"OWASP-aligned security review checking authentication, authorization, input validation, injection risks, secrets handling, and XSS/CSRF boundaries.",
+		instructions: `# Security Audit Checklist
+
+1. **Auth & Access Control**: Verify every sensitive route/handler enforces authentication and ownership/role checks.
+2. **Injection & Input Validation**: Audit SQL/NoSQL queries, shell commands, path joins, and template rendering for unsanitized user input.
+3. **Secrets & Config**: Ensure API keys, tokens, and credentials are never hardcoded, logged, or exposed to client bundles.
+4. **Web Security**: Check CSP, CORS, CSRF protections, cookie flags (\`HttpOnly\`, \`Secure\`, \`SameSite\`), and HTML sanitization.
+5. **Findings**: Rank issues by severity (Critical / High / Medium / Low) with concrete remediation diffs.`,
+	},
+	{
+		name: "performance-profiler",
+		description:
+			"Frontend and backend performance audit targeting slow queries, unnecessary re-renders, bundle bloat, memory leaks, and missing caching.",
+		instructions: `# Performance Profiling Guide
+
+1. **Backend & Data**: Look for N+1 queries, unindexed lookups, synchronous blocking I/O on hot paths, and unbounded payloads.
+2. **Frontend & Rendering**: Identify unnecessary React re-renders, unvirtualized long lists, heavy synchronous computations, and uncleaned listeners/timers.
+3. **Bundle & Assets**: Check for oversized dependencies, missing code-splitting, and unoptimized images or source maps in production.
+4. **Recommendations**: Prioritize fixes by user-visible latency/memory impact and verify with benchmarks or build stats.`,
+	},
+	{
+		name: "api-contract-review",
+		description:
+			"Reviews REST, GraphQL, or RPC endpoints for schema validation, consistent error responses, status codes, and backward compatibility.",
+		instructions: `# API Contract Review
+
+1. **Request Validation**: Ensure inputs are strictly validated (e.g., Zod/schema) with clear 4xx error messages.
+2. **Response Consistency**: Verify response shapes, pagination, and HTTP status codes match existing conventions.
+3. **Backward Compatibility**: Flag breaking field renames, removed properties, or tightened constraints for existing clients.
+4. **Idempotency & Retries**: Check mutation endpoints for safe retry behavior and proper error handling.`,
+	},
+	{
+		name: "pr-code-review",
+		description:
+			"Thorough pre-merge code review focusing on correctness, edge cases, race conditions, test coverage, and maintainability.",
+		instructions: `# Pre-Merge Code Review
+
+1. **Correctness & Edge Cases**: Trace null/empty inputs, async race conditions, error paths, and cleanup logic.
+2. **Duplication & Clarity**: Flag duplicated logic that should share a helper and overly nested functions.
+3. **Test Coverage**: Verify new behavior and regression cases have focused, deterministic tests.
+4. **Review Summary**: List blocking issues first, then non-blocking suggestions.`,
+	},
+]
+
+const PREDEFINED_SKILL_NAMES = new Set(PREDEFINED_SKILLS.map((s) => s.name))
+
 export class SkillsManager {
 	private skills: Map<string, SkillMetadata> = new Map()
 	private providerRef: WeakRef<MirrorProvider>
@@ -34,8 +104,74 @@ export class SkillsManager {
 	}
 
 	async initialize(): Promise<void> {
+		await this.ensurePredefinedSkills()
 		await this.discoverSkills()
 		await this.setupFileWatchers()
+	}
+
+	private getDisabledSkillSet(): Set<string> {
+		const provider = this.providerRef.deref()
+		const list = provider?.contextProxy?.getValue?.("disabledSkills")
+		return new Set(Array.isArray(list) ? list : [])
+	}
+
+	/**
+	 * Seeds helpful predefined skills into global skills once on first run,
+	 * marked disabled by default so users can enable only what they need.
+	 */
+	private async ensurePredefinedSkills(): Promise<void> {
+		const provider = this.providerRef.deref()
+		const globalState = provider?.context?.globalState
+		if (!globalState || typeof globalState.get !== "function") {
+			return
+		}
+		if (globalState.get<boolean>("predefinedSkillsSeeded")) {
+			return
+		}
+
+		try {
+			const globalSkillsDir = path.join(getGlobalMirrorDirectory(), "skills")
+			const existingDisabled = provider?.contextProxy?.getValue?.("disabledSkills") ?? []
+			const disabledSet = new Set<string>(Array.isArray(existingDisabled) ? existingDisabled : [])
+
+			for (const tpl of PREDEFINED_SKILLS) {
+				const skillDir = path.join(globalSkillsDir, tpl.name)
+				const skillMdPath = path.join(skillDir, "SKILL.md")
+				if (!(await fileExists(skillMdPath))) {
+					await fs.mkdir(skillDir, { recursive: true })
+					const frontmatterData: Record<string, unknown> = {
+						name: tpl.name,
+						description: tpl.description,
+					}
+					if (tpl.modeSlugs && tpl.modeSlugs.length > 0) {
+						frontmatterData.modeSlugs = tpl.modeSlugs
+					}
+					const content = matter.stringify(tpl.instructions, frontmatterData)
+					await fs.writeFile(skillMdPath, content, "utf-8")
+				}
+				disabledSet.add(tpl.name)
+			}
+
+			if (provider?.contextProxy?.setValue) {
+				await provider.contextProxy.setValue("disabledSkills", Array.from(disabledSet))
+			}
+			await globalState.update("predefinedSkillsSeeded", true)
+		} catch (error) {
+			console.error("[SkillsManager] Failed to seed predefined skills:", error)
+		}
+	}
+
+	async toggleSkill(skillName: string, enabled: boolean): Promise<void> {
+		const provider = this.providerRef.deref()
+		if (!provider?.contextProxy) return
+		const existing = provider.contextProxy.getValue("disabledSkills") ?? []
+		const next = new Set<string>(Array.isArray(existing) ? existing : [])
+		if (enabled) {
+			next.delete(skillName)
+		} else {
+			next.add(skillName)
+		}
+		await provider.contextProxy.setValue("disabledSkills", Array.from(next))
 	}
 
 	/**
@@ -188,8 +324,10 @@ export class SkillsManager {
 	 */
 	getSkillsForMode(currentMode: string): SkillMetadata[] {
 		const resolvedSkills = new Map<string, SkillMetadata>()
+		const disabledSet = this.getDisabledSkillSet()
 
 		for (const skill of this.skills.values()) {
+			if (disabledSet.has(skill.name)) continue
 			// Check if skill is available in current mode:
 			// - modeSlugs undefined or empty = available in all modes ("Any mode")
 			// - modeSlugs array with values = available only if currentMode is in the array
@@ -266,6 +404,8 @@ export class SkillsManager {
 	async getSkillContent(name: string, currentMode?: string): Promise<SkillContent | null> {
 		// If mode is provided, try to find the best matching skill
 		let skill: SkillMetadata | undefined
+		const disabledSet = this.getDisabledSkillSet()
+		if (disabledSet.has(name)) return null
 
 		if (currentMode) {
 			const modeSkills = this.getSkillsForMode(currentMode)
@@ -292,7 +432,12 @@ export class SkillsManager {
 	 * Returns skills from all sources without content
 	 */
 	getSkillsMetadata(): SkillMetadata[] {
-		return this.getAllSkills()
+		const disabledSet = this.getDisabledSkillSet()
+		return this.getAllSkills().map((skill) => ({
+			...skill,
+			disabled: disabledSet.has(skill.name),
+			predefined: PREDEFINED_SKILL_NAMES.has(skill.name),
+		}))
 	}
 
 	/**

@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState, useCallback, useRef } from "react"
 import { useTranslation } from "react-i18next"
-import { ChevronDown, FileDiff, Search, FileText, ArrowLeft } from "lucide-react"
+import { ChevronDown, ChevronRight, FileDiff, Search, FileText, ArrowLeft } from "lucide-react"
 import { createTwoFilesPatch, parsePatch } from "diff"
 
 import type { MirrorMessage, ExtensionMessage, FileEditRecord } from "@mirror-vs/types"
@@ -243,26 +243,32 @@ const FileChangesPanel = memo(({ mirrorMessages, fileEdits, className }: FileCha
 					)
 				})()}
 
-			<div className="flex items-center justify-between w-full text-xs pt-0.5">
+			<div className="flex items-center justify-between w-full gap-2 text-xs pt-0.5">
 				<Popover open={panelOpen} onOpenChange={setPanelOpen}>
 					<PopoverTrigger asChild>
 						<button
 							type="button"
-							className="inline-flex items-center gap-1.5 text-zinc-400 hover:text-zinc-200 bg-transparent border-none py-1 px-0.5 cursor-pointer text-xs select-none transition-colors">
-							<FileDiff className="size-3.5 opacity-80 text-mirror-brand-via shrink-0" />
-							<span className="font-medium">
-								{hasActiveReviews ? `Review files (${fileCount})` : `Changed files (${fileCount})`}
+							className="flex items-center justify-between flex-1 min-w-0 gap-2 rounded-xl border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.04] px-3 py-1.5 cursor-pointer text-xs select-none transition-colors">
+							<span className="inline-flex items-center gap-1.5 text-zinc-300 font-medium min-w-0">
+								<span>
+									{fileCount} {fileCount === 1 ? "file" : "files"} changed
+								</span>
+								{totalStats.added > 0 || totalStats.removed > 0 ? (
+									<span className="flex items-center gap-1 ml-0.5 shrink-0 font-mono text-[11px]">
+										<span className="text-[#4ade80]" data-testid="total-added">
+											+{totalStats.added}
+										</span>
+										<span className="text-[#f87171]" data-testid="total-removed">
+											-{totalStats.removed}
+										</span>
+									</span>
+								) : null}
+								<ChevronRight className="size-3.5 text-zinc-500 shrink-0" />
 							</span>
-							{totalStats.added > 0 || totalStats.removed > 0 ? (
-								<div className="flex items-center gap-1 ml-0.5 shrink-0 font-mono text-[10px]">
-									<span className="text-[#4ade80]" data-testid="total-added">
-										+{totalStats.added}
-									</span>
-									<span className="text-[#f87171]" data-testid="total-removed">
-										-{totalStats.removed}
-									</span>
-								</div>
-							) : null}
+							<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-white/10 bg-white/[0.04] text-zinc-200 text-[11px] font-medium shrink-0">
+								<FileDiff className="size-3 text-zinc-400 shrink-0" />
+								<span>{hasActiveReviews ? "Review" : "Review"}</span>
+							</span>
 						</button>
 					</PopoverTrigger>
 					<PopoverContent
@@ -270,7 +276,7 @@ const FileChangesPanel = memo(({ mirrorMessages, fileEdits, className }: FileCha
 						align="start"
 						sideOffset={6}
 						container={portalContainer}
-						className="p-0 overflow-hidden w-[460px] max-w-[94vw] shadow-2xl border border-vscode-panel-border/80 bg-vscode-editor-background rounded-lg z-50">
+						className="p-0 overflow-hidden w-[calc(100vw-24px)] max-w-[560px] shadow-2xl border border-vscode-panel-border/80 bg-vscode-editor-background rounded-lg z-50">
 						<div className="flex flex-col w-full max-h-[500px]">
 							{/* Compact header */}
 							<div className="flex items-center justify-between px-3 py-2 bg-vscode-sideBar-background/70 border-b border-vscode-panel-border/40 text-[11px] shrink-0">

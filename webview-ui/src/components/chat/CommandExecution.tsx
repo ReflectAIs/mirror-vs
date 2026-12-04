@@ -1,7 +1,16 @@
-import { useCallback, useState, memo, useMemo } from "react"
+import { useCallback, useEffect, useState, memo, useMemo } from "react"
 import { useEvent } from "react-use"
 import { t } from "i18next"
-import { ChevronDown, OctagonX, Check, Copy, Loader2, Terminal as TerminalIcon } from "lucide-react"
+import {
+	ChevronDown,
+	OctagonX,
+	Check,
+	Copy,
+	Loader2,
+	Maximize2,
+	Minimize2,
+	Terminal as TerminalIcon,
+} from "lucide-react"
 
 import { type ExtensionMessage, type CommandExecutionStatus, commandExecutionStatusSchema } from "@mirror-vs/types"
 
@@ -33,6 +42,49 @@ export function detectInteractivePrompt(output: string): boolean {
 	return INTERACTIVE_PROMPT_REGEX.test(tail)
 }
 
+export function formatElapsedSeconds(seconds: number): string {
+	if (seconds < 60) return `${seconds}s`
+	const mins = Math.floor(seconds / 60)
+	const rem = seconds % 60
+	return `${mins}m ${rem.toString().padStart(2, "0")}s`
+}
+
+export function getOutputStats(output: string): { lines: number; isTruncated: boolean } {
+	const trimmed = output?.trim()
+	if (!trimmed) return { lines: 0, isTruncated: false }
+	const lines = trimmed.split("\n").length
+	const isTruncated =
+		output.includes("bytes omitted") || output.includes("Truncated ") || output.includes("read_command_output")
+	return { lines, isTruncated }
+}
+
+export interface CachedCommandState {
+	output?: string
+	status?: CommandExecutionStatus | null
+	isExpanded?: boolean
+}
+
+const MAX_COMMAND_CACHE_ENTRIES = 200
+const commandStateCache = new Map<string, CachedCommandState>()
+
+export function getCachedCommandState(executionId: string): CachedCommandState | undefined {
+	return commandStateCache.get(executionId)
+}
+
+export function updateCachedCommandState(executionId: string, patch: Partial<CachedCommandState>): void {
+	if (!executionId) return
+	const existing = commandStateCache.get(executionId) ?? {}
+	// Delete & re-insert to maintain LRU insertion order
+	commandStateCache.delete(executionId)
+	commandStateCache.set(executionId, { ...existing, ...patch })
+	if (commandStateCache.size > MAX_COMMAND_CACHE_ENTRIES) {
+		const oldestKey = commandStateCache.keys().next().value
+		if (oldestKey !== undefined) {
+			commandStateCache.delete(oldestKey)
+		}
+	}
+}
+
 interface CommandPattern {
 	pattern: string
 	description?: string
@@ -59,14 +111,19 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 
 	const { command, output: parsedOutput } = useMemo(() => parseCommandAndOutput(text), [text])
 
-	// Auto open terminal when running; keep collapsed by default once completed
-	const [isExpanded, setIsExpanded] = useState(() => !parsedOutput && !text?.includes(COMMAND_OUTPUT_STRING))
-	const [streamingOutput, setStreamingOutput] = useState("")
-	const [status, setStatus] = useState<CommandExecutionStatus | null>(null)
+	const cached = getCachedCommandState(executionId)
+
+	// Keep terminal collapsed unless the user explicitly opens it (persisted in cache)
+	const [isExpanded, setIsExpanded] = useState(() => cached?.isExpanded ?? false)
+	const [streamingOutput, setStreamingOutput] = useState(() => cached?.output ?? "")
+	const [status, setStatus] = useState<CommandExecutionStatus | null>(() => cached?.status ?? null)
 	const [interactiveInput, setInteractiveInput] = useState("")
 	const [inputSentFeedback, setInputSentFeedback] = useState(false)
 	const [showInputManually, setShowInputManually] = useState(false)
 	const [copiedCommand, setCopiedCommand] = useState(false)
+	const [copiedOutput, setCopiedOutput] = useState(false)
+	const [isTallOutput, setIsTallOutput] = useState(false)
+	const [elapsedSec, setElapsedSec] = useState(0)
 
 	const handleSendInput = useCallback(
 		(customVal?: string) => {
@@ -169,17 +226,17 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 
 					switch (data.status) {
 						case "started":
+							updateCachedCommandState(executionId, { status: data })
 							setStatus(data)
-							setIsExpanded(true)
 							break
 						case "output":
+							updateCachedCommandState(executionId, { output: data.output })
 							setStreamingOutput(data.output)
-							setIsExpanded(true)
 							break
 						case "fallback":
-							setIsExpanded(true)
 							break
 						default:
+							updateCachedCommandState(executionId, { status: data })
 							setStatus(data)
 							break
 					}
@@ -194,6 +251,8 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 	const isRunning = status?.status === "started"
 	const isSuccess = status?.status === "exited" && status.exitCode === 0
 	const isFailed = status?.status === "exited" && status.exitCode !== 0
+
+	const outputStats = useMemo(() => getOutputStats(output), [output])
 
 	// Check whether this command is currently waiting for a background callback
 	const isWaiting = useMemo(() => {
@@ -235,29 +294,45 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 		return false
 	}, [status?.status, output, isWaitingForCallback, waitingForCallbackCommand, command, activeTerminals])
 
+	useEffect(() => {
+		if (!isRunning && !isWaiting) return
+		setElapsedSec(0)
+		const timer = setInterval(() => setElapsedSec((prev) => prev + 1), 1000)
+		return () => clearInterval(timer)
+	}, [isRunning, isWaiting])
+
 	return (
-		<div className="my-1.5 select-none">
-			{(title || icon || isWaiting) && (
+		<div className="my-1 select-none">
+			{(title || icon) && (
 				<div className="flex items-center gap-1.5 text-xs text-vscode-descriptionForeground mb-1">
-					{isWaiting && !title ? (
-						<>
-							<ProgressIndicator />
-							<span className="font-semibold text-xs text-vscode-foreground">Waiting...</span>
-						</>
-					) : (
-						<>
-							{icon}
-							{title}
-						</>
-					)}
+					{icon}
+					{title}
 				</div>
 			)}
 			<div
-				className="flex items-center justify-between gap-2 py-1 px-1.5 rounded-md hover:bg-vscode-list-hoverBackground/40 cursor-pointer select-none group transition-colors text-xs"
-				onClick={() => setIsExpanded(!isExpanded)}>
+				className="flex items-center justify-between gap-2 py-1 px-1.5 -mx-1.5 rounded-md hover:bg-white/[0.04] cursor-pointer select-none group transition-colors text-xs"
+				onClick={() => {
+					const next = !isExpanded
+					updateCachedCommandState(executionId, { isExpanded: next })
+					setIsExpanded(next)
+				}}>
 				<div className="flex items-center gap-2 min-w-0 flex-1">
-					{!isRunning && !isWaiting && (
-						<span className="text-vscode-descriptionForeground/70 text-[11px] shrink-0 font-normal">
+					{isWaiting ? (
+						<>
+							<Loader2 className="size-3 animate-spin text-zinc-400 shrink-0" />
+							<span className="text-zinc-300 text-[11.5px] shrink-0 font-medium">Waiting...</span>
+						</>
+					) : isRunning ? (
+						<>
+							<Loader2 className="size-3 animate-spin text-zinc-400 shrink-0" />
+							<span className="text-zinc-300 text-[11.5px] shrink-0 font-medium">Running</span>
+						</>
+					) : (
+						<span
+							className={cn(
+								"text-[11.5px] shrink-0 font-normal",
+								isFailed ? "text-red-400/90" : "text-vscode-descriptionForeground/75",
+							)}>
 							{isFailed ? "Failed" : "Ran"}
 						</span>
 					)}
@@ -269,6 +344,23 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 					</code>
 				</div>
 				<div className="flex items-center gap-1.5 shrink-0">
+					{(isRunning || isWaiting) && elapsedSec > 0 && (
+						<span className="text-[10px] font-mono text-vscode-descriptionForeground/70 tabular-nums shrink-0">
+							{formatElapsedSeconds(elapsedSec)}
+						</span>
+					)}
+					{!isRunning && !isWaiting && outputStats.lines > 0 && (
+						<span className="text-[10px] text-vscode-descriptionForeground/60 shrink-0 hidden sm:inline">
+							{outputStats.lines} {outputStats.lines === 1 ? "line" : "lines"}
+						</span>
+					)}
+					{outputStats.isTruncated && (
+						<span
+							className="text-[9.5px] px-1 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 shrink-0"
+							title="Full log saved on disk">
+							Trimmed
+						</span>
+					)}
 					{isSuccess && <span className="text-emerald-400 text-xs font-semibold shrink-0">✓</span>}
 					{isFailed && (
 						<span className="text-red-400 text-[10px] font-medium shrink-0">✗ ({status.exitCode})</span>
@@ -300,7 +392,8 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 					"ml-2 pl-2 border-l border-vscode-panel-border/20 flex flex-col gap-1.5 overflow-hidden transition-all duration-150",
 					{
 						"max-h-0 opacity-0 pointer-events-none": !isExpanded,
-						"max-h-[380px] opacity-100 my-1": isExpanded,
+						"max-h-[380px] opacity-100 my-1": isExpanded && !isTallOutput,
+						"max-h-[620px] opacity-100 my-1": isExpanded && isTallOutput,
 					},
 				)}>
 				<div className="rounded-lg bg-[#141416] border border-white/5 overflow-hidden shadow-inner text-[#d4d4d8]">
@@ -313,24 +406,63 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 								{command}
 							</span>
 						</div>
-						<button
-							type="button"
-							onClick={(e) => {
-								e.stopPropagation()
-								navigator.clipboard.writeText(command)
-								setCopiedCommand(true)
-								setTimeout(() => setCopiedCommand(false), 2000)
-							}}
-							className="text-zinc-400 hover:text-zinc-100 p-0.5 rounded hover:bg-white/10 shrink-0 transition-colors cursor-pointer"
-							title="Copy command">
-							{copiedCommand ? (
-								<Check className="size-3 text-emerald-400" />
-							) : (
-								<Copy className="size-3" />
+						<div className="flex items-center gap-1 shrink-0">
+							{output.length > 0 && (
+								<button
+									type="button"
+									onClick={(e) => {
+										e.stopPropagation()
+										setIsTallOutput((prev) => !prev)
+									}}
+									className="text-zinc-400 hover:text-zinc-100 p-0.5 rounded hover:bg-white/10 shrink-0 transition-colors cursor-pointer"
+									title={isTallOutput ? "Compact output height" : "Expand output height"}>
+									{isTallOutput ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
+								</button>
 							)}
-						</button>
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation()
+									navigator.clipboard.writeText(command)
+									setCopiedCommand(true)
+									setTimeout(() => setCopiedCommand(false), 2000)
+								}}
+								className="text-zinc-400 hover:text-zinc-100 p-0.5 rounded hover:bg-white/10 shrink-0 transition-colors cursor-pointer"
+								title="Copy command">
+								{copiedCommand ? (
+									<Check className="size-3 text-emerald-400" />
+								) : (
+									<Copy className="size-3" />
+								)}
+							</button>
+						</div>
 					</div>
-					<div className="p-2 font-mono text-xs max-h-[180px] overflow-y-auto">
+					<div
+						className={cn(
+							"relative p-2 font-mono text-xs overflow-y-auto transition-[max-height] duration-150 group/output",
+							isTallOutput ? "max-h-[420px]" : "max-h-[180px]",
+						)}>
+						{output.length > 0 && (
+							<button
+								type="button"
+								onClick={(e) => {
+									e.stopPropagation()
+									navigator.clipboard.writeText(output)
+									setCopiedOutput(true)
+									setTimeout(() => setCopiedOutput(false), 2000)
+								}}
+								className="sticky top-0 float-right z-10 ml-2 mb-1 px-1.5 py-0.5 rounded bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-[10px] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer flex items-center gap-1"
+								title="Copy output">
+								{copiedOutput ? (
+									<>
+										<Check className="size-2.5 text-emerald-400" />
+										<span className="text-emerald-400">Copied</span>
+									</>
+								) : (
+									<span>Copy output</span>
+								)}
+							</button>
+						)}
 						{output.length > 0 ? (
 							<TerminalOutput content={output} />
 						) : (
@@ -373,6 +505,20 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 						onClick={() => handleSendInput("n")}
 						className="h-5 px-2 rounded text-[11px] font-mono font-medium bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white cursor-pointer transition-colors border border-white/5">
 						n
+					</button>
+					<button
+						type="button"
+						onClick={() => handleSendInput("\r")}
+						title="Send Enter"
+						className="h-5 px-1.5 rounded text-[10px] font-mono font-medium bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white cursor-pointer transition-colors border border-white/5">
+						↵
+					</button>
+					<button
+						type="button"
+						onClick={() => handleSendInput("\x03")}
+						title="Send Ctrl+C"
+						className="h-5 px-1.5 rounded text-[10px] font-mono font-medium bg-red-500/10 hover:bg-red-500/20 text-red-300 cursor-pointer transition-colors border border-red-500/20">
+						^C
 					</button>
 					<input
 						type="text"

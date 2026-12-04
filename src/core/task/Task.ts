@@ -184,8 +184,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	todoList?: TodoItem[]
 
 	/** In-between steering messages to inject directly into the ongoing agent loop. */
-	public inBetweenMessages: { text: string; images?: string[]; sayType?: "user_feedback" | "terminal_callback" }[] =
-		[]
+	public inBetweenMessages: {
+		text: string
+		images?: string[]
+		sayType?: "user_feedback" | "terminal_callback" | "system_notice"
+	}[] = []
 
 	readonly rootTask: Task | undefined = undefined
 	readonly parentTask: Task | undefined = undefined
@@ -1160,8 +1163,14 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public async injectInBetweenMessage(
 		text: string,
 		images?: string[],
-		sayType: "user_feedback" | "terminal_callback" = "user_feedback",
+		sayType: "user_feedback" | "terminal_callback" | "system_notice" = "user_feedback",
 	): Promise<void> {
+		if (sayType === "user_feedback" && (text || (images && images.length > 0))) {
+			const lastAsk = [...this.mirrorMessages].reverse().find((m) => m.type === "ask")
+			if (lastAsk && lastAsk.ask === "followup" && !lastAsk.isAnswered) {
+				lastAsk.isAnswered = true
+			}
+		}
 		this.inBetweenMessages.push({ text, images, sayType })
 
 		// Terminal callbacks must never answer interactive asks as user messages,
@@ -1193,7 +1202,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		// If the user sends a steering message or a terminal callback completes, allow the loop to start/continue.
 		this.abort = false
 
-		await this.say(sayType as any, text, images)
+		if (sayType !== "system_notice") {
+			await this.say(sayType as any, text, images)
+		}
 
 		// If a terminal command is actively running in the foreground and user sent feedback, interrupt/continue it
 		// so the loop immediately yields back to the model with this steering message.

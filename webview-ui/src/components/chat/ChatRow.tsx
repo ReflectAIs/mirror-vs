@@ -80,6 +80,7 @@ import {
 	Split,
 	ArrowRight,
 	Check,
+	Copy,
 	ChevronUp,
 	ChevronDown,
 	Search,
@@ -1244,6 +1245,37 @@ export const ChatRowContent = ({
 						)}
 					</>
 				)
+			case "device_action": {
+				const deviceTool = tool as any
+				return (
+					<>
+						<div style={headerStyle}>
+							{toolIcon("device-desktop")}
+							<span style={{ fontWeight: "bold" }}>
+								{message.type === "ask"
+									? "Mirror VS wants to control device"
+									: "Mirror VS controlled device"}
+							</span>
+							{deviceTool.action && (
+								<code className="text-[10px] px-1.5 py-0.5 bg-vscode-badge-background text-vscode-badge-foreground rounded">
+									{deviceTool.action}
+								</code>
+							)}
+						</div>
+						{deviceTool.summary && (
+							<div className="pl-6">
+								<ToolUseBlock>
+									<ToolUseBlockHeader className="group">
+										<span className="text-xs text-vscode-descriptionForeground break-all">
+											{deviceTool.summary}
+										</span>
+									</ToolUseBlockHeader>
+								</ToolUseBlock>
+							</div>
+						)}
+					</>
+				)
+			}
 			case "browserNavigate": {
 				return (
 					<>
@@ -1403,6 +1435,28 @@ export const ChatRowContent = ({
 					</>
 				)
 			}
+			case "browserSnapshot": {
+				return (
+					<div style={headerStyle}>
+						{toolIcon("eye")}
+						<span style={{ fontWeight: "bold" }}>
+							{message.type === "ask" ? "Wants to inspect page elements" : "Inspected page elements"}
+						</span>
+					</div>
+				)
+			}
+			case "browserActions": {
+				return (
+					<div style={headerStyle}>
+						{toolIcon("run-all")}
+						<span style={{ fontWeight: "bold" }}>
+							{message.type === "ask"
+								? `Wants to run ${(tool as any).count ?? "batch"} browser actions`
+								: `Ran ${(tool as any).count ?? "batch"} browser actions`}
+						</span>
+					</div>
+				)
+			}
 			case "renderPreview": {
 				return (
 					<>
@@ -1489,32 +1543,17 @@ export const ChatRowContent = ({
 						apiReqStreamingFailedMessage
 					const hasCancel = apiReqCancelReason !== undefined && apiReqCancelReason !== null
 					const hasPositiveCost = typeof cost === "number" && cost > 0
-					const isApiRequestInProgress =
-						apiReqCancelReason === undefined && apiRequestFailedMessage === undefined && cost === undefined
 
-					if (!isApiRequestInProgress && !hasError && !hasCancel && !hasPositiveCost) {
+					if (!hasError && !hasCancel && !hasPositiveCost) {
 						return null
 					}
 
 					return (
 						<>
-							<div
-								className={cn(
-									"group text-xs transition-opacity my-1 flex items-center justify-between",
-									isApiRequestInProgress ? "opacity-100" : "opacity-45 hover:opacity-100",
-								)}>
+							<div className="group text-xs transition-opacity my-1 flex items-center justify-between opacity-45 hover:opacity-100">
 								<div className="flex items-center gap-2 flex-grow min-w-0">
-									{isApiRequestInProgress ? (
-										<div className="inline-flex items-center gap-1.5 py-0.5 text-[11px] text-vscode-descriptionForeground select-none">
-											<span className="size-1.5 rounded-full bg-mirror-brand-from animate-pulse"></span>
-											<span>{t("chat:apiRequest.streaming")}</span>
-										</div>
-									) : (
-										<>
-											{icon}
-											{title}
-										</>
-									)}
+									{icon}
+									{title}
 								</div>
 								{hasPositiveCost && (
 									<div className="text-[10px] text-vscode-descriptionForeground font-mono bg-vscode-badge-background/10 border border-vscode-editorGroup-border/30 px-1.5 py-0.5 rounded-full">
@@ -1635,22 +1674,8 @@ export const ChatRowContent = ({
 					)
 				case "text":
 					return (
-						<div className="group my-0.5 px-0.5 py-0.5 transition-all">
-							<div className="flex items-center gap-2 mb-1">
-								<div className="size-6 rounded-full flex items-center justify-center overflow-hidden shrink-0">
-									<img
-										src={MIRROR_LOGO_DATA_URI}
-										alt="Mirror VS"
-										className="size-5.5 object-contain"
-									/>
-								</div>
-								<span className="text-xs font-semibold text-vscode-foreground">
-									{t("chat:text.mirrorSaid")}
-								</span>
-								<div className="flex-grow" />
-								<OpenMarkdownPreviewButton markdown={message.text} />
-							</div>
-							<div className="pl-7 leading-relaxed">
+						<div className="group my-1 px-1 py-0.5 transition-all">
+							<div className="leading-[1.6] text-[13px]">
 								<Markdown markdown={message.text} partial={message.partial} />
 								{message.images && message.images.length > 0 && (
 									<div style={{ marginTop: "10px" }}>
@@ -1660,6 +1685,36 @@ export const ChatRowContent = ({
 									</div>
 								)}
 							</div>
+							{!message.partial && message.text && (
+								<div
+									className={cn(
+										"mt-1.5 flex items-center gap-2 text-[11px] text-vscode-descriptionForeground/60 transition-opacity duration-150",
+										isLast ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+									)}>
+									<button
+										type="button"
+										onClick={() => {
+											navigator.clipboard.writeText(message.text || "")
+										}}
+										className="p-1 rounded hover:bg-white/[0.06] text-vscode-descriptionForeground/70 hover:text-vscode-foreground transition-colors cursor-pointer bg-transparent border-none"
+										title="Copy response">
+										<Copy className="size-3" />
+									</button>
+									<OpenMarkdownPreviewButton markdown={message.text} />
+									{message.ts && (
+										<span className="text-[10.5px] text-vscode-descriptionForeground/50 select-none">
+											{(() => {
+												const diffMin = Math.floor((Date.now() - message.ts) / 60000)
+												if (diffMin < 1) return "Just now"
+												if (diffMin < 60) return `${diffMin}m ago`
+												const diffHr = Math.floor(diffMin / 60)
+												if (diffHr < 24) return `${diffHr}h ago`
+												return `${Math.floor(diffHr / 24)}d ago`
+											})()}
+										</span>
+									)}
+								</div>
+							)}
 						</div>
 					)
 				case "user_feedback": {
@@ -1684,26 +1739,15 @@ export const ChatRowContent = ({
 					return (
 						<div
 							className={cn(
-								"group my-2 p-3.5 rounded-2xl transition-all relative overflow-hidden text-sm",
-								isCollapsible && !isUserMessageExpanded && "cursor-pointer hover:bg-[#232328]",
-								isSticky
-									? "border border-vscode-focusBorder bg-[#232328] shadow-sm"
-									: "border border-white/[0.08] bg-[#1d1d21] hover:border-white/[0.14]",
-							)}
-							onClick={() => {
-								if (isCollapsible && !isUserMessageExpanded) {
-									const selection = window.getSelection()?.toString()
-									if (!selection) {
-										setIsUserMessageExpanded(true)
-									}
-								}
-							}}>
+								"group flex items-center my-2 px-0.5 gap-2",
+								isEditing ? "justify-stretch" : "justify-end",
+							)}>
 							{!isEditing && !isStreaming && (
 								<div
-									className="absolute top-2 right-2 flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-150 z-10 bg-[#1d1d21]/90 backdrop-blur rounded-md p-0.5 border border-white/5"
+									className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 shrink-0"
 									onClick={(e) => e.stopPropagation()}>
 									<button
-										className="cursor-pointer text-vscode-descriptionForeground hover:text-vscode-foreground p-1 rounded hover:bg-white/10 transition-colors shrink-0"
+										className="cursor-pointer text-vscode-descriptionForeground/70 hover:text-vscode-foreground p-1 rounded hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none"
 										title="Revert chat to this message"
 										onClick={(e) => {
 											e.stopPropagation()
@@ -1716,7 +1760,7 @@ export const ChatRowContent = ({
 										<RotateCcw className="size-3" aria-label="Revert to here icon" />
 									</button>
 									<button
-										className="cursor-pointer text-vscode-descriptionForeground hover:text-vscode-foreground p-1 rounded hover:bg-white/10 transition-colors shrink-0"
+										className="cursor-pointer text-vscode-descriptionForeground/70 hover:text-vscode-foreground p-1 rounded hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none"
 										title="Edit message"
 										onClick={(e) => {
 											e.stopPropagation()
@@ -1725,7 +1769,7 @@ export const ChatRowContent = ({
 										<Edit className="size-3" aria-label="Edit message icon" />
 									</button>
 									<button
-										className="cursor-pointer text-vscode-descriptionForeground hover:text-vscode-errorForeground p-1 rounded hover:bg-white/10 transition-colors shrink-0"
+										className="cursor-pointer text-vscode-descriptionForeground/70 hover:text-vscode-errorForeground p-1 rounded hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none"
 										title="Delete message"
 										onClick={(e) => {
 											e.stopPropagation()
@@ -1735,77 +1779,97 @@ export const ChatRowContent = ({
 									</button>
 								</div>
 							)}
-							{isEditing ? (
-								<div className="flex flex-col gap-2">
-									<ChatTextArea
-										inputValue={editedContent}
-										setInputValue={setEditedContent}
-										sendingDisabled={false}
-										selectApiConfigDisabled={true}
-										placeholderText={t("chat:editMessage.placeholder")}
-										selectedImages={editImages}
-										setSelectedImages={setEditImages}
-										onSend={handleSaveEdit}
-										onSelectImages={handleSelectImages}
-										shouldDisableImages={false}
-										mode={editMode}
-										setMode={setEditMode}
-										modeShortcutText=""
-										isEditMode={true}
-										onCancel={handleCancelEdit}
-									/>
-								</div>
-							) : (
-								<div className="w-full">
-									<div
-										className={cn(
-											"flex-grow wrap-anywhere text-zinc-100 whitespace-pre-wrap select-text leading-relaxed font-normal text-[13px]",
-											isCollapsible && !isUserMessageExpanded && "line-clamp-4 overflow-hidden",
-										)}
-										onClick={(e) => {
-											const selection = window.getSelection()?.toString()
-											if (!selection) {
-												if (isCollapsible) {
-													setIsUserMessageExpanded((prev) => !prev)
-												} else {
-													onNavigateToMessage?.(message.ts)
-												}
-											}
-										}}
-										title={
-											isCollapsible
-												? isUserMessageExpanded
-													? "Click to collapse message"
-													: "Click to expand message"
-												: "Click to focus message"
-										}>
-										<Mention text={message.text} withShadow />
-									</div>
-									{isCollapsible && (
-										<button
-											type="button"
-											className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-vscode-textLink-foreground hover:underline cursor-pointer select-none"
-											onClick={(e) => {
-												e.stopPropagation()
-												setIsUserMessageExpanded((prev) => !prev)
-											}}>
-											<span>{isUserMessageExpanded ? "Show less" : "Show more"}</span>
-											<ChevronDown
-												className={cn(
-													"size-3 transition-transform duration-200",
-													isUserMessageExpanded && "rotate-180",
-												)}
-											/>
-										</button>
-									)}
-								</div>
-							)}
-							{!isEditing &&
-								message.images &&
-								message.images.length > 0 &&
-								(!isCollapsible || isUserMessageExpanded) && (
-									<Thumbnails images={message.images} style={{ marginTop: "8px" }} />
+							<div
+								className={cn(
+									"rounded-2xl transition-all relative overflow-hidden text-sm",
+									isEditing ? "w-full p-3" : "max-w-[85%] px-3.5 py-2",
+									isCollapsible && !isUserMessageExpanded && "cursor-pointer hover:bg-[#303034]",
+									isSticky
+										? "border border-vscode-focusBorder bg-[#2c2c31] shadow-sm"
+										: "border border-white/[0.08] bg-[#27272a] hover:border-white/[0.15]",
 								)}
+								onClick={() => {
+									if (isCollapsible && !isUserMessageExpanded) {
+										const selection = window.getSelection()?.toString()
+										if (!selection) {
+											setIsUserMessageExpanded(true)
+										}
+									}
+								}}>
+								{isEditing ? (
+									<div className="flex flex-col gap-2">
+										<ChatTextArea
+											inputValue={editedContent}
+											setInputValue={setEditedContent}
+											sendingDisabled={false}
+											selectApiConfigDisabled={true}
+											placeholderText={t("chat:editMessage.placeholder")}
+											selectedImages={editImages}
+											setSelectedImages={setEditImages}
+											onSend={handleSaveEdit}
+											onSelectImages={handleSelectImages}
+											shouldDisableImages={false}
+											mode={editMode}
+											setMode={setEditMode}
+											modeShortcutText=""
+											isEditMode={true}
+											onCancel={handleCancelEdit}
+										/>
+									</div>
+								) : (
+									<div className="w-full">
+										<div
+											className={cn(
+												"flex-grow wrap-anywhere text-zinc-100 whitespace-pre-wrap select-text leading-relaxed font-normal text-[13px]",
+												isCollapsible &&
+													!isUserMessageExpanded &&
+													"line-clamp-4 overflow-hidden",
+											)}
+											onClick={(e) => {
+												const selection = window.getSelection()?.toString()
+												if (!selection) {
+													if (isCollapsible) {
+														setIsUserMessageExpanded((prev) => !prev)
+													} else {
+														onNavigateToMessage?.(message.ts)
+													}
+												}
+											}}
+											title={
+												isCollapsible
+													? isUserMessageExpanded
+														? "Click to collapse message"
+														: "Click to expand message"
+													: undefined
+											}>
+											<Mention text={message.text} withShadow />
+										</div>
+										{isCollapsible && (
+											<button
+												type="button"
+												className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-vscode-textLink-foreground hover:underline cursor-pointer select-none"
+												onClick={(e) => {
+													e.stopPropagation()
+													setIsUserMessageExpanded((prev) => !prev)
+												}}>
+												<span>{isUserMessageExpanded ? "Show less" : "Show more"}</span>
+												<ChevronDown
+													className={cn(
+														"size-3 transition-transform duration-200",
+														isUserMessageExpanded && "rotate-180",
+													)}
+												/>
+											</button>
+										)}
+									</div>
+								)}
+								{!isEditing &&
+									message.images &&
+									message.images.length > 0 &&
+									(!isCollapsible || isUserMessageExpanded) && (
+										<Thumbnails images={message.images} style={{ marginTop: "8px" }} />
+									)}
+							</div>
 						</div>
 					)
 				}
@@ -1865,16 +1929,28 @@ export const ChatRowContent = ({
 					)
 				case "completion_result":
 					return (
-						<div className="group">
-							<div style={headerStyle}>
-								{icon}
-								{title}
-								<div style={{ flexGrow: 1 }} />
-								<OpenMarkdownPreviewButton markdown={message.text} />
-							</div>
-							<div className="border-l border-green-600/30 ml-2 pl-4 pb-1">
+						<div className="group my-1 px-1 py-0.5 transition-all">
+							<div className="leading-[1.6] text-[13px]">
 								<Markdown markdown={message.text} />
 							</div>
+							{message.text && (
+								<div
+									className={cn(
+										"mt-1.5 flex items-center gap-2 text-[11px] text-vscode-descriptionForeground/60 transition-opacity duration-150",
+										isLast ? "opacity-100" : "opacity-0 group-hover:opacity-100",
+									)}>
+									<button
+										type="button"
+										onClick={() => {
+											navigator.clipboard.writeText(message.text || "")
+										}}
+										className="p-1 rounded hover:bg-white/[0.06] text-vscode-descriptionForeground/70 hover:text-vscode-foreground transition-colors cursor-pointer bg-transparent border-none"
+										title="Copy response">
+										<Copy className="size-3" />
+									</button>
+									<OpenMarkdownPreviewButton markdown={message.text} />
+								</div>
+							)}
 						</div>
 					)
 				case "shell_integration_warning":
@@ -2144,14 +2220,7 @@ export const ChatRowContent = ({
 					if ((message as any).batchCommands && Array.isArray((message as any).batchCommands)) {
 						return <BatchCommandExecution batchCommands={(message as any).batchCommands} isLast={isLast} />
 					}
-					return (
-						<CommandExecution
-							executionId={message.ts.toString()}
-							text={message.text}
-							icon={icon}
-							title={title}
-						/>
-					)
+					return <CommandExecution executionId={message.ts.toString()} text={message.text} />
 				case "use_mcp_server":
 					// Parse the message text to get the MCP server request
 					const messageJson = safeJsonParse<any>(message.text, {})
@@ -2253,6 +2322,31 @@ export const ChatRowContent = ({
 							</div>
 						</>
 					)
+				case "context_truncation": {
+					const payload = safeJsonParse<{
+						error?: string
+						prevContextTokens?: number
+						messageCount?: number
+					}>(message.text)
+					return (
+						<div className="my-1.5 rounded-md border border-vscode-editorWarning-foreground/40 bg-vscode-editorWarning-background/10 px-3 py-2 text-xs">
+							<div className="flex items-center gap-2 font-semibold text-vscode-editorWarning-foreground">
+								<span className="codicon codicon-warning shrink-0" />
+								<span>Context condensation failed — approval required to remove older messages</span>
+							</div>
+							{payload?.error && (
+								<div className="mt-1 text-vscode-descriptionForeground break-words">
+									{payload.error}
+								</div>
+							)}
+							<div className="mt-1 text-[11px] text-vscode-descriptionForeground/80">
+								Choose <strong>Retry Condense</strong> to summarize again without losing messages, or{" "}
+								<strong>Remove Older Messages</strong> to truncate older turns (auto-approves after 60s
+								in autonomous mode).
+							</div>
+						</div>
+					)
+				}
 				case "auto_approval_max_req_reached": {
 					return <AutoApprovedRequestLimitWarning message={message} />
 				}

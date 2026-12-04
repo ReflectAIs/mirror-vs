@@ -108,7 +108,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			return
 		}
 		if (params.indentation?.anchor_line !== undefined && params.indentation.anchor_line < 1) {
-			const errorMsg = `anchor_line must be a 1-indexed line number (got ${params.indentation.anchor_line}). Line numbers start at 1.`
+			const errorMsg = `anchor_line must be a 1-indexed line number (got ${params.indentation.anchor_line}). Line numbers start at 1. Use anchor_line >= 1 or omit indentation to read by offset/limit.`
 			pushToolResult(`Error: ${errorMsg}`)
 			return
 		}

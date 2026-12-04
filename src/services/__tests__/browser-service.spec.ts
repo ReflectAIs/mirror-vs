@@ -308,5 +308,28 @@ describe("BrowserService", () => {
 				/The browser tab was closed by the user.*last URL: http:\/\/localhost:5173\/documents\/123.*Please use browser_navigate/,
 			)
 		})
+
+		it("wraps scripts with top-level await or return in an async IIFE while leaving plain expressions unwrapped", async () => {
+			const { BrowserService } = await getBrowserService()
+			const instance = BrowserService.getInstance()
+
+			const evaluateMock = vi.fn(async (s: string) => s)
+			;(instance as any).browser = { pages: vi.fn(async () => []) }
+			;(instance as any).page = { isClosed: () => false, evaluate: evaluateMock }
+			;(instance as any).closedByUser = false
+
+			await instance.evaluate("document.title")
+			expect(evaluateMock).toHaveBeenLastCalledWith("document.title")
+
+			await instance.evaluate("const r = await fetch('/api'); return r.ok")
+			expect(evaluateMock).toHaveBeenLastCalledWith(
+				"(async () => {\nconst r = await fetch('/api'); return r.ok\n})()",
+			)
+
+			await instance.evaluate("return document.querySelectorAll('tr').length")
+			expect(evaluateMock).toHaveBeenLastCalledWith(
+				"(async () => {\nreturn document.querySelectorAll('tr').length\n})()",
+			)
+		})
 	})
 })

@@ -333,11 +333,12 @@ export class TaskMainLoop {
 						while (this.task.inBetweenMessages.length > 0) {
 							const inBetween = this.task.inBetweenMessages.shift()
 							if (inBetween) {
-								const isTerminalCallback = inBetween.sayType === "terminal_callback"
+								const isSystemNotice =
+									inBetween.sayType === "terminal_callback" || inBetween.sayType === "system_notice"
 								pendingInBetweens.push(
 									{
 										type: "text" as const,
-										text: isTerminalCallback
+										text: isSystemNotice
 											? inBetween.text
 											: `<user_message>\n${inBetween.text}\n</user_message>`,
 									},
@@ -381,6 +382,20 @@ export class TaskMainLoop {
 		} finally {
 			this.task.isLoopActive = false
 			this.task.contextManager.maybeTriggerBackgroundCondense()
+			// If a terminal callback or steering message arrived right as the loop was exiting,
+			// re-enter the loop immediately so the model never misses it and stops silently.
+			if (this.task.inBetweenMessages.length > 0 && !this.task.abort && !this.task.abandoned) {
+				queueMicrotask(() => {
+					if (
+						!this.task.isLoopActive &&
+						this.task.inBetweenMessages.length > 0 &&
+						!this.task.abort &&
+						!this.task.abandoned
+					) {
+						void this.initiateTaskLoop([])
+					}
+				})
+			}
 		}
 	}
 
@@ -416,11 +431,12 @@ export class TaskMainLoop {
 			while (this.task.inBetweenMessages.length > 0) {
 				const inBetween = this.task.inBetweenMessages.shift()
 				if (inBetween) {
-					const isTerminalCallback = inBetween.sayType === "terminal_callback"
+					const isSystemNotice =
+						inBetween.sayType === "terminal_callback" || inBetween.sayType === "system_notice"
 					currentUserContent.push(
 						{
 							type: "text" as const,
-							text: isTerminalCallback
+							text: isSystemNotice
 								? inBetween.text
 								: `<user_message>\n${inBetween.text}\n</user_message>`,
 						},

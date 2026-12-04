@@ -25,17 +25,24 @@ export interface CompactStaleToolResultsOptions {
 	keepRecentMessages?: number
 	/** Minimum character length of a tool_result before compacting (default: 1500) */
 	minChars?: number
+	/**
+	 * Block size for quantizing the compaction cutoff index so older prefixes stay
+	 * byte-for-byte identical across consecutive turns for prompt caching (default: 4).
+	 */
+	quantizeBlockSize?: number
 }
 
 export interface CompactStaleToolResultsResult {
 	messages: ApiMessage[]
 	compactedCount: number
 	charsSaved: number
+	cutoffIndex: number
 }
 
 /**
  * Replaces oversized `tool_result` payloads from older turns with a concise stub,
  * preserving `tool_use_id`, errors, images, and the most recent `keepRecentMessages`.
+ * Advances cutoff in quantized blocks (`quantizeBlockSize = 4`) to maximize prompt-cache stability.
  */
 export function compactStaleToolResults(
 	messages: ApiMessage[],
@@ -43,10 +50,43 @@ export function compactStaleToolResults(
 ): CompactStaleToolResultsResult {
 	const keepRecentMessages = options?.keepRecentMessages ?? 12
 	const minChars = options?.minChars ?? 1500
+	const quantizeBlockSize = Math.max(1, options?.quantizeBlockSize ?? 4)
 
-	const cutoffIndex = messages.length - keepRecentMessages
+	const rawCutoff = messages.length - keepRecentMessages
+	if (rawCutoff <= 0) {
+		return { messages, compactedCount: 0, charsSaved: 0, cutoffIndex: 0 }
+	}
+
+	const cutoffIndex =
+		quantizeBlockSize > 1 ? Math.floor(rawCutoff / quantizeBlockSize) * quantizeBlockSize : rawCutoff
 	if (cutoffIndex <= 0) {
-		return { messages, compactedCount: 0, charsSaved: 0 }
+		return { messages, compactedCount: 0, charsSaved: 0, cutoffIndex: 0 }
+	}
+
+	// Index preceding tool_use names & primary target for informative stubs
+	const toolUseMeta = new Map<string, string>()
+	for (let i = 0; i < cutoffIndex; i++) {
+		const msg = messages[i]
+		if (msg.role === "assistant" && Array.isArray(msg.content)) {
+			for (const b of msg.content as any[]) {
+				if (b?.type === "tool_use" && typeof b.id === "string" && typeof b.name === "string") {
+					const input = b.input || {}
+					const target =
+						typeof input.path === "string"
+							? input.path
+							: typeof input.file_path === "string"
+								? input.file_path
+								: typeof input.command === "string"
+									? input.command.slice(0, 60)
+									: typeof input.query === "string"
+										? input.query.slice(0, 60)
+										: typeof input.url === "string"
+											? input.url.slice(0, 60)
+											: undefined
+					toolUseMeta.set(b.id, target ? `${b.name}: ${target}` : b.name)
+				}
+			}
+		}
 	}
 
 	let compactedCount = 0
@@ -85,7 +125,9 @@ export function compactStaleToolResults(
 				return block
 			}
 
-			const stub = `[Compacted tool result (${textLen} chars, ${lineCount} lines) — re-run tool if needed]`
+			const toolLabel = typeof block.tool_use_id === "string" ? toolUseMeta.get(block.tool_use_id) : undefined
+			const labelPart = toolLabel ? `${toolLabel}, ` : ""
+			const stub = `[Compacted tool result (${labelPart}${textLen} chars, ${lineCount} lines) — re-run tool if needed]`
 			if (textLen <= stub.length) {
 				return block
 			}
@@ -106,6 +148,7 @@ export function compactStaleToolResults(
 		messages: compactedCount > 0 ? nextMessages : messages,
 		compactedCount,
 		charsSaved,
+		cutoffIndex,
 	}
 }
 
@@ -324,6 +367,8 @@ export type ContextManagementOptions = {
 	cwd?: string
 	/** Optional controller for file access validation */
 	mirrorIgnoreController?: MirrorIgnoreController
+	/** When false, do not auto-truncate on condensation failure; return needsTruncationApproval instead */
+	allowTruncationFallback?: boolean
 }
 
 export type ContextManagementResult = SummarizeResponse & {
@@ -331,6 +376,7 @@ export type ContextManagementResult = SummarizeResponse & {
 	truncationId?: string
 	messagesRemoved?: number
 	newContextTokensAfterTruncation?: number
+	needsTruncationApproval?: boolean
 }
 
 /**
@@ -358,6 +404,7 @@ export async function manageContext({
 	filesReadByMirror,
 	cwd,
 	mirrorIgnoreController,
+	allowTruncationFallback = true,
 }: ContextManagementOptions): Promise<ContextManagementResult> {
 	let error: string | undefined
 	let errorDetails: string | undefined
@@ -439,6 +486,18 @@ export async function manageContext({
 
 	// Fall back to sliding window truncation if needed
 	if (prevContextTokens > allowedTokens) {
+		if (!allowTruncationFallback) {
+			return {
+				messages,
+				prevContextTokens,
+				summary: "",
+				cost,
+				error,
+				errorDetails,
+				needsTruncationApproval: true,
+			}
+		}
+
 		const truncationResult = truncateConversation(workingMessages, 0.5, taskId)
 
 		// Calculate new context tokens after truncation by counting non-truncated messages

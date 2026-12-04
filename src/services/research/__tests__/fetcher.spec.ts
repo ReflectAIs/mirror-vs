@@ -164,6 +164,40 @@ describe("UrlFetcher", () => {
 			expect(result.usedBrowser).toBe(true)
 			expect(mockBrowser.navigate).toHaveBeenCalled()
 		})
+
+		it("should NOT invoke browser fallback on rich SSR HTML pages mentioning JavaScript or span tags", async () => {
+			const ssrBody =
+				"<html><head><title>SSR Docs</title></head><body><span class='badge'>JavaScript SDK</span>" +
+				"<article>" +
+				"Server rendered technical documentation paragraph explaining API usage and configuration options. ".repeat(
+					12,
+				) +
+				"</article></body></html>"
+
+			;(global.fetch as any).mockResolvedValue({
+				ok: true,
+				status: 200,
+				url: "https://docs.example.com/guide",
+				headers: new Map([["content-type", "text/html"]]),
+				body: new ReadableStream({
+					start(controller: any) {
+						controller.enqueue(new TextEncoder().encode(ssrBody))
+						controller.close()
+					},
+				}),
+			})
+
+			const mockBrowser = {
+				navigate: vi.fn(),
+			}
+			;(BrowserService.getInstance as any).mockReturnValue(mockBrowser)
+
+			const result = await fetcher.fetch("https://docs.example.com/guide")
+
+			expect(result.usedBrowser).toBe(false)
+			expect(mockBrowser.navigate).not.toHaveBeenCalled()
+			expect(result.title).toBe("SSR Docs")
+		})
 	})
 
 	// ─── Force Browser ─────────────────────────────────────────────────────

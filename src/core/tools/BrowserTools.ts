@@ -131,11 +131,12 @@ export class BrowserNavigateTool extends BaseTool<"browser_navigate"> {
 			const browser = BrowserService.getInstance()
 			browser.setActiveTask(task)
 			const { title, textContent } = await browser.navigate(url)
+			const diagnostics = browser.consumeDiagnosticsSummary()
 			const snippet =
 				textContent.length > 1500
 					? `${textContent.substring(0, 1500)}\n\n[... Remaining page text truncated to save tokens. Use browser_snapshot or browser_evaluate_script to inspect specific sections ...]`
 					: textContent
-			pushToolResult(`Navigated to ${url}\nPage title: ${title}\nText content:\n${snippet}`)
+			pushToolResult(`Navigated to ${url}\nPage title: ${title}\nText content:\n${snippet}${diagnostics}`)
 		} catch (error) {
 			await handleError("navigating browser", error)
 		}
@@ -166,7 +167,8 @@ export class BrowserClickTool extends BaseTool<"browser_click"> {
 			const browser = BrowserService.getInstance()
 			browser.setActiveTask(task)
 			const result = await browser.click(selector)
-			pushToolResult(result)
+			const diagnostics = browser.consumeDiagnosticsSummary()
+			pushToolResult(`${result}${diagnostics}`)
 		} catch (error) {
 			await handleError("clicking browser element", error)
 		}
@@ -205,7 +207,8 @@ export class BrowserTypeTool extends BaseTool<"browser_type"> {
 			const browser = BrowserService.getInstance()
 			browser.setActiveTask(task)
 			const result = await browser.type(selector, typeText)
-			pushToolResult(result)
+			const diagnostics = browser.consumeDiagnosticsSummary()
+			pushToolResult(`${result}${diagnostics}`)
 		} catch (error) {
 			await handleError("typing in browser", error)
 		}
@@ -245,8 +248,9 @@ export class BrowserScreenshotTool extends BaseTool<"browser_screenshot"> {
 			const pageText = screenshot.textContent?.trim()
 				? `\n\n--- Page Text Snippet ---\n${screenshot.textContent.slice(0, 400)}${screenshot.textContent.length > 400 ? "..." : ""}`
 				: ""
+			const diagnostics = browser.consumeDiagnosticsSummary()
 			pushToolResult([
-				{ type: "text", text: `Browser screenshot taken.${savedMsg}${pageText}` },
+				{ type: "text", text: `Browser screenshot taken.${savedMsg}${pageText}${diagnostics}` },
 				{
 					type: "image",
 					source: {

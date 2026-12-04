@@ -21,9 +21,33 @@ export function formatReminderSection(todoList?: TodoItem[]): string {
 		"",
 	]
 
+	const completedIndices = todoList
+		.map((item, idx) => (item.status === "completed" ? idx : -1))
+		.filter((idx) => idx !== -1)
+
+	// For long lists with many completed items, collapse older completed rows into a compact
+	// summary line so we don't repeat a huge static table on every turn while preserving all
+	// active/pending items and the 2 most recently completed items for continuity.
+	const shouldCompact = todoList.length > 8 && completedIndices.length > 2
+	const recentCompletedSet = new Set(completedIndices.slice(-2))
+	const olderCompleted = shouldCompact ? completedIndices.slice(0, -2) : []
+
+	if (olderCompleted.length > 0) {
+		const previewItems = olderCompleted
+			.slice(-3)
+			.map((idx) => `#${idx + 1} ${todoList[idx].content.replace(/\s+/g, " ").slice(0, 48)}`)
+			.join(" | ")
+		const omittedCount = olderCompleted.length - Math.min(olderCompleted.length, 3)
+		const prefix = omittedCount > 0 ? `+${omittedCount} earlier; ` : ""
+		lines.push(`Completed earlier (${olderCompleted.length}): ${prefix}${previewItems}`, "")
+	}
+
 	lines.push("| # | Content | Status |")
 	lines.push("|---|---------|--------|")
 	todoList.forEach((item, idx) => {
+		if (shouldCompact && item.status === "completed" && !recentCompletedSet.has(idx)) {
+			return
+		}
 		const escapedContent = item.content.replace(/\\/g, "\\\\").replace(/\|/g, "\\|")
 		lines.push(`| ${idx + 1} | ${escapedContent} | ${statusMap[item.status] || item.status} |`)
 	})

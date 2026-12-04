@@ -653,7 +653,7 @@ describe("getModelParams", () => {
 				model,
 			})
 			expect(noneRes.reasoningEffort).toBe("none")
-			expect(noneRes.reasoning).toEqual({ effort: "none" })
+			expect(noneRes.reasoning).toEqual({ exclude: true })
 		})
 		it("should not use reasoning effort for anthropic format", () => {
 			const model: ModelInfo = {

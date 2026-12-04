@@ -1,5 +1,14 @@
 import React, { memo, useCallback, useMemo, useState } from "react"
-import { ChevronDown, OctagonX, Check, Copy, Loader2, Terminal as TerminalIcon } from "lucide-react"
+import {
+	ChevronDown,
+	OctagonX,
+	Check,
+	Copy,
+	Loader2,
+	Maximize2,
+	Minimize2,
+	Terminal as TerminalIcon,
+} from "lucide-react"
 import { useEvent } from "react-use"
 
 import { type ExtensionMessage, type CommandExecutionStatus, commandExecutionStatusSchema } from "@mirror-vs/types"
@@ -10,7 +19,13 @@ import { ExtensionStateContext } from "@src/context/ExtensionStateContext"
 
 import { ToolDisclosure } from "./ToolDisclosure"
 import { TerminalOutput } from "./TerminalOutput"
-import { detectInteractivePrompt, parseCommandAndOutput } from "./CommandExecution"
+import {
+	detectInteractivePrompt,
+	getCachedCommandState,
+	getOutputStats,
+	parseCommandAndOutput,
+	updateCachedCommandState,
+} from "./CommandExecution"
 
 export interface BatchCommandData {
 	executionId: string
@@ -36,13 +51,18 @@ const BatchCommandItemRow = memo(({ item, isLast }: BatchCommandItemRowProps) =>
 	const command = initialCommand || item.command
 	const executionId = item.executionId
 
-	const [isExpanded, setIsExpanded] = useState(() => !initialOutput && !item.isAnswered)
-	const [streamingOutput, setStreamingOutput] = useState("")
-	const [status, setStatus] = useState<CommandExecutionStatus | null>(null)
+	const cached = getCachedCommandState(executionId)
+
+	const [isExpanded, setIsExpanded] = useState(() => cached?.isExpanded ?? false)
+	const [streamingOutput, setStreamingOutput] = useState(() => cached?.output ?? "")
+	const [status, setStatus] = useState<CommandExecutionStatus | null>(() => cached?.status ?? null)
 	const [interactiveInput, setInteractiveInput] = useState("")
 	const [copiedCommand, setCopiedCommand] = useState(false)
+	const [copiedOutput, setCopiedOutput] = useState(false)
+	const [isTallOutput, setIsTallOutput] = useState(false)
 
 	const output = streamingOutput || initialOutput || item.output || ""
+	const outputStats = useMemo(() => getOutputStats(output), [output])
 
 	const handleSendInput = useCallback(
 		(customVal?: string) => {
@@ -69,17 +89,17 @@ const BatchCommandItemRow = memo(({ item, isLast }: BatchCommandItemRowProps) =>
 					}
 					switch (data.status) {
 						case "started":
+							updateCachedCommandState(executionId, { status: data })
 							setStatus(data)
-							setIsExpanded(true)
 							break
 						case "output":
+							updateCachedCommandState(executionId, { output: data.output })
 							setStreamingOutput(data.output)
-							setIsExpanded(true)
 							break
 						case "fallback":
-							setIsExpanded(true)
 							break
 						default:
+							updateCachedCommandState(executionId, { status: data })
 							setStatus(data)
 							break
 					}
@@ -136,10 +156,20 @@ const BatchCommandItemRow = memo(({ item, isLast }: BatchCommandItemRowProps) =>
 	return (
 		<div className="flex flex-col min-w-0 max-w-full">
 			<div
-				onClick={() => setIsExpanded(!isExpanded)}
+				onClick={() => {
+					const next = !isExpanded
+					updateCachedCommandState(executionId, { isExpanded: next })
+					setIsExpanded(next)
+				}}
 				className="flex items-center justify-between gap-2 py-1 px-1.5 rounded hover:bg-vscode-list-hoverBackground/30 select-none group transition-colors text-xs min-w-0 max-w-full cursor-pointer">
 				<div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden">
-					<TerminalIcon className="size-3.5 text-vscode-descriptionForeground shrink-0" />
+					<span
+						className={cn(
+							"text-[11px] shrink-0 font-normal",
+							isFailed ? "text-red-400/90" : "text-vscode-descriptionForeground/70",
+						)}>
+						{isWaiting ? "Waiting" : isRunning ? "Running" : isFailed ? "Failed" : "Ran"}
+					</span>
 					<code
 						className="font-mono text-[11.5px] text-vscode-foreground font-medium no-code-bg bg-transparent px-0 py-0 flex-1 min-w-0 truncate"
 						title={command}>
@@ -147,6 +177,18 @@ const BatchCommandItemRow = memo(({ item, isLast }: BatchCommandItemRowProps) =>
 					</code>
 				</div>
 				<div className="flex items-center gap-1.5 shrink-0">
+					{!isRunning && !isWaiting && outputStats.lines > 0 && (
+						<span className="text-[10px] text-vscode-descriptionForeground/60 shrink-0 hidden sm:inline">
+							{outputStats.lines} {outputStats.lines === 1 ? "line" : "lines"}
+						</span>
+					)}
+					{outputStats.isTruncated && (
+						<span
+							className="text-[9.5px] px-1 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25 shrink-0"
+							title="Full log saved on disk">
+							Trimmed
+						</span>
+					)}
 					{(isRunning || isWaiting) && (
 						<span className="size-1.5 rounded-full bg-vscode-focusBorder animate-pulse shrink-0" />
 					)}
@@ -177,7 +219,11 @@ const BatchCommandItemRow = memo(({ item, isLast }: BatchCommandItemRowProps) =>
 
 			{isExpanded && (
 				<div className="ml-5 my-1 pl-2 border-l border-vscode-panel-border/30 min-w-0 max-w-full">
-					<div className="rounded bg-vscode-terminal-background border border-vscode-panel-border/30 p-2 font-mono text-[11px] max-h-[220px] overflow-auto min-w-0 max-w-full">
+					<div
+						className={cn(
+							"rounded bg-vscode-terminal-background border border-vscode-panel-border/30 p-2 font-mono text-[11px] overflow-auto min-w-0 max-w-full",
+							isTallOutput ? "max-h-[460px]" : "max-h-[220px]",
+						)}>
 						<div className="text-[10px] text-vscode-descriptionForeground/60 pb-1 mb-1 border-b border-white/5 font-mono flex items-start justify-between gap-1 select-none">
 							<div className="flex items-start gap-1 min-w-0 flex-1 max-h-[56px] overflow-y-auto pr-1">
 								<span className="text-vscode-descriptionForeground/40 shrink-0 select-none">~ $</span>
@@ -185,24 +231,67 @@ const BatchCommandItemRow = memo(({ item, isLast }: BatchCommandItemRowProps) =>
 									{command}
 								</span>
 							</div>
-							<button
-								type="button"
-								onClick={(e) => {
-									e.stopPropagation()
-									navigator.clipboard.writeText(command)
-									setCopiedCommand(true)
-									setTimeout(() => setCopiedCommand(false), 2000)
-								}}
-								className="text-vscode-descriptionForeground/60 hover:text-vscode-foreground p-0.5 rounded hover:bg-white/10 shrink-0 transition-colors cursor-pointer"
-								title="Copy command">
-								{copiedCommand ? (
-									<Check className="size-2.5 text-emerald-400" />
-								) : (
-									<Copy className="size-2.5" />
+							<div className="flex items-center gap-1 shrink-0">
+								{hasOutput && (
+									<button
+										type="button"
+										onClick={(e) => {
+											e.stopPropagation()
+											setIsTallOutput((prev) => !prev)
+										}}
+										className="text-vscode-descriptionForeground/60 hover:text-vscode-foreground p-0.5 rounded hover:bg-white/10 shrink-0 transition-colors cursor-pointer"
+										title={isTallOutput ? "Compact output height" : "Expand output height"}>
+										{isTallOutput ? (
+											<Minimize2 className="size-2.5" />
+										) : (
+											<Maximize2 className="size-2.5" />
+										)}
+									</button>
 								)}
-							</button>
+								<button
+									type="button"
+									onClick={(e) => {
+										e.stopPropagation()
+										navigator.clipboard.writeText(command)
+										setCopiedCommand(true)
+										setTimeout(() => setCopiedCommand(false), 2000)
+									}}
+									className="text-vscode-descriptionForeground/60 hover:text-vscode-foreground p-0.5 rounded hover:bg-white/10 shrink-0 transition-colors cursor-pointer"
+									title="Copy command">
+									{copiedCommand ? (
+										<Check className="size-2.5 text-emerald-400" />
+									) : (
+										<Copy className="size-2.5" />
+									)}
+								</button>
+							</div>
 						</div>
-						<div className="max-h-[160px] overflow-y-auto">
+						<div
+							className={cn(
+								"relative overflow-y-auto",
+								isTallOutput ? "max-h-[400px]" : "max-h-[160px]",
+							)}>
+							{hasOutput && (
+								<button
+									type="button"
+									onClick={(e) => {
+										e.stopPropagation()
+										navigator.clipboard.writeText(output)
+										setCopiedOutput(true)
+										setTimeout(() => setCopiedOutput(false), 2000)
+									}}
+									className="sticky top-0 float-right z-10 ml-2 mb-1 px-1.5 py-0.5 rounded bg-zinc-900/90 hover:bg-zinc-800 border border-white/10 text-[9.5px] text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer flex items-center gap-1"
+									title="Copy output">
+									{copiedOutput ? (
+										<>
+											<Check className="size-2.5 text-emerald-400" />
+											<span className="text-emerald-400">Copied</span>
+										</>
+									) : (
+										<span>Copy output</span>
+									)}
+								</button>
+							)}
 							{hasOutput ? (
 								<TerminalOutput content={output} />
 							) : (

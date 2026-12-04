@@ -343,6 +343,10 @@
 			"label": "Browser",
 			"description": "Automatically allow the assistant to control the browser (navigate, click, type, scroll, screenshot) without requiring approval"
 		},
+		"device": {
+			"label": "Device",
+			"description": "Automatically allow the assistant to control your device (launch apps, open URLs, click, type, screenshot) without requiring approval"
+		},
 		"execute": {
 			"label": "Execute",
 			"description": "Automatically execute allowed terminal commands without requiring approval",

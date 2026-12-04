@@ -40,6 +40,7 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 		setAlwaysAllowSubtasks,
 		setAlwaysAllowFollowupQuestions,
 		setAlwaysAllowBrowser,
+		setAlwaysAllowDevice,
 	} = useExtensionState()
 
 	const toggles = useAutoApprovalToggles()
@@ -76,6 +77,9 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 				case "alwaysAllowBrowser":
 					setAlwaysAllowBrowser(value)
 					break
+				case "alwaysAllowDevice":
+					setAlwaysAllowDevice(value)
+					break
 			}
 
 			// If enabling any option, ensure autoApprovalEnabled is true.
@@ -89,11 +93,13 @@ export const AutoApproveDropdown = ({ disabled = false, triggerClassName = "" }:
 			setAlwaysAllowReadOnly,
 			setAlwaysAllowWrite,
 			setAlwaysAllowExecute,
+			setAlwaysAllowGitCommit,
 			setAlwaysAllowMcp,
 			setAlwaysAllowModeSwitch,
 			setAlwaysAllowSubtasks,
 			setAlwaysAllowFollowupQuestions,
 			setAlwaysAllowBrowser,
+			setAlwaysAllowDevice,
 			setAutoApprovalEnabled,
 		],
 	)

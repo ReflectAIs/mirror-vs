@@ -184,18 +184,17 @@ export const TerminalCallbackNudge = memo(({ text, onNavigateToMessage, messageT
 	)
 
 	return (
-		<div className="my-1 select-none text-xs">
+		<div className="my-0.5 select-none text-xs">
 			<div
 				onClick={() => setIsExpanded(!isExpanded)}
-				className="flex items-center justify-between gap-2 py-1 px-1.5 rounded text-vscode-descriptionForeground hover:text-vscode-foreground select-none group transition-colors cursor-pointer hover:bg-vscode-list-hoverBackground/30">
-				<div className="flex items-center gap-2 min-w-0 flex-1">
-					<Terminal className="size-3.5 text-vscode-descriptionForeground shrink-0" />
-					<span className="text-vscode-descriptionForeground/70 text-[11px] shrink-0 font-normal">
-						{isRunning ? "Terminal active" : "Terminal"}
+				className="flex items-center justify-between gap-2 py-0.5 px-1.5 -mx-1.5 rounded text-vscode-descriptionForeground/75 hover:text-vscode-foreground select-none group transition-colors cursor-pointer hover:bg-white/[0.04]">
+				<div className="flex items-center gap-1.5 min-w-0 flex-1">
+					<span className="text-vscode-descriptionForeground/65 text-[11px] shrink-0 font-normal">
+						{isRunning ? "↻ Terminal running" : "↻ Callback"}
 					</span>
 					{parsed.command && (
 						<code
-							className="font-mono text-[11.5px] text-vscode-foreground font-medium no-code-bg bg-transparent px-0 py-0 truncate"
+							className="font-mono text-[11.5px] text-vscode-foreground/85 font-normal no-code-bg bg-transparent px-0 py-0 truncate"
 							title={parsed.command}>
 							{parsed.command}
 						</code>

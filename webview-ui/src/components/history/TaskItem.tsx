@@ -162,8 +162,8 @@ const TaskItem = ({
 			key={item.id}
 			data-testid={`task-item-${item.id}`}
 			className={cn(
-				"cursor-pointer group relative overflow-hidden rounded-md p-2 bg-vscode-sideBar-background/30 hover:bg-vscode-sideBar-background/60 border border-vscode-panel-border/30 hover:border-mirror-brand-via/40 transition-all duration-150 my-1 mx-2",
-				"text-vscode-foreground/80 hover:text-vscode-foreground",
+				"cursor-pointer group relative overflow-hidden rounded-lg px-2.5 py-2 bg-white/[0.015] hover:bg-white/[0.045] border border-transparent hover:border-white/[0.08] transition-all duration-150 my-1 mx-2",
+				"text-vscode-foreground/85 hover:text-vscode-foreground",
 				className,
 			)}
 			onClick={handleClick}>

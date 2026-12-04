@@ -41,16 +41,18 @@ export const QueuedMessages = ({ queue, onRemove, onUpdate, onForceSend }: Queue
 	}
 
 	return (
-		<div className="px-3 py-1.5" data-testid="queued-messages">
-			<div className="text-vscode-descriptionForeground text-md mb-2">{t("queuedMessages.title")}</div>
-			<div className="flex flex-col gap-2 max-h-[300px] overflow-y-auto pr-2">
+		<div className="px-3 py-1" data-testid="queued-messages">
+			<div className="text-vscode-descriptionForeground/75 text-[11px] font-medium mb-1">
+				{t("queuedMessages.title")}
+			</div>
+			<div className="flex flex-col gap-1 max-h-[120px] overflow-y-auto pr-1">
 				{queue.map((message, index) => {
 					const editState = getEditState(message.id, message.text)
 
 					return (
 						<div
 							key={message.id}
-							className="bg-vscode-editor-background border rounded-xs p-1 overflow-hidden whitespace-pre-wrap flex-shrink-0">
+							className="bg-white/[0.03] border border-white/[0.08] rounded-lg px-2.5 py-1 overflow-hidden whitespace-pre-wrap flex-shrink-0">
 							<div className="flex justify-between">
 								<div className="flex-grow px-2 py-1 wrap-anywhere">
 									{editState.isEditing ? (

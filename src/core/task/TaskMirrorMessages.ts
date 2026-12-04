@@ -97,11 +97,24 @@ export class TaskMirrorMessages {
 		this.mirrorMessages.push(message)
 		const provider = this.task.providerRef.deref()
 		if (provider) {
-			// If this task is the currently focused tab, post the updated chat state.
-			// If it's a background task, post state WITHOUT mirrorMessages so tab indicators/mascots
-			// update without replacing or interfering with the active tab's chat.
+			// If this task is the currently focused tab, send only the new message incrementally
+			// once the task already has messages so long chats don't re-serialize the entire
+			// mirrorMessages array over Electron IPC on every single say/ask.
 			if (!provider.getCurrentTask || provider.getCurrentTask()?.taskId === this.taskId) {
-				await provider.postStateToWebviewWithoutTaskHistory?.()
+				if (
+					this.mirrorMessages.length > 1 &&
+					provider.postMessageToWebview &&
+					provider.postStateToWebviewWithoutMirrorMessages
+				) {
+					await provider.postMessageToWebview({
+						type: "messageUpdated",
+						taskId: this.taskId,
+						mirrorMessage: message,
+					})
+					await provider.postStateToWebviewWithoutMirrorMessages()
+				} else {
+					await provider.postStateToWebviewWithoutTaskHistory?.()
+				}
 			} else {
 				await provider.postStateToWebviewWithoutMirrorMessages?.()
 			}
@@ -115,6 +128,11 @@ export class TaskMirrorMessages {
 		restoreTodoListForTask(this.task)
 		await this.saveMirrorMessages()
 	}
+
+	private lastPartialEmitTime = 0
+	private lastPartialEmitTs: number | undefined
+	private pendingPartialMessage: MirrorMessage | undefined
+	private partialEmitTimer: ReturnType<typeof setTimeout> | undefined
 
 	private debouncedSaveMirrorMessages = debounce(async () => {
 		try {
@@ -134,6 +152,45 @@ export class TaskMirrorMessages {
 			} catch {}
 		}
 		const provider = this.task.providerRef.deref()
+
+		// Throttle partial streaming updates to ~20fps (50ms) so fast token streams
+		// don't flood Electron IPC and freeze/OOM the webview in long chats.
+		if (message.partial) {
+			const now = Date.now()
+			const sameMessage = this.lastPartialEmitTs === message.ts
+			if (sameMessage && now - this.lastPartialEmitTime < 50) {
+				this.pendingPartialMessage = message
+				if (!this.partialEmitTimer) {
+					const delay = Math.max(10, 50 - (now - this.lastPartialEmitTime))
+					this.partialEmitTimer = setTimeout(() => {
+						this.partialEmitTimer = undefined
+						const pending = this.pendingPartialMessage
+						this.pendingPartialMessage = undefined
+						if (pending) {
+							this.lastPartialEmitTime = Date.now()
+							this.lastPartialEmitTs = pending.ts
+							void this.task.providerRef.deref()?.postMessageToWebview?.({
+								type: "messageUpdated",
+								taskId: this.taskId,
+								mirrorMessage: pending,
+							})
+						}
+					}, delay)
+				}
+				this.task.emit(MirrorVSEventName.Message, { action: "updated", message })
+				this.debouncedSaveMirrorMessages()
+				return
+			}
+			this.lastPartialEmitTime = now
+			this.lastPartialEmitTs = message.ts
+		} else {
+			if (this.partialEmitTimer) {
+				clearTimeout(this.partialEmitTimer)
+				this.partialEmitTimer = undefined
+			}
+			this.pendingPartialMessage = undefined
+		}
+
 		await provider?.postMessageToWebview?.({
 			type: "messageUpdated",
 			taskId: this.taskId,

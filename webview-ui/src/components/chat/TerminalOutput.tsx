@@ -54,7 +54,11 @@ function cleanTerminalOutput(content: string): string {
 		})
 		cleaned = processedLines.join("\n")
 	}
-	// Strip decorative/visual TTY codes like cursor show/hide ([?25l, [?25h)
+	// Strip decorative/visual TTY cursor & line-erase sequences ([?25l, [?25h, [2K, [1G, etc.)
+	// eslint-disable-next-line no-control-regex
+	cleaned = cleaned.replace(/\x1B\[\?[0-9;]*[lh]/g, "")
+	// eslint-disable-next-line no-control-regex
+	cleaned = cleaned.replace(/\x1B\[[0-9;]*[GKJ]/g, "")
 	cleaned = cleaned.replace(/\[\?25[lh]/g, "")
 	return cleaned
 }

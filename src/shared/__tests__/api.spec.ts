@@ -278,17 +278,16 @@ describe("getModelMaxOutputTokens", () => {
 })
 
 describe("shouldUseReasoningBudget", () => {
-	test("should return true when model has requiredReasoningBudget", () => {
+	test("should return true when model has requiredReasoningBudget unless explicitly disabled", () => {
 		const model: ModelInfo = {
 			contextWindow: 200_000,
 			supportsPromptCache: true,
 			requiredReasoningBudget: true,
 		}
 
-		// Should return true regardless of settings
 		expect(shouldUseReasoningBudget({ model })).toBe(true)
 		expect(shouldUseReasoningBudget({ model, settings: {} })).toBe(true)
-		expect(shouldUseReasoningBudget({ model, settings: { enableReasoningEffort: false } })).toBe(true)
+		expect(shouldUseReasoningBudget({ model, settings: { enableReasoningEffort: false } })).toBe(false)
 	})
 
 	test("should return true when model supports reasoning budget and settings enable reasoning effort", () => {
@@ -469,13 +468,13 @@ describe("shouldUseReasoningEffort", () => {
 		expect(shouldUseReasoningEffort({ model, settings })).toBe(true)
 	})
 
-	test("boolean true with 'none' and 'minimal' -> true", () => {
+	test("boolean true treats 'none' as off and 'minimal' as active", () => {
 		const model: ModelInfo = {
 			contextWindow: 100_000,
 			supportsPromptCache: true,
 			supportsReasoningEffort: true,
 		}
-		expect(shouldUseReasoningEffort({ model, settings: { reasoningEffort: "none" as any } })).toBe(true)
+		expect(shouldUseReasoningEffort({ model, settings: { reasoningEffort: "none" as any } })).toBe(false)
 		expect(shouldUseReasoningEffort({ model, settings: { reasoningEffort: "minimal" as any } })).toBe(true)
 	})
 })

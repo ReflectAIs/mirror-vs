@@ -980,26 +980,8 @@ export const NormalSettingsView: React.FC<NormalSettingsViewProps> = ({
 				</div>
 
 				<div className="space-y-3 pt-1">
-					{/* Git Checkpoints */}
-					<div className="flex items-start justify-between gap-3">
-						<div className="space-y-0.5">
-							<div className="text-xs font-semibold text-vscode-foreground flex items-center gap-1.5">
-								<History className="w-3.5 h-3.5 text-vscode-descriptionForeground" />
-								Automatic Git Checkpoints
-							</div>
-							<p className="text-[11px] text-vscode-descriptionForeground leading-snug m-0">
-								Automatically saves checkpoint snapshots before making code edits so you can revert any
-								change instantly.
-							</p>
-						</div>
-						<VSCodeCheckbox
-							checked={cachedState.enableCheckpoints ?? true}
-							onChange={(e: any) => setCachedStateField("enableCheckpoints", e.target.checked)}
-						/>
-					</div>
-
 					{/* Context Condensing */}
-					<div className="flex items-start justify-between gap-3 border-t border-vscode-editorGroup-border/30 pt-3">
+					<div className="flex items-start justify-between gap-3">
 						<div className="space-y-0.5">
 							<div className="text-xs font-semibold text-vscode-foreground flex items-center gap-1.5">
 								<Zap className="w-3.5 h-3.5 text-vscode-descriptionForeground" />

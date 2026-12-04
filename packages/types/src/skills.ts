@@ -18,6 +18,10 @@ export interface SkillMetadata {
 	 * - An array with one or more mode slugs restricts the skill to those modes.
 	 */
 	modeSlugs?: string[]
+	/** Whether this skill is currently disabled. */
+	disabled?: boolean
+	/** Whether this skill is a built-in predefined skill. */
+	predefined?: boolean
 }
 
 /**

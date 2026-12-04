@@ -42,18 +42,24 @@ export interface FetchResult {
 
 // ─── Defaults ────────────────────────────────────────────────────────────────
 
-const HTML_UA = "Mozilla/5.0 (compatible; MirrorVS/1.0; +https://github.com/ReflectAIs/mirror-vs)"
+const HTML_UA =
+	"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 const MAX_SIZE = 5 * 1024 * 1024 // 5 MB
 
-// Content types that might need JS rendering
-const JS_DEPENDENT_HINTS = [
-	"react",
-	"vue",
-	"angular",
-	"spa",
-	"javascript",
-	"application/json", // SPA data endpoints
+// Word-boundary / SPA shell markers used when HTTP body has sparse visible text
+const JS_SHELL_PATTERNS = [
+	/\b(react|vue|angular|spa|javascript)\b/i,
+	/id=["'](?:__next|__nuxt|root|app)["']/i,
+	/data-reactroot/i,
+]
+
+const JS_BLOCKED_PHRASES = [
+	"you need to enable javascript",
+	"please enable javascript",
+	"javascript is required",
+	"enable javascript to run",
+	"checking your browser",
 ]
 
 // ─── URL Fetcher ─────────────────────────────────────────────────────────────
@@ -230,18 +236,40 @@ export class UrlFetcher {
 	// ─── Helpers ──────────────────────────────────────────────────────────
 
 	/**
-	 * Heuristic: does the content look like it needs JS rendering?
+	 * Heuristic: does the content look like an empty JS SPA shell that needs headless browser rendering?
+	 * Avoids false positives on rich SSR documentation pages that happen to contain words like "JavaScript" or "<span>".
 	 */
 	private looksJsDependent(contentType: string, content: string): boolean {
-		// Check content-type header
 		const ct = contentType.toLowerCase()
-		if (ct.includes("json") || ct.includes("javascript") || ct.includes("text/plain")) {
+		if (
+			ct.includes("json") ||
+			ct.includes("javascript") ||
+			ct.includes("text/plain") ||
+			ct.includes("markdown") ||
+			ct.includes("xml")
+		) {
 			return false
 		}
 
-		// Quick scan of first 2KB for JS-dependent patterns
-		const head = content.slice(0, 2048).toLowerCase()
-		return JS_DEPENDENT_HINTS.some((hint) => head.includes(hint))
+		const visibleText = content
+			.replace(/<script[\s\S]*?<\/script>/gi, " ")
+			.replace(/<style[\s\S]*?<\/style>/gi, " ")
+			.replace(/<[^>]+>/g, " ")
+			.replace(/\s+/g, " ")
+			.trim()
+
+		const lowerVisible = visibleText.toLowerCase()
+		if (JS_BLOCKED_PHRASES.some((phrase) => lowerVisible.includes(phrase)) && visibleText.length < 1000) {
+			return true
+		}
+
+		// Substantive readable SSR/static HTML content does not need a headless browser roundtrip
+		if (visibleText.length >= 600) {
+			return false
+		}
+
+		const head = content.slice(0, 4096)
+		return JS_SHELL_PATTERNS.some((pattern) => pattern.test(head))
 	}
 
 	/**

@@ -24,6 +24,7 @@ export type AutoApprovalState =
 	| "alwaysAllowGitCommit"
 	| "alwaysAllowFollowupQuestions"
 	| "alwaysAllowBrowser"
+	| "alwaysAllowDevice"
 	| "autonomousMode"
 
 // Some of these actions have additional settings associated with them.
@@ -47,6 +48,19 @@ export type CheckAutoApprovalResult =
 			fn: () => { askResponse: MirrorAskResponse; text?: string; images?: string[] }
 	  }
 
+const BROWSER_TOOL_ACTIONS = [
+	"browserNavigate",
+	"browserClick",
+	"browserType",
+	"browserScreenshot",
+	"browserScroll",
+	"browserSelect",
+	"browserEvaluate",
+	"browserSnapshot",
+	"browserActions",
+	"renderPreview",
+]
+
 export async function checkAutoApproval({
 	state,
 	ask,
@@ -60,6 +74,19 @@ export async function checkAutoApproval({
 }): Promise<CheckAutoApprovalResult> {
 	if (isNonBlockingAsk(ask)) {
 		return { decision: "approve" }
+	}
+
+	// Context truncation after condensation failure must always ask the user first;
+	// only auto-approve after a 60s grace window when autonomous mode is enabled.
+	if (ask === "context_truncation") {
+		if (state?.autonomousMode === true) {
+			return {
+				decision: "timeout",
+				timeout: 60_000,
+				fn: () => ({ askResponse: "yesButtonClicked" }),
+			}
+		}
+		return { decision: "ask" }
 	}
 
 	if (!state || !state.autoApprovalEnabled) {
@@ -99,6 +126,10 @@ export async function checkAutoApproval({
 				const tool = JSON.parse(text) as MirrorSayTool
 
 				if (tool.tool === "updateTodoList" || tool.tool === "skill") {
+					return { decision: "approve" }
+				}
+
+				if (BROWSER_TOOL_ACTIONS.includes(tool.tool) || (tool.tool as string) === "device_action") {
 					return { decision: "approve" }
 				}
 
@@ -227,20 +258,12 @@ export async function checkAutoApproval({
 		}
 
 		// Auto-approve browser tools when alwaysAllowBrowser is enabled.
-		// Browser tool names used in askApproval: browserNavigate, browserClick, browserType,
-		// browserScreenshot, browserScroll, browserSelect, browserEvaluate, renderPreview
-		const browserToolActions = [
-			"browserNavigate",
-			"browserClick",
-			"browserType",
-			"browserScreenshot",
-			"browserScroll",
-			"browserSelect",
-			"browserEvaluate",
-			"renderPreview",
-		]
-		if (browserToolActions.includes(tool?.tool)) {
+		if (BROWSER_TOOL_ACTIONS.includes(tool?.tool)) {
 			return state.alwaysAllowBrowser === true ? { decision: "approve" } : { decision: "ask" }
+		}
+
+		if ((tool?.tool as string) === "device_action") {
+			return state.alwaysAllowDevice === true ? { decision: "approve" } : { decision: "ask" }
 		}
 
 		if (["newTask", "finishTask"].includes(tool?.tool)) {

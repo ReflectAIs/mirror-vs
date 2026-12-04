@@ -390,6 +390,7 @@ export type ExtensionState = Pick<
 	| "allowGitNoVerify"
 	| "allowGitForcePush"
 	| "alwaysAllowBrowser"
+	| "alwaysAllowDevice"
 	| "followupAutoApproveTimeoutMs"
 	| "allowedCommands"
 	| "deniedCommands"
@@ -435,6 +436,7 @@ export type ExtensionState = Pick<
 	| "requestDelaySeconds"
 	| "showWorktreesInHomeScreen"
 	| "disabledTools"
+	| "disabledSkills"
 	| "comfyuiAutoSetup"
 	| "comfyuiPort"
 	| "comfyuiModel"
@@ -737,6 +739,7 @@ export interface WebviewMessage {
 		| "moveSkill"
 		| "updateSkillModes"
 		| "openSkillFile"
+		| "toggleSkill"
 		| "acceptAllReviews"
 		| "rejectAllReviews"
 		// Pipeline messages

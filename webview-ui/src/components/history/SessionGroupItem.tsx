@@ -112,15 +112,15 @@ const SessionGroupItem = ({
 		<div
 			data-testid={`session-group-${sessionId}`}
 			className={cn(
-				"bg-vscode-editor-background rounded-xl border border-vscode-panel-border/20 overflow-hidden",
+				"rounded-xl border border-white/[0.08] bg-white/[0.02] overflow-hidden transition-colors",
 				className,
 			)}>
 			{/* Session header row */}
 			<div
 				className={cn(
 					"group flex items-center justify-between gap-2 px-3 py-2 select-none",
-					"bg-vscode-sideBar-background/20 border-b border-vscode-panel-border/10",
-					"hover:bg-vscode-sideBar-background/40 transition-colors",
+					isExpanded && "border-b border-white/[0.06]",
+					"hover:bg-white/[0.04] transition-colors",
 				)}>
 				{/* Collapsible session expand/collapse target */}
 				<div
@@ -179,12 +179,12 @@ const SessionGroupItem = ({
 					)}
 
 					{/* Task count badge */}
-					<span className="shrink-0 text-[10px] text-vscode-descriptionForeground/60 bg-vscode-sideBar-background/40 rounded-full px-2 py-0.5">
+					<span className="shrink-0 text-[10px] text-vscode-descriptionForeground/70 bg-white/[0.04] border border-white/[0.06] rounded-full px-2 py-0.5">
 						{taskCount} tab{taskCount !== 1 ? "s" : ""}
 					</span>
 
 					{/* Timestamp */}
-					<span className="shrink-0 text-[10px] text-vscode-descriptionForeground/40 whitespace-nowrap">
+					<span className="shrink-0 text-[10px] text-vscode-descriptionForeground/50 whitespace-nowrap">
 						{timeLabel}
 					</span>
 				</div>

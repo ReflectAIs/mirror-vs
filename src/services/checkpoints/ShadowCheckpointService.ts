@@ -61,7 +61,9 @@ function createSanitizedGit(baseDir: string): SimpleGit {
 
 	const options: Partial<SimpleGitOptions> = {
 		baseDir,
-		config: [],
+		// Always disable commit GPG signing for isolated shadow repos so user
+		// global commit.gpgsign=true never triggers pinentry/agent failures.
+		config: ["commit.gpgSign=false"],
 	}
 
 	// Create git instance and set the sanitized environment

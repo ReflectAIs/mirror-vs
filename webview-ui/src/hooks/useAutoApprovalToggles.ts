@@ -16,6 +16,7 @@ export function useAutoApprovalToggles() {
 		alwaysAllowSubtasks,
 		alwaysAllowFollowupQuestions,
 		alwaysAllowBrowser,
+		alwaysAllowDevice,
 	} = useExtensionState()
 
 	const toggles = useMemo(
@@ -29,6 +30,7 @@ export function useAutoApprovalToggles() {
 			alwaysAllowSubtasks,
 			alwaysAllowFollowupQuestions,
 			alwaysAllowBrowser,
+			alwaysAllowDevice,
 		}),
 		[
 			alwaysAllowReadOnly,
@@ -40,6 +42,7 @@ export function useAutoApprovalToggles() {
 			alwaysAllowSubtasks,
 			alwaysAllowFollowupQuestions,
 			alwaysAllowBrowser,
+			alwaysAllowDevice,
 		],
 	)
 

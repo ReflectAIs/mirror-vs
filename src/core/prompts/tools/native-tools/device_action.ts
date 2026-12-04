@@ -1,17 +1,19 @@
 import type OpenAI from "openai"
 
 const DEVICE_ACTION_DESCRIPTION = `Control the user's device screen, mouse, keyboard, and desktop applications across macOS, Windows, and Linux.
+Only pass parameters relevant to the chosen action.
 
 Actions:
-- "screenshot": Capture the current screen and return it as an image with screen dimensions. Always call this first before clicking.
+- "open_url": Open an http/https URL directly in the default browser or specified app_name (e.g. open Google Chrome and search in 1 step, no screenshot needed first).
+- "launch_app": Launch or focus a desktop application by name (e.g. "Google Chrome", "Safari", "Terminal", "Finder").
+- "screenshot": Capture the current screen with pixel dimensions. Use before clicking/dragging or to verify UI state.
 - "click": Click at (x, y). Optional button ("left" | "right" | "middle", default "left") and clicks (1 | 2, default 1).
 - "move": Move the mouse cursor to (x, y).
 - "drag": Drag from (x, y) to (x2, y2).
 - "type": Type text string at the current focus.
-- "hotkey": Press a key combination (e.g. ["cmd", "c"], ["ctrl", "v"], ["enter"]). Dangerous OS-level shortcuts (e.g. cmd+q, alt+f4, ctrl+alt+del) are blocked.
+- "hotkey": Press a key combination (e.g. ["cmd", "l"], ["enter"]). Dangerous OS-level shortcuts (e.g. cmd+q, alt+f4, ctrl+alt+del) are blocked.
 - "scroll": Scroll by (dx, dy) pixels, optionally at (x, y).
-- "launch_app": Launch or focus a desktop application by name (e.g. "Safari", "Terminal", "Finder").
-- "run_script": Execute a non-intrusive background OS automation script (AppleScript on macOS, PowerShell on Windows, Python/Bash) without stealing the user's mouse or keyboard focus.
+- "run_script": Execute a non-intrusive background OS automation script (AppleScript on macOS, PowerShell on Windows, Python/Bash).
 - "wait": Pause for duration_ms milliseconds (max 30000).`
 
 export default {
@@ -34,6 +36,7 @@ export default {
 						"hotkey",
 						"scroll",
 						"launch_app",
+						"open_url",
 						"run_script",
 						"wait",
 					],
@@ -91,7 +94,12 @@ export default {
 				},
 				app_name: {
 					type: "string",
-					description: "Application name to launch or focus (for action: launch_app).",
+					description:
+						"Application name to launch or focus (for action: launch_app, or optional browser for open_url).",
+				},
+				url: {
+					type: "string",
+					description: "HTTP/HTTPS URL to open directly (for action: open_url).",
 				},
 				script: {
 					type: "string",

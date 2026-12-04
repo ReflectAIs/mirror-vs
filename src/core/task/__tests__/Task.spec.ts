@@ -266,4 +266,24 @@ describe("injectInBetweenMessage with terminal_callback", () => {
 		// But should be queued in inBetweenMessages
 		expect(task.inBetweenMessages.length).toBe(1)
 	})
+
+	it("emits user_feedback exactly once when injectInBetweenMessage is called for steering/force-send", async () => {
+		const provider = createProvider()
+		const task = new Task({
+			provider,
+			apiConfiguration: apiConfig,
+			task: "test",
+			startTask: false,
+		})
+
+		const saySpy = vi.spyOn(task, "say").mockResolvedValue(undefined)
+		task._started = true
+		task.isLoopActive = true
+		;(task as any).mirrorMessages = [{ ts: 123, type: "say", say: "text", text: "Working" }]
+
+		await task.injectInBetweenMessage("Force sent steering message", undefined, "user_feedback")
+
+		expect(saySpy).toHaveBeenCalledTimes(1)
+		expect(saySpy).toHaveBeenCalledWith("user_feedback", "Force sent steering message", undefined)
+	})
 })

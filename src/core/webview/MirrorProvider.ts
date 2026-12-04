@@ -703,8 +703,15 @@ export class MirrorProvider
 	public async switchToTask(taskId: string): Promise<void> {
 		const currentTask = this.getCurrentTask()
 
-		// If already focused, nothing to do
+		// If already focused, still ensure a startup-restored task (startTask: false)
+		// has been started/resumed so it can accept user messages on the spot.
 		if (currentTask?.taskId === taskId) {
+			if (!currentTask._started && currentTask.mirrorMessages.length > 0) {
+				currentTask.startRestoredTask().catch((error) => {
+					this.log(`[switchToTask] Failed to start restored active task: ${error}`)
+				})
+			}
+			await this.postStateToWebviewWithoutTaskHistory()
 			return
 		}
 
@@ -1269,11 +1276,13 @@ export class MirrorProvider
 		return undefined
 	}
 
-	public static async broadcastStateToAllInstances(): Promise<void> {
+	public static async broadcastStateToAllInstances(origin?: MirrorProvider): Promise<void> {
+		const targets = new Set(Array.from(this.activeInstances).filter((instance) => !instance.isDisposed()))
+		if (origin && !(typeof origin.isDisposed === "function" && origin.isDisposed())) {
+			targets.add(origin)
+		}
 		await Promise.all(
-			Array.from(this.activeInstances)
-				.filter((instance) => !instance.isDisposed())
-				.map((instance) => instance.postStateToWebview().catch(() => {})),
+			Array.from(targets).map((instance) => Promise.resolve(instance.postStateToWebview()).catch(() => {})),
 		)
 	}
 
@@ -2118,7 +2127,7 @@ export class MirrorProvider
 				}
 				const historyItem = this.taskHistoryStore.get(taskId)
 				if (historyItem) {
-					await this.createTaskWithHistoryItem(historyItem, { startTask: false })
+					await this.createTaskWithHistoryItem(historyItem, { startTask: false, skipStackCleanup: true })
 					restoredIds.push(taskId)
 				}
 			}

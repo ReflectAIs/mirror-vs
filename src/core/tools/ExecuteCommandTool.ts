@@ -5,7 +5,13 @@ import * as vscode from "vscode"
 
 import delay from "delay"
 
-import { CommandExecutionStatus, DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE, PersistedCommandOutput } from "@mirror-vs/types"
+import {
+	CommandExecutionStatus,
+	DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE,
+	PersistedCommandOutput,
+	TERMINAL_PREVIEW_BYTES,
+	TerminalOutputPreviewSize,
+} from "@mirror-vs/types"
 
 import { Task } from "../task/Task"
 
@@ -57,7 +63,7 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 
 			// Block root level deletion
 			if (cleanPart === "/" || cleanPart.startsWith("//") || cleanPart === "/*" || cleanPart === "/ *") {
-				return "Destructive command blocked: Deleting the root directory '/' is prohibited."
+				return "Destructive command blocked: Deleting the root directory '/' is prohibited because it permanently wipes the entire operating system, user data, and mounted drives, rendering the machine unbootable. Do NOT retry with workarounds; explain this risk and ask the user to perform any intended cleanup manually."
 			}
 
 			// Block home directory deletion
@@ -67,7 +73,7 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 				cleanPart.startsWith("~/*") ||
 				cleanPart.startsWith("$HOME")
 			) {
-				return "Destructive command blocked: Deleting the user home directory '~' is prohibited."
+				return "Destructive command blocked: Deleting the user home directory '~' is prohibited because it permanently erases SSH keys, credentials, local repositories, and personal settings. Do NOT retry; ask the user to run a scoped command manually."
 			}
 
 			// Block core system OS directories
@@ -85,7 +91,7 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 				"c:\\program files",
 			]
 			if (systemPaths.some((p) => cleanPart.toLowerCase().startsWith(p))) {
-				return `Destructive command blocked: Modifying or deleting system directory '${cleanPart}' is prohibited.`
+				return `Destructive command blocked: Modifying or deleting system directory '${cleanPart}' is prohibited because it can corrupt OS binaries, system libraries, or boot configuration. Do NOT retry; ask the user to perform this step manually in their terminal.`
 			}
 
 			// Block wildcards/current dir deletions at workspace root if recursive
@@ -99,7 +105,7 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 					cleanPart === "../" ||
 					cleanPart === "../*"
 				) {
-					return "Destructive command blocked: Recursive deletion of current or parent directory or wildcard '*' is prohibited for safety."
+					return "Destructive command blocked: Recursive deletion of current/parent directory or wildcard '*' is prohibited because it can irrecoverably erase untracked workspace files, parent projects, or git history. Do NOT retry; ask the user to specify exact files or run this manually."
 				}
 
 				// Check if the resolved path equals workspace root
@@ -109,7 +115,7 @@ function validateCommandSafety(command: string, workspacePath: string): string |
 
 					// If resolvedPath equals workspace root, block it
 					if (resolvedPath === path.resolve(workspacePath) || relative === "") {
-						return "Destructive command blocked: Deleting the workspace root directory recursively is prohibited."
+						return "Destructive command blocked: Deleting the workspace root directory recursively is prohibited because it destroys the entire repository, configuration, and local work. Do NOT retry; ask the user to handle workspace removal manually."
 					}
 				} catch {
 					// Non-catastrophic paths will proceed to user approval (askApproval)
@@ -448,13 +454,13 @@ export async function executeCommandInTerminal(
 	// Get storage path for persisted output artifacts and execution logs
 	const baseStoragePath = provider?.context?.globalStorageUri?.fsPath ?? path.join(os.tmpdir(), "mirror-vs-storage")
 	let interceptor: OutputInterceptor | undefined
+	let terminalOutputPreviewSize: TerminalOutputPreviewSize = DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
 
 	try {
 		const taskDir = await getTaskDirectoryPath(baseStoragePath, task.taskId)
 		const storageDir = path.join(taskDir, "command-output")
 		const providerState = await provider?.getState()
-		const terminalOutputPreviewSize =
-			providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
+		terminalOutputPreviewSize = providerState?.terminalOutputPreviewSize ?? DEFAULT_TERMINAL_OUTPUT_PREVIEW_SIZE
 
 		interceptor = new OutputInterceptor({
 			executionId,
@@ -543,6 +549,7 @@ export async function executeCommandInTerminal(
 	})
 
 	let hasEmittedBackgroundCompletion = false
+	let didReturnBackgroundStatus = false
 	// Fallback interval: 90 seconds (1.5 minutes) to notify and wake model if terminal has not returned callback
 	// Fallback interval: 90 seconds (1.5 minutes) to notify and wake model if terminal has not returned callback
 	const BACKGROUND_NOTICE_INTERVAL_MS = 90 * 1000
@@ -677,7 +684,15 @@ export async function executeCommandInTerminal(
 
 	const emitBackgroundNotification = () => {
 		clearAllBackgroundTimers()
-		if (!runInBackground || hasEmittedBackgroundCompletion || isUserTimedOut || task.abandoned) {
+		if (
+			!runInBackground ||
+			!didReturnBackgroundStatus ||
+			hasEmittedBackgroundCompletion ||
+			isUserTimedOut ||
+			task.abandoned ||
+			task.state === "completed" ||
+			task.state === "aborted"
+		) {
 			return
 		}
 
@@ -976,11 +991,6 @@ export async function executeCommandInTerminal(
 		await Promise.race([onCompletedPromise, delay(3000)])
 	}
 
-	// Double-check background notification in case onCompleted resolved after onShellExecutionComplete
-	if (runInBackground && !hasEmittedBackgroundCompletion) {
-		checkAndNotifyBackgroundCompletion()
-	}
-
 	if (message) {
 		const { text, images } = message
 		await task.say("user_feedback", text, images)
@@ -1036,18 +1046,32 @@ export async function executeCommandInTerminal(
 			? path.basename(persistedResult.artifactPath)
 			: (interceptor?.getArtifactId() ?? `cmd-${executionId}.txt`)
 
-		if (!persistedResult?.truncated && outputStr.length > 12_000) {
-			const head = outputStr.slice(0, 4_000)
-			const tail = outputStr.slice(-8_000)
-			const artifactHint = `Artifact ID: ${artifactId}. Use read_command_output tool with artifact_id '${artifactId}' to search or read the full output in parts using offset and limit if needed.`
-			outputText = `${head}\n\n[... Truncated ${outputStr.length - 12_000} characters to preserve context window and cache. ${artifactHint} ...]\n\n${tail}`
+		const inlineCharLimit = Math.max(12_000, TERMINAL_PREVIEW_BYTES[terminalOutputPreviewSize] ?? 12_000)
+		let wasInlineTruncated = false
+
+		if (!persistedResult?.truncated && outputStr.length > inlineCharLimit) {
+			wasInlineTruncated = true
+			const headLen = Math.floor(inlineCharLimit / 3)
+			const tailLen = inlineCharLimit - headLen
+			const head = outputStr.slice(0, headLen)
+			const tail = outputStr.slice(-tailLen)
+			const artifactHint = `Artifact ID: ${artifactId}. Use read_command_output with artifact_id '${artifactId}' to search or read the full output.`
+			outputText = `${head}\n\n[... Truncated ${outputStr.length - inlineCharLimit} characters to preserve context window and cache. ${artifactHint} ...]\n\n${tail}`
 		}
+
+		const logLine = wasInlineTruncated
+			? `\nLogs: Artifact ID: ${artifactId} (Full output saved on disk; use read_command_output to search or read omitted lines).`
+			: ""
 
 		return [
 			false,
-			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}\nLogs: Artifact ID: ${artifactId} (Continuous execution log saved on disk. Use read_command_output if output was lost or truncated).\nOutput:\n${outputText}`,
+			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}${logLine}\nOutput:\n${outputText}`,
 		]
 	} else {
+		didReturnBackgroundStatus = true
+		if ((completed || exitDetails) && !hasEmittedBackgroundCompletion) {
+			setTimeout(() => checkAndNotifyBackgroundCompletion(), 0)
+		}
 		const artifactId = persistedResult?.artifactPath
 			? path.basename(persistedResult.artifactPath)
 			: (interceptor?.getArtifactId() ?? `cmd-${executionId}.txt`)

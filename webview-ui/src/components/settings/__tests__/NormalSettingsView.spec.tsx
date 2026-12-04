@@ -161,10 +161,10 @@ describe("NormalSettingsView", () => {
 		expect(mockOnSwitchToAdvanced).toHaveBeenCalled()
 	})
 
-	it("displays active status for checkpoints and smart context", () => {
+	it("displays active status for smart context and hides checkpoints", () => {
 		renderNormalSettings()
 
-		expect(screen.getByText("Automatic Git Checkpoints")).toBeInTheDocument()
+		expect(screen.queryByText("Automatic Git Checkpoints")).not.toBeInTheDocument()
 		expect(screen.getByText("Auto Context Condensing")).toBeInTheDocument()
 		expect(screen.getByText("Sound Notifications")).toBeInTheDocument()
 	})

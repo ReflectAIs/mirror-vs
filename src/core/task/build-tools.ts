@@ -99,11 +99,20 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 	const { CodeIndexManager } = await import("../../services/code-index/manager")
 	const codeIndexManager = CodeIndexManager.getInstance(provider.context, cwd)
 
+	// Check whether multi-tab / shared session context exists (avoid skipping in tests where mock provider omits helpers)
+	const hasStaticContextMethod = typeof (provider as any).buildStaticSessionContext === "function"
+	const staticSessionCtx = hasStaticContextMethod ? (provider as any).buildStaticSessionContext() : undefined
+	const mirrorStackLen = (provider as any).getMirrorStack?.()?.length ?? 0
+	const hasSessionContext = hasStaticContextMethod
+		? Boolean((staticSessionCtx && String(staticSessionCtx).trim().length > 0) || mirrorStackLen > 1)
+		: undefined
+
 	// Build settings object for tool filtering.
 	const filterSettings = {
 		todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
 		disabledTools,
 		modelInfo,
+		hasSessionContext,
 	}
 
 	// Check if the model supports images for read_file tool description.

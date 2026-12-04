@@ -24,6 +24,33 @@ import { MCP_TOOL_PREFIX, MCP_TOOL_SEPARATOR, parseMcpToolName, normalizeMcpTool
  */
 type NativeArgsFor<TName extends ToolName> = TName extends keyof NativeToolArgs ? NativeToolArgs[TName] : never
 
+const DEVICE_ACTION_FIELDS: Record<string, string[]> = {
+	screenshot: [],
+	click: ["x", "y", "button", "clicks"],
+	move: ["x", "y"],
+	drag: ["x", "y", "x2", "y2"],
+	type: ["text"],
+	hotkey: ["keys"],
+	scroll: ["dx", "dy", "x", "y"],
+	launch_app: ["app_name"],
+	open_url: ["url", "app_name"],
+	run_script: ["script", "language"],
+	wait: ["duration_ms"],
+}
+
+/** Strips unused default/empty parameters from device_action tool calls based on action. */
+function pickDeviceActionArgs(args: Record<string, unknown>): Record<string, unknown> {
+	const result: Record<string, unknown> = { action: args.action }
+	if (args.mode !== undefined) result.mode = args.mode
+	const allowed = DEVICE_ACTION_FIELDS[String(args.action)] ?? []
+	for (const key of allowed) {
+		if (args[key] !== undefined) {
+			result[key] = args[key]
+		}
+	}
+	return result
+}
+
 /**
  * Parser for native tool calls (OpenAI-style function calling).
  * Converts native tool call format to ToolUse format for compatibility
@@ -788,7 +815,7 @@ export class NativeToolCallParser {
 
 			case "device_action":
 				if (partialArgs.action !== undefined) {
-					nativeArgs = partialArgs as any
+					nativeArgs = pickDeviceActionArgs(partialArgs) as any
 				}
 				break
 
@@ -1333,7 +1360,7 @@ export class NativeToolCallParser {
 
 				case "device_action":
 					if (args.action !== undefined) {
-						nativeArgs = args as NativeArgsFor<TName>
+						nativeArgs = pickDeviceActionArgs(args) as NativeArgsFor<TName>
 					}
 					break
 

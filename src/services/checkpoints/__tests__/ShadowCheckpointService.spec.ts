@@ -33,6 +33,7 @@ const initWorkspaceRepo = async ({
 	// Initialize git repo.
 	const git = simpleGit(workspaceDir)
 	await git.init()
+	await git.addConfig("commit.gpgSign", "false")
 	await git.addConfig("user.name", userName)
 	await git.addConfig("user.email", userEmail)
 
@@ -388,6 +389,7 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				await fs.mkdir(workspaceDir, { recursive: true })
 				const mainGit = simpleGit(workspaceDir)
 				await mainGit.init()
+				await mainGit.addConfig("commit.gpgSign", "false")
 				await mainGit.addConfig("user.name", "Mirror VS")
 				await mainGit.addConfig("user.email", "support@mirror-vs.com")
 
@@ -396,6 +398,7 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				await fs.mkdir(nestedRepoPath, { recursive: true })
 				const nestedGit = simpleGit(nestedRepoPath)
 				await nestedGit.init()
+				await nestedGit.addConfig("commit.gpgSign", "false")
 				await nestedGit.addConfig("user.name", "Mirror VS")
 				await nestedGit.addConfig("user.email", "support@mirror-vs.com")
 
@@ -467,6 +470,7 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				await fs.mkdir(workspaceDir, { recursive: true })
 				const mainGit = simpleGit(workspaceDir)
 				await mainGit.init()
+				await mainGit.addConfig("commit.gpgSign", "false")
 				await mainGit.addConfig("user.name", "Mirror VS")
 				await mainGit.addConfig("user.email", "support@mirror-vs.com")
 
@@ -893,6 +897,7 @@ describe.each([[RepoPerTaskCheckpointService, "RepoPerTaskCheckpointService"]])(
 				await fs.mkdir(externalGitDir, { recursive: true })
 				const externalGit = simpleGit(externalGitDir)
 				await externalGit.init()
+				await externalGit.addConfig("commit.gpgSign", "false")
 				await externalGit.addConfig("user.name", "External User")
 				await externalGit.addConfig("user.email", "external@example.com")
 
@@ -983,6 +988,7 @@ describe("worktree path comparison", () => {
 			await fs.mkdir(workspaceDir, { recursive: true })
 			const mainGit = simpleGit(workspaceDir)
 			await mainGit.init()
+			await mainGit.addConfig("commit.gpgSign", "false")
 			await mainGit.addConfig("user.name", "Mirror VS")
 			await mainGit.addConfig("user.email", "support@mirror-vs.com")
 
@@ -1018,6 +1024,7 @@ describe("worktree path comparison", () => {
 			await fs.mkdir(workspaceDir, { recursive: true })
 			const mainGit = simpleGit(workspaceDir)
 			await mainGit.init()
+			await mainGit.addConfig("commit.gpgSign", "false")
 			await mainGit.addConfig("user.name", "Mirror VS")
 			await mainGit.addConfig("user.email", "support@mirror-vs.com")
 

@@ -1,16 +1,16 @@
 <p align="center">
-  <a href="https://marketplace.visualstudio.com/items?itemName=dipeshmajithia.mirror-vs"><img src="https://img.shields.io/badge/VS_Code_Marketplace-007ACC?style=flat&logo=visualstudiocode&logoColor=white" alt="VS Code Marketplace"></a>
+  <a href="https://marketplace.visualstudio.com/items?itemName=dipeshmajithia.mirror-vs"><img src="https://img.shields.io/badge/VS_Code_Marketplace-v1.1.1-007ACC?style=flat&logo=visualstudiocode&logoColor=white" alt="VS Code Marketplace"></a>
   <a href="https://open-vsx.org/extension/DipeshMajithia/mirror-vs"><img src="https://img.shields.io/badge/Open_VSX-9146FF?style=flat&logo=open-vsx&logoColor=white" alt="Open VSX"></a>
 </p>
 
 <h1 align="center">Mirror VS</h1>
 
 <p align="center">
-  <strong>Your AI pair programmer.</strong>
+  <strong>An autonomous coding agent for VS Code.</strong>
 </p>
 
 <p align="center">
-  Code, architect, debug, and ask questions naturally. Mirror VS adapts to how <em>you</em> work.
+  Read, edit, run commands, debug, and manage multi-tab tasks directly inside your editor using your own API keys or local models.
 </p>
 
 <details>
@@ -34,54 +34,49 @@
 - [Tiếng Việt](locales/vi/README.md)
 - [简体中文](locales/zh-CN/README.md)
 - [繁體中文](locales/zh-TW/README.md)
-- ...
-  </details>
+
+</details>
 
 ---
 
 ## What is Mirror VS?
 
-Mirror VS is your AI-powered development sidekick. Think of it as a brilliant collaborator who never sleeps — ready to write code, plan architectures, squish bugs, answer questions, or automate the boring stuff. All without leaving your editor.
+Mirror VS (v1.1.1) is a VS Code extension for agentic coding, codebase exploration, and command execution. You bring your own API keys or local models, choose how much autonomy to grant, and review changes before or after they land in your workspace.
 
-Whether you're spinning up a new project, refactoring a gnarly codebase, or trying to understand why that test won't pass, Mirror VS has your back.
-
-> 📖 Full documentation at **[reflectai.in](https://www.reflectai.in/)**
+> 📖 Documentation: **[reflectai.in](https://www.reflectai.in/)**
 
 ---
 
-## What can it do?
+## Core capabilities
 
-- **Write code** from plain English descriptions and specs
-- **Architect systems** — plan migrations, design APIs, document decisions
-- **Refactor and debug** existing code with surgical precision
-- **Answer questions** about your codebase instantly
-- **Automate repetitive tasks** so you can focus on what matters
-- **Connect to MCP servers** for extended superpowers
-- **Index your codebase** for context-aware file suggestions and semantic search
-- **Manage tasks** with structured todo lists, checkpoints, and subtask delegation
-- **Persistent SSH Sessions** — connect to remote servers securely and execute multiple tasks over a single connection without rate-limiting blocks
+- **Multi-tab task sessions** — Run and switch between multiple tasks in tabs, queue follow-up messages while a task is working, or steer an active run mid-flight
+- **File editing & review** — Inspect diffs, review modified files from the file-changes panel, and revert messages (with workspace rollback via checkpoints)
+- **Terminal integration** — Run shell commands with output truncation, background command tracking, and inline error explanations
+- **Git worktrees & rules** — Work in isolated git worktrees and apply project-level instructions via `AGENTS.md` and `.mirrorignore`
+- **Codebase indexing** — Optional semantic indexing for context-aware file retrieval using your configured embedding provider
+- **MCP server support** — Connect local (Stdio) or remote (SSE) Model Context Protocol servers
+- **Persistent SSH sessions** — Reuse a single remote SSH connection across multiple commands
+- **Context management** — Automatic and manual context condensation, with optional routing to a cheaper/faster model for compression
+- **Local image generation** — Optional ComfyUI workflow integration for generating and previewing assets
 
 ---
 
-## Modes for every moment
+## Built-in modes
 
-Mirror VS adjusts its behavior to match what you need:
+Mirror VS includes built-in modes tailored to different workflows, and each mode remembers its own provider/model profile:
 
-| Mode                  | What it's for                                              |
-| --------------------- | ---------------------------------------------------------- |
-| **💻 Code**           | Day-to-day coding, edits, file operations                  |
-| **🏗️ Architect**      | Systems design, specs, migrations, planning                |
-| **❓ Ask**            | Quick answers, explanations, documentation                 |
-| **🪲 Debug**          | Tracing issues, adding logs, finding root causes           |
-| **🪃 Orchestrator**   | Complex multi-step workflows with subtask delegation       |
-| **🌐 Browser Tester** | Web UI testing and browser automation                      |
-| **🔧 Issue Fixer**    | Fix bugs and implement features from GitHub issues         |
-| **🛠️ PR Fixer**       | Address PR feedback, resolve conflicts                     |
-| **✨ Custom Modes**   | Build your own — tailor Mirror VS to your team or workflow |
-
-Each mode remembers its own model selection, so you can assign different models per mode (e.g., Gemini for architecting, Claude for coding) — and Mirror VS switches automatically when you change modes.
-
-> 🔗 [Full guide to using modes](apps/docs/docs/basic-usage/using-modes.md)
+| Mode                                              | Purpose                                                          |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| **💻 Code**                                       | Reading, writing, and editing files, running commands            |
+| **🏗️ Architect**                                  | Planning, specs, system design, and technical documentation      |
+| **❓ Ask**                                        | Questions, explanations, and read-only codebase Q&A              |
+| **🪲 Debug**                                      | Investigating bugs, tracing logs, and diagnosing root causes     |
+| **🪃 Orchestrator**                               | Breaking larger tasks into delegated subtasks across modes       |
+| **🌐 Browser Tester**                             | Interactive browser testing and UI verification                  |
+| **⚡ Free**                                       | Lightweight general-purpose mode using free-tier router defaults |
+| **🖥️ Control Device (Live · Experimental)**       | Interactive desktop/device control with live visual feedback     |
+| **🕵️ Control Device (Background · Experimental)** | Experimental background device automation                        |
+| **✨ Custom Modes**                               | User-defined modes via `.mirrormodes` or extension settings      |
 
 ---
 
@@ -89,33 +84,22 @@ Each mode remembers its own model selection, so you can assign different models 
 
 ### 1. Install
 
-[Install from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=dipeshmajithia.mirror-vs) or [Open VSX](https://open-vsx.org/extension/DipeshMajithia/mirror-vs).
+Install from the [VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=dipeshmajithia.mirror-vs) or [Open VSX](https://open-vsx.org/extension/DipeshMajithia/mirror-vs).
 
 ### 2. Connect an AI provider
 
-Mirror VS supports multiple providers. On first launch, the **onboarding wizard** will guide you through choosing and configuring one:
+On first launch, the onboarding flow walks you through configuring a provider. Mirror VS supports:
 
-| Provider                          | Recommended for                                    | Models                    |
-| --------------------------------- | -------------------------------------------------- | ------------------------- |
-| **OpenRouter**                    | Best for flexibility — single API key, many models | Claude, Gemini, GPT, more |
-| **Anthropic**                     | Direct access to Claude models                     | Claude Sonnet 4.5, Opus   |
-| **OpenAI**                        | GPT-4o, o3, and embedding models                   | GPT-4o, o3-mini           |
-| **Google**                        | Gemini models                                      | Gemini 2.5 Flash, Pro     |
-| **AWS Bedrock**                   | Enterprise, through your AWS account               | Claude, Llama, Mistral    |
-| **Ollama**                        | Local, offline models                              | Llama, Qwen, DeepSeek     |
-| **LM Studio / OpenAI Compatible** | Any local or self-hosted API                       | Varies                    |
+- **Cloud APIs**: OpenRouter, Anthropic, OpenAI, Google Gemini, AWS Bedrock, DeepSeek, Groq, Mistral, Cohere, Together, Fireworks, Perplexity, xAI, and more
+- **Local / Self-hosted**: Ollama, LM Studio, and any OpenAI-compatible endpoint
 
-You can also configure **multiple provider profiles** and switch between them — useful for separating work and personal API keys or assigning different models to different modes.
-
-> 🔗 [Full provider setup guide](apps/docs/docs/getting-started/connecting-api-provider.md)
+You can save multiple provider profiles and assign different models per mode or dedicate a lightweight model to context compression.
 
 ### 3. Start a task
 
-Open the command palette (`Cmd+Shift+P`) and run **Mirror VS: Start New Task**, or click the chat icon in the activity bar. Tell Mirror what you need — in your own words. That's it.
+Open Mirror VS from the activity bar or run **Mirror VS: Start New Task** from the Command Palette (`Cmd+Shift+P` / `Ctrl+Shift+P`).
 
-### 4. Try slash commands
-
-Speed up common workflows with slash commands:
+### 4. Slash commands
 
 - `/code` — Switch to Code mode
 - `/architect` — Switch to Architect mode
@@ -128,12 +112,7 @@ Speed up common workflows with slash commands:
 
 ## Custom modes
 
-One of Mirror VS's most powerful features is the ability to create **custom modes** — specialized personas with their own instructions, tool access, and model preferences.
-
-### How to create a custom mode
-
-1. Create a `.mirrormodes` file in your project root (team-wide) or use **Mirror VS > Custom Modes** in settings (personal)
-2. Define your mode with a slug, name, role definition, and tool configuration:
+Define project-specific or personal modes using `.mirrormodes` in your workspace root or in **Mirror VS > Custom Modes**:
 
 ```json
 {
@@ -141,45 +120,18 @@ One of Mirror VS's most powerful features is the ability to create **custom mode
 		{
 			"slug": "reviewer",
 			"name": "Code Reviewer",
-			"roleDefinition": "You are a meticulous code reviewer. Focus on security, performance, and readability.",
+			"roleDefinition": "You are a code reviewer. Focus on correctness, security, and maintainability.",
 			"groups": ["read", ["edit", { "fileRegex": "*.ts", "description": "TypeScript files only" }]]
 		}
 	]
 }
 ```
 
-Your custom mode will appear in the mode selector dropdown alongside built-in modes.
-
-> 🔗 [Full custom modes guide](apps/docs/docs/features/custom-modes.mdx)
-
 ---
 
 ## MCP Server integration
 
-Mirror VS supports the **Model Context Protocol (MCP)** — an open standard for connecting AI assistants with external tools and data sources.
-
-### Popular MCP servers to try
-
-| Server                  | What it does                                               |
-| ----------------------- | ---------------------------------------------------------- |
-| **Filesystem**          | Read, write, and manage files with granular access control |
-| **GitHub**              | Manage repos, PRs, issues, and code reviews                |
-| **PostgreSQL / SQLite** | Query databases, inspect schemas, run migrations           |
-| **Puppeteer**           | Browser automation — screenshots, scraping, testing        |
-| **Brave Search**        | Web search through Brave's API                             |
-| **Docker**              | Manage containers, images, and compose stacks              |
-| **Memory**              | Persistent knowledge graph across sessions                 |
-
-### How to add an MCP server
-
-1. Open Mirror VS settings (`Cmd+,`)
-2. Navigate to the **MCP Servers** section
-3. Click **Add Server** and choose the transport type:
-    - **Stdio**: For local servers (Node.js, Python, Go binaries)
-    - **SSE**: For remote HTTP servers
-4. Configure the command, arguments, and environment variables
-
-Example — adding a filesystem server:
+Configure external tools via **Settings > MCP Servers** using either **Stdio** (local) or **SSE** (remote) transports:
 
 ```json
 {
@@ -194,34 +146,13 @@ Example — adding a filesystem server:
 }
 ```
 
-> 🔗 [MCP server setup docs](apps/docs/docs/features/mcp/overview.md) | [Official MCP specification](https://modelcontextprotocol.io)
+> 🔗 [Official MCP specification](https://modelcontextprotocol.io)
 
 ---
 
 ## Code indexing & semantic search
 
-Mirror VS can index your codebase for fast, context-aware file retrieval. When enabled, it:
-
-- Builds embeddings for your project files
-- Finds relevant files based on natural language queries
-- Surfaces context automatically as you work
-
-Configure it in **Settings > Code Indexing**. Supports OpenAI, Gemini, Ollama, Mistral, AWS Bedrock, OpenRouter, Vercel, and more.
-
----
-
-## Key features at a glance
-
-| Feature                  | Description                                            |
-| ------------------------ | ------------------------------------------------------ |
-| **Multi-provider**       | Switch between 10+ AI providers without changing tools |
-| **Terminal integration** | Fix, explain, and debug terminal commands inline       |
-| **Code actions**         | Right-click to explain, improve, or fix selected code  |
-| **Checkpoints**          | Save and compare snapshots of your codebase            |
-| **Task sharing**         | Export and share sessions with your team               |
-| **i18n**                 | Available in 18+ languages                             |
-| **Agent Rules**          | Per-project AI behavior rules via `AGENTS.md`          |
-| **Slash commands**       | Quick mode switching and task management               |
+When enabled in **Settings > Code Indexing**, Mirror VS builds embeddings for your workspace files to support semantic search. Supports OpenAI, Gemini, Ollama, Mistral, AWS Bedrock, OpenRouter, and compatible providers.
 
 ---
 

@@ -673,5 +673,57 @@ describe("ToolRepetitionDetector", () => {
 				expect(res.askUser).toBeUndefined()
 			}
 		})
+
+		it("should detect spatial proximity GUI loops on jittered device_action clicks within +/-15px", () => {
+			const detector = new ToolRepetitionDetector(3)
+
+			const clicks = [
+				{ x: 400, y: 300 },
+				{ x: 406, y: 295 },
+				{ x: 394, y: 308 },
+			]
+			for (const c of clicks) {
+				const res = detector.check({
+					type: "tool_use",
+					name: "device_action" as ToolName,
+					params: {},
+					nativeArgs: { action: "click", x: c.x, y: c.y },
+					partial: false,
+				})
+				expect(res.allowExecution).toBe(true)
+			}
+
+			// 4th jittered click hits limit=3 spatial loop guard
+			const blocked = detector.check({
+				type: "tool_use",
+				name: "device_action" as ToolName,
+				params: {},
+				nativeArgs: { action: "click", x: 402, y: 301 },
+				partial: false,
+			})
+			expect(blocked.allowExecution).toBe(false)
+			expect(blocked.askUser?.messageDetail).toContain("spatial GUI loop")
+		})
+
+		it("should allow distant device_action clicks (>15px apart)", () => {
+			const detector = new ToolRepetitionDetector(3)
+			const coords = [
+				{ x: 100, y: 100 },
+				{ x: 250, y: 100 },
+				{ x: 250, y: 350 },
+				{ x: 500, y: 400 },
+				{ x: 750, y: 200 },
+			]
+			for (const c of coords) {
+				const res = detector.check({
+					type: "tool_use",
+					name: "device_action" as ToolName,
+					params: {},
+					nativeArgs: { action: "click", x: c.x, y: c.y },
+					partial: false,
+				})
+				expect(res.allowExecution).toBe(true)
+			}
+		})
 	})
 })

@@ -1,6 +1,6 @@
 import { memo, useState, useCallback, useEffect } from "react"
 import { useTranslation } from "react-i18next"
-import { ChevronUp, ChevronDown, RotateCcw, Edit, Sparkles } from "lucide-react"
+import { ChevronUp, ChevronDown, RotateCcw, Edit } from "lucide-react"
 
 import type { MirrorMessage } from "@mirror-vs/types"
 import type { Mode } from "@shared/modes"
@@ -75,30 +75,25 @@ const TaskHeader = ({ task, buttonsDisabled }: TaskHeaderProps) => {
 	const displayImages = task.images
 
 	return (
-		<div className="group pt-1 pb-1.5 px-3 shrink-0 z-10 sticky top-0" data-ts={task.ts}>
+		<div
+			className="group px-3 py-1.5 border-b border-white/[0.06] bg-vscode-sideBar-background/85 backdrop-blur-md shrink-0 z-10 sticky top-0"
+			data-ts={task.ts}>
 			<div
-				className={cn(
-					"px-3 py-2 rounded-lg transition-all duration-200",
-					"border border-white/5 bg-[rgba(24,24,32,0.75)] backdrop-blur-md shadow-sm",
-					"hover:border-white/10 hover:bg-[rgba(28,28,38,0.85)]",
-					"text-vscode-foreground relative cursor-pointer select-none",
-				)}
+				className="text-vscode-foreground relative cursor-pointer select-none"
 				onClick={() => {
 					if (!isEditing) {
 						setIsTaskExpanded(!isTaskExpanded)
 					}
 				}}>
-				<div className="flex justify-between items-center w-full">
-					<div className="flex items-center gap-2 min-w-0 flex-1 mr-2">
-						<div className="w-5 h-5 rounded-full flex items-center justify-center bg-gradient-to-br from-mirror-brand-from/20 to-mirror-brand-to/20 border border-mirror-brand-via/30 shrink-0">
-							<Sparkles className="w-3 h-3 text-mirror-brand-via" />
-						</div>
-						<span className="font-semibold text-xs tracking-tight text-vscode-foreground shrink-0">
-							Goal:
-						</span>
-						{!isEditing && !isTaskExpanded && (
-							<span className="text-xs text-vscode-descriptionForeground font-normal truncate">
+				<div className="flex justify-between items-center w-full gap-2">
+					<div className="flex items-center gap-2 min-w-0 flex-1">
+						{!isEditing && !isTaskExpanded ? (
+							<span className="text-[12.5px] text-vscode-foreground/90 font-medium truncate">
 								{displayText}
+							</span>
+						) : (
+							<span className="text-[12px] text-vscode-descriptionForeground font-medium">
+								Task Prompt
 							</span>
 						)}
 					</div>
@@ -142,7 +137,9 @@ const TaskHeader = ({ task, buttonsDisabled }: TaskHeaderProps) => {
 				</div>
 
 				{isEditing ? (
-					<div className="flex flex-col gap-2 mt-2 pt-2 border-t border-white/5" onClick={(e) => e.stopPropagation()}>
+					<div
+						className="flex flex-col gap-2 mt-2 pt-2 border-t border-white/5"
+						onClick={(e) => e.stopPropagation()}>
 						<ChatTextArea
 							inputValue={editedContent}
 							setInputValue={setEditedContent}
@@ -181,4 +178,3 @@ const TaskHeader = ({ task, buttonsDisabled }: TaskHeaderProps) => {
 }
 
 export default memo(TaskHeader)
-

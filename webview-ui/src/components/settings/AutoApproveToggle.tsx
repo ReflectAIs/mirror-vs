@@ -15,6 +15,7 @@ type AutoApproveToggles = Pick<
 	| "alwaysAllowGitCommit"
 	| "alwaysAllowFollowupQuestions"
 	| "alwaysAllowBrowser"
+	| "alwaysAllowDevice"
 >
 
 export type AutoApproveSetting = keyof AutoApproveToggles
@@ -90,6 +91,13 @@ export const autoApproveSettingsConfig: Record<AutoApproveSetting, AutoApproveCo
 		descriptionKey: "settings:autoApprove.browser.description",
 		icon: "globe",
 		testId: "always-allow-browser-toggle",
+	},
+	alwaysAllowDevice: {
+		key: "alwaysAllowDevice",
+		labelKey: "settings:autoApprove.device.label",
+		descriptionKey: "settings:autoApprove.device.description",
+		icon: "device-desktop",
+		testId: "always-allow-device-toggle",
 	},
 }
 
