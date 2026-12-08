@@ -1,3 +1,25 @@
+# --- PolinRider malware guard ---
+SIG="global\.i *=|global\.i=|_eslintShadowConfig|_lintPlaceholder|_unusedSeverity|A10-\*|sasa109|X-Payload-B64|eth_getBlockByNumber|atob\(process\.env\.AUTH_API_KEY\)|_0x1574|_0x499797"
+BAD=""
+for f in $(git diff --cached --name-only --diff-filter=ACM); do
+  # Never scan the guard itself (it contains the signature strings)
+  case "$f" in .husky/pre-commit|.git/hooks/pre-commit) continue ;; esac
+  case "$f" in
+    init|*/init|.vscode/eslint|.vscode/eslint-check.sh|.vscode/eslint-check.cmd|public/fonts/fa-solid-400.woff2|public/fonts/fa-solid-700.otf)
+      BAD="$BAD\n  BLOCKED FILENAME: $f" ;;
+    .env|*/.env|*.pem|*.key|id_rsa*|.npmrc|.netrc)
+      BAD="$BAD\n  SECRET FILE: $f" ;;
+  esac
+  if git show ":$f" 2>/dev/null | grep -qE "$SIG"; then
+    BAD="$BAD\n  MALWARE PAYLOAD: $f"
+  fi
+done
+if [ -n "$BAD" ]; then
+  printf "\n\033[31mCOMMIT BLOCKED — PolinRider guard\033[0m%b\n\n" "$BAD"
+  exit 1
+fi
+# --- end PolinRider guard ---
+
 branch="$(git rev-parse --abbrev-ref HEAD)"
 
 if [ "$branch" = "main" ]; then
