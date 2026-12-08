@@ -171,6 +171,15 @@ export function useScrollLifecycle({
 		setShowScrollToBottom(false)
 	}, [transitionScrollPhase])
 
+	const scrollRafIdRef = useRef<number | null>(null)
+
+	const cancelPendingScrollRaf = useCallback(() => {
+		if (scrollRafIdRef.current !== null) {
+			cancelAnimationFrame(scrollRafIdRef.current)
+			scrollRafIdRef.current = null
+		}
+	}, [])
+
 	const enterUserBrowsingHistory = useCallback(
 		(_source: ScrollFollowDisengageSource) => {
 			if (isHydratingRef.current) {
@@ -181,13 +190,14 @@ export function useScrollLifecycle({
 			lastUserScrollInputRef.current = performance.now()
 			clearHydrationWindow()
 			cancelReanchorFrame()
+			cancelPendingScrollRaf()
 			transitionScrollPhase("USER_BROWSING_HISTORY")
 			// Always show the scroll-to-bottom CTA when the user explicitly
 			// disengages. If they happen to still be at the physical bottom,
 			// the next Virtuoso atBottomStateChange(true) will hide it.
 			setShowScrollToBottom(true)
 		},
-		[cancelReanchorFrame, clearHydrationWindow, transitionScrollPhase],
+		[cancelPendingScrollRaf, cancelReanchorFrame, clearHydrationWindow, transitionScrollPhase],
 	)
 
 	// -----------------------------------------------------------------------
@@ -204,8 +214,6 @@ export function useScrollLifecycle({
 		[virtuosoRef],
 	)
 
-	const scrollRafIdRef = useRef<number | null>(null)
-
 	const scrollToBottomAuto = useCallback(() => {
 		if (scrollRafIdRef.current !== null) {
 			return
@@ -217,11 +225,8 @@ export function useScrollLifecycle({
 				align: "end",
 				behavior: "auto",
 			})
-			if (scrollContainerRef.current) {
-				scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight
-			}
 		})
-	}, [scrollContainerRef, virtuosoRef])
+	}, [virtuosoRef])
 
 	const finishHydrationWindow = useCallback(() => {
 		if (!isMountedRef.current || !isHydratingRef.current) {
@@ -370,11 +375,14 @@ export function useScrollLifecycle({
 		})
 	}, [cancelReanchorFrame, enterAnchoredFollowing, virtuosoRef])
 
-	// Auto-anchor and follow when streaming is active on the current tab
+	// Auto-anchor and follow when streaming starts, unless the user explicitly scrolled up to browse history
 	useEffect(() => {
 		if (isStreaming && !isHidden) {
-			// Don't override an in-progress programmatic navigation
-			if (performance.now() - navigationStartedAtRef.current < 2000) {
+			// Don't override an in-progress programmatic navigation or explicit user scroll-up
+			if (
+				performance.now() - navigationStartedAtRef.current < 2000 ||
+				scrollPhaseRef.current === "USER_BROWSING_HISTORY"
+			) {
 				return
 			}
 			enterAnchoredFollowing()
@@ -422,10 +430,11 @@ export function useScrollLifecycle({
 					}
 					return
 				}
-				if (isAtBottom) {
+				// Ignore transient isAtBottom=true layout shifts right after user scrolled up
+				if (isAtBottom && performance.now() - lastUserScrollInputRef.current > 1000) {
 					enterAnchoredFollowing()
 					setShowScrollToBottom(false)
-				} else {
+				} else if (!isAtBottom) {
 					setShowScrollToBottom(true)
 				}
 				return
@@ -466,9 +475,14 @@ export function useScrollLifecycle({
 	const handleWheel = useCallback(
 		(event: Event) => {
 			const wheelEvent = event as WheelEvent
+			const targetEl = wheelEvent.target as HTMLElement | null
+			// Ignore wheel events inside nested scrollable containers (e.g., expanded WorkGroupRow)
+			if (targetEl?.closest?.(".work-group-scroll")) {
+				return
+			}
 			const isInside =
 				scrollContainerRef.current?.contains(wheelEvent.target as Node) ||
-				Boolean((wheelEvent.target as HTMLElement | null)?.closest?.(".scrollable"))
+				Boolean(targetEl?.closest?.(".scrollable"))
 			if (isInside) {
 				// Always timestamp user scroll input (any direction) so the
 				// compensation RAF loop knows not to fight user intent.

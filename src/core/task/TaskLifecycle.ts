@@ -280,6 +280,10 @@ export class TaskLifecycle {
 			await this.task.overwriteMirrorMessages(modifiedMirrorMessages)
 			this.task.mirrorMessages = await this.task.mirrorMessagesManager.getSavedMirrorMessages()
 
+			// Sync loaded messages to the webview before ask() runs its incremental
+			// messageUpdated fast-path, which assumes the webview already has them.
+			await this.task.providerRef.deref()?.postStateToWebviewWithoutTaskHistory()
+
 			// Now present the mirror messages to the user and ask if they want to
 			// resume (NOTE: we ran into a bug before where the
 			// apiConversationHistory wouldn't be initialized when opening a old

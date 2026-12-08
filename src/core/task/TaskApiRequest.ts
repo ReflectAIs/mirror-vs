@@ -994,7 +994,7 @@ export class TaskApiRequest {
 				// CRITICAL: Check if task was aborted during the backoff countdown
 				// This prevents infinite loops when users cancel during auto-retry
 				// Without this check, the recursive call below would continue even after abort
-				if (this.task.abort) {
+				if (this.task.abort || this.task.abandoned) {
 					throw new Error(
 						`[Task#attemptApiRequest] task ${this.task.taskId}.${this.task.instanceId} aborted during retry`,
 					)
@@ -1103,10 +1103,9 @@ export class TaskApiRequest {
 
 			headerText = headerText ? `${headerText}\n` : ""
 
-			// Show countdown timer with exponential backoff
+			// Show countdown timer with exponential backoff (interruptible every 100ms on abort)
 			for (let i = finalDelay; i > 0; i--) {
-				// Check abort flag during countdown to allow early exit
-				if (this.task.abort) {
+				if (this.task.abort || this.task.abandoned) {
 					throw new Error(`[Task#${this.task.taskId}] Aborted during retry countdown`)
 				}
 
@@ -1116,7 +1115,12 @@ export class TaskApiRequest {
 					undefined,
 					true,
 				)
-				await delay(1000)
+				for (let step = 0; step < 10; step++) {
+					if (this.task.abort || this.task.abandoned) {
+						throw new Error(`[Task#${this.task.taskId}] Aborted during retry countdown`)
+					}
+					await delay(100)
+				}
 			}
 
 			await this.task.say("api_req_retry_delayed", headerText, undefined, false)

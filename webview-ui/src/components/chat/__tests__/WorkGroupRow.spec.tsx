@@ -30,13 +30,13 @@ describe("WorkGroupRow & groupWorkMessages", () => {
 		expect(grouped[2].say).toBe("text")
 	})
 
-	it("folds brief intermediate narration into the work_group while keeping substantive updates visible", () => {
+	it("keeps <work_note> inside work_group while keeping normal text visible outside and starting a new work_group below", () => {
 		const messages: MirrorMessage[] = [
 			{ type: "say", say: "user_feedback", ts: 1000, text: "debug issue" },
 			{ type: "say", say: "reasoning", ts: 2000, text: "thinking" },
-			{ type: "say", say: "text", ts: 3000, text: "Let me read the output file." },
+			{ type: "say", say: "text", ts: 3000, text: "<work_note>Let me read the output file.</work_note>" },
 			{ type: "ask", ask: "command", ts: 6000, text: "cat out.log", isAnswered: true },
-			{ type: "say", say: "text", ts: 9000, text: "## Root Cause\nFound the bug in `_callOpenRouter`." },
+			{ type: "say", say: "text", ts: 9000, text: "Found the root cause in `_callOpenRouter`." },
 			{ type: "ask", ask: "command", ts: 10000, text: "pnpm test", isAnswered: true },
 			{ type: "say", say: "text", ts: 15000, text: "All tests pass!" },
 		]
@@ -167,7 +167,7 @@ describe("WorkGroupRow & groupWorkMessages", () => {
 		expect((grouped[1] as any).workGroupItems).toHaveLength(3)
 	})
 
-	it("keeps updateTodoList visible outside work_group", () => {
+	it("shows updateTodoList as an inline steps pill inside WorkGroupRow and expands the checklist on click", () => {
 		const messages: MirrorMessage[] = [
 			{ type: "say", say: "user_feedback", ts: 1000, text: "fix it" },
 			{
@@ -176,7 +176,11 @@ describe("WorkGroupRow & groupWorkMessages", () => {
 				ts: 2000,
 				text: JSON.stringify({
 					tool: "updateTodoList",
-					todos: [{ id: "1", content: "Inspect code", status: "in_progress" }],
+					todos: [
+						{ id: "1", content: "Inspect code", status: "completed" },
+						{ id: "2", content: "Apply fix", status: "completed" },
+						{ id: "3", content: "Run tests", status: "in_progress" },
+					],
 				}),
 				isAnswered: true,
 			},
@@ -184,16 +188,33 @@ describe("WorkGroupRow & groupWorkMessages", () => {
 		]
 
 		const grouped = groupWorkMessages(messages)
-		expect(grouped).toHaveLength(3)
+		expect(grouped).toHaveLength(2)
 		expect(grouped[0].say).toBe("user_feedback")
-		expect(grouped[1].ask).toBe("tool")
-		expect((grouped[2] as any).say).toBe("work_group")
+		expect((grouped[1] as any).say).toBe("work_group")
+
+		render(
+			<WorkGroupRow
+				items={(grouped[1] as any).workGroupItems}
+				durationMs={2000}
+				renderItem={(item) => <div>{item.ask}</div>}
+			/>,
+		)
+
+		const pill = screen.getByTestId("work-group-steps-pill")
+		expect(pill).toHaveTextContent("2/3 steps")
+		expect(screen.queryByTestId("work-group-steps-list")).toBeNull()
+
+		fireEvent.click(pill)
+		const list = screen.getByTestId("work-group-steps-list")
+		expect(list).toHaveTextContent("Inspect code")
+		expect(list).toHaveTextContent("Apply fix")
+		expect(list).toHaveTextContent("Run tests")
 	})
 
 	it("does not render in-progress api_req_started items inside expanded WorkGroupRow", () => {
 		const items: MirrorMessage[] = [
-			{ type: "ask", ask: "command", ts: 1000, text: "npm test", isAnswered: true },
-			{ type: "say", say: "api_req_started", ts: 2000, text: "{}" },
+			{ type: "ask", ask: "command", ts: 100_000, text: "npm test", isAnswered: true },
+			{ type: "say", say: "api_req_started", ts: 101_000, text: "{}" },
 		]
 
 		render(
@@ -209,5 +230,80 @@ describe("WorkGroupRow & groupWorkMessages", () => {
 		const rendered = screen.getAllByTestId("work-item")
 		expect(rendered).toHaveLength(1)
 		expect(rendered[0]).toHaveTextContent("command")
+	})
+
+	it("preserves expanded state across unmount/remount during streaming", () => {
+		const items: MirrorMessage[] = [
+			{ type: "ask", ask: "command", ts: 200_000, text: "npm test", isAnswered: true },
+		]
+		const { unmount } = render(
+			<WorkGroupRow
+				items={items}
+				durationMs={1000}
+				isWorking={true}
+				renderItem={(item) => <div data-testid="persisted-item">{item.ask}</div>}
+			/>,
+		)
+
+		fireEvent.click(screen.getByRole("button"))
+		expect(screen.getByTestId("persisted-item")).toBeInTheDocument()
+		unmount()
+
+		render(
+			<WorkGroupRow
+				items={items}
+				durationMs={2000}
+				isWorking={true}
+				renderItem={(item) => <div data-testid="persisted-item">{item.ask}</div>}
+			/>,
+		)
+		expect(screen.getByTestId("persisted-item")).toBeInTheDocument()
+	})
+
+	it("keeps errored api_req_started and active retry errors outside work_group when new errors arrive", () => {
+		const messages: MirrorMessage[] = [
+			{ type: "say", say: "user_feedback", ts: 1000, text: "Run task" },
+			{
+				type: "say",
+				say: "api_req_started",
+				ts: 2000,
+				text: JSON.stringify({ apiRequestFailedMessage: "400 Provider error" }),
+			},
+			{
+				type: "say",
+				say: "api_req_retry_delayed",
+				ts: 3000,
+				text: "400\nProvider error\n<retry_timer>16</retry_timer>",
+				partial: true,
+			},
+			{
+				type: "say",
+				say: "api_req_started",
+				ts: 4000,
+				text: JSON.stringify({ streamingFailedMessage: "400 Provider error" }),
+			},
+		]
+
+		const grouped = groupWorkMessages(messages)
+		expect(grouped.some((m: any) => m.say === "work_group")).toBe(false)
+		expect(grouped).toHaveLength(4)
+	})
+
+	it("shows active api_req_started inside work_group immediately and includes reasoning duration in workGroupDurationMs", () => {
+		const activeOnly: MirrorMessage[] = [
+			{ type: "say", say: "user_feedback", ts: 1000, text: "Hello" },
+			{ type: "say", say: "api_req_started", ts: 2000, text: JSON.stringify({ request: "..." }) },
+		]
+		const activeGrouped = groupWorkMessages(activeOnly)
+		expect((activeGrouped[1] as any).say).toBe("work_group")
+
+		const withReasoningDuration: MirrorMessage[] = [
+			{ type: "say", say: "user_feedback", ts: 1000, text: "Hello" },
+			{ type: "say", say: "api_req_started", ts: 2000, text: JSON.stringify({ cost: 0.01 }) },
+			{ type: "say", say: "reasoning", ts: 2500, text: "Thinking...", duration: 15_000 } as any,
+		]
+		const finishedGrouped = groupWorkMessages(withReasoningDuration)
+		expect((finishedGrouped[1] as any).say).toBe("work_group")
+		expect((finishedGrouped[1] as any).workGroupDurationMs).toBe(15_500)
 	})
 })

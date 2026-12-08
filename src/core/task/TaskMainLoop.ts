@@ -1467,6 +1467,20 @@ export class TaskMainLoop {
 
 					await pWaitFor(() => this.task.userMessageContentReady)
 
+					// Adaptive recovery after stream truncation: if the provider stream was aborted mid-response
+					// by degeneration detection, guide the model to switch strategy (e.g., apply_diff or smaller
+					// chunked writes) instead of repeating the same large tool call verbatim.
+					if (
+						assistantMessage.includes(
+							"[Generation stopped: Repetitive token loop detected from provider stream.]",
+						)
+					) {
+						this.task.userMessageContent.push({
+							type: "text",
+							text: "<recovery_guidance>\nYour previous response was truncated mid-stream due to a repetitive token pattern. Do NOT repeat the identical full-file `write_to_file` or large tool call. Switch strategy immediately: use `apply_diff` for targeted edits, split large writes into smaller chunks, or inspect/verify the existing file first.\n</recovery_guidance>",
+						})
+					}
+
 					// If the model did not tool use, then we need to tell it to
 					// either use a tool or attempt_completion.
 					const didToolUse = this.task.assistantMessageContent.some(

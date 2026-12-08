@@ -41,9 +41,6 @@ export class ToolRepetitionDetector {
 		this.consecutiveIdenticalToolCallLimit = limit
 	}
 
-	private previousBaseCommand: string | null = null
-	private consecutiveBaseCommandCount: number = 0
-
 	private recentToolCalls: string[] = []
 	private lastDevicePointerAction: { action: string; x: number; y: number; count: number } | null = null
 
@@ -79,30 +76,11 @@ export class ToolRepetitionDetector {
 		}
 
 		let isPollingOrWaitCommand = false
-
-		// Also check repeated CLI command execution (e.g., repeating firebase/npm/docker commands)
 		if (currentToolCallBlock.name === "execute_command") {
 			const rawCommand =
 				(currentToolCallBlock.params as any)?.command || (currentToolCallBlock.nativeArgs as any)?.command || ""
 			const baseCommand = typeof rawCommand === "string" ? rawCommand.trim().split(/\s+/)[0]?.toLowerCase() : ""
-
 			isPollingOrWaitCommand = baseCommand ? POLLING_AND_WAIT_COMMANDS.has(baseCommand) : false
-
-			// Ignore benign polling, waiting, or status output utilities
-			if (baseCommand && !isPollingOrWaitCommand) {
-				if (baseCommand === this.previousBaseCommand) {
-					this.consecutiveBaseCommandCount++
-				} else {
-					this.consecutiveBaseCommandCount = 0
-					this.previousBaseCommand = baseCommand
-				}
-			} else {
-				this.consecutiveBaseCommandCount = 0
-				this.previousBaseCommand = null
-			}
-		} else {
-			this.consecutiveBaseCommandCount = 0
-			this.previousBaseCommand = null
 		}
 
 		// Check if limit is reached (0 means unlimited)
@@ -113,10 +91,6 @@ export class ToolRepetitionDetector {
 
 		const reachedIdenticalLimit =
 			effectiveIdenticalLimit > 0 && this.consecutiveIdenticalToolCallCount >= effectiveIdenticalLimit
-
-		const reachedCliLoopLimit =
-			this.consecutiveIdenticalToolCallLimit > 0 &&
-			this.consecutiveBaseCommandCount >= Math.max(this.consecutiveIdenticalToolCallLimit + 2, 5)
 
 		// Check for repeating cyclic tool loops across periods of 2 to 8 steps
 		// (e.g. 5-step cycle: A -> B -> C -> D -> E -> A -> B -> C -> D -> E)
@@ -192,26 +166,20 @@ export class ToolRepetitionDetector {
 			this.lastDevicePointerAction = null
 		}
 
-		if (reachedIdenticalLimit || reachedCliLoopLimit || reachedCycle || reachedSpatialGuiLoop) {
-			const stuckCommand = this.previousBaseCommand || "command"
-
+		if (reachedIdenticalLimit || reachedCycle || reachedSpatialGuiLoop) {
 			// Reset counters to allow recovery if user guides the AI past this point
 			this.consecutiveIdenticalToolCallCount = 0
 			this.previousToolCallJson = null
-			this.consecutiveBaseCommandCount = 0
-			this.previousBaseCommand = null
 			this.recentToolCalls = []
 			this.lastDevicePointerAction = null
 
 			const loopDetail = reachedSpatialGuiLoop
 				? `Repeated spatial GUI loop detected for device_action (${spatialLoopAction}). The UI element may not have responded; take a fresh screenshot or try an alternative interaction.`
-				: reachedCliLoopLimit
-					? `Repeated CLI execution loop detected for '${stuckCommand}'. If the command requires non-interactive flags (e.g., '--non-interactive' for Firebase), browser authentication, or is stuck waiting for input, please guide the model or provide the required input.`
-					: reachedCycle
-						? detectedCycleLength === 2
-							? `Alternating tool repetition loop detected between tools. Please try a different approach.`
-							: `Cyclic tool repetition loop detected across ${detectedCycleLength} tools. Please try a different approach.`
-						: t("tools:toolRepetitionLimitReached", { toolName: currentToolCallBlock.name })
+				: reachedCycle
+					? detectedCycleLength === 2
+						? `Alternating tool repetition loop detected between tools. Please try a different approach.`
+						: `Cyclic tool repetition loop detected across ${detectedCycleLength} tools. Please try a different approach.`
+					: t("tools:toolRepetitionLimitReached", { toolName: currentToolCallBlock.name })
 
 			// Return result indicating execution should not be allowed
 			return {

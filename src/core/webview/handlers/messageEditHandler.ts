@@ -9,6 +9,38 @@ import { findMessageIndices, findFirstApiIndexAtOrAfter, resolveIncomingImages }
 import type { ApiMessage } from "../../task-persistence/apiMessages"
 import { t } from "../../../i18n"
 
+function resolveMessageIndices(
+	messageTs: number,
+	currentMirror: NonNullable<ReturnType<MirrorProvider["getCurrentTask"]>>,
+) {
+	const direct = findMessageIndices(messageTs, currentMirror)
+	if (direct.messageIndex !== -1) {
+		return direct
+	}
+
+	// Fallback for optimistic user_feedback timestamps sent during streaming whose
+	// client Date.now() differs slightly from the backend say() timestamp.
+	let bestIndex = -1
+	let bestDiff = Infinity
+	for (let i = 0; i < currentMirror.mirrorMessages.length; i++) {
+		const m = currentMirror.mirrorMessages[i]
+		if (m.type === "say" && m.say === "user_feedback" && typeof m.ts === "number") {
+			const diff = Math.abs(m.ts - messageTs)
+			if (diff <= 15_000 && diff < bestDiff) {
+				bestDiff = diff
+				bestIndex = i
+			}
+		}
+	}
+
+	if (bestIndex !== -1) {
+		const resolvedTs = currentMirror.mirrorMessages[bestIndex].ts!
+		return findMessageIndices(resolvedTs, currentMirror)
+	}
+
+	return direct
+}
+
 /**
  * Handles message deletion operations with user confirmation.
  * Checks for checkpoints before the target message and shows a confirmation dialog.
@@ -22,18 +54,19 @@ export async function handleDeleteOperation(provider: MirrorProvider, messageTs:
 		return
 	}
 
-	const { messageIndex } = findMessageIndices(messageTs, currentMirror)
+	const { messageIndex } = resolveMessageIndices(messageTs, currentMirror)
+	const effectiveTs = messageIndex !== -1 ? (currentMirror.mirrorMessages[messageIndex]?.ts ?? messageTs) : messageTs
 
 	if (messageIndex !== -1) {
 		const checkpoints = currentMirror.mirrorMessages.filter(
-			(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs,
+			(msg) => msg.say === "checkpoint_saved" && msg.ts > effectiveTs,
 		)
 		hasCheckpoint = checkpoints.length > 0
 	}
 
 	await provider.postMessageToWebview({
 		type: "showDeleteMessageDialog",
-		messageTs,
+		messageTs: effectiveTs,
 		hasCheckpoint,
 	})
 }
@@ -53,7 +86,7 @@ export async function handleDeleteMessageConfirm(
 		return
 	}
 
-	const { messageIndex, apiConversationHistoryIndex } = findMessageIndices(messageTs, currentMirror)
+	const { messageIndex, apiConversationHistoryIndex } = resolveMessageIndices(messageTs, currentMirror)
 	let apiIndexToUse = apiConversationHistoryIndex
 	const tsThreshold = currentMirror.mirrorMessages[messageIndex]?.ts
 	if (apiIndexToUse === -1 && typeof tsThreshold === "number") {
@@ -61,6 +94,9 @@ export async function handleDeleteMessageConfirm(
 	}
 
 	if (messageIndex === -1) {
+		// If the message was only an in-memory/optimistic item not yet in mirrorMessages,
+		// resync the webview state so the phantom message clears instead of staying stuck.
+		await provider.postStateToWebviewWithoutTaskHistory?.()
 		await vscode.window.showErrorMessage(t("common:errors.message.message_not_found", { messageTs }))
 		return
 	}
@@ -138,11 +174,13 @@ export async function handleEditOperation(
 ): Promise<void> {
 	const currentMirror = provider.getCurrentTask()
 	let hasCheckpoint = false
+	let resolvedMessageTs = messageTs
 	if (currentMirror) {
-		const { messageIndex } = findMessageIndices(messageTs, currentMirror)
+		const { messageIndex } = resolveMessageIndices(messageTs, currentMirror)
 		if (messageIndex !== -1) {
+			resolvedMessageTs = currentMirror.mirrorMessages[messageIndex]?.ts ?? messageTs
 			const checkpoints = currentMirror.mirrorMessages.filter(
-				(msg) => msg.say === "checkpoint_saved" && msg.ts > messageTs,
+				(msg) => msg.say === "checkpoint_saved" && msg.ts > resolvedMessageTs,
 			)
 			hasCheckpoint = checkpoints.length > 0
 		} else {
@@ -154,7 +192,7 @@ export async function handleEditOperation(
 
 	await provider.postMessageToWebview({
 		type: "showEditMessageDialog",
-		messageTs,
+		messageTs: resolvedMessageTs,
 		text: editedContent,
 		hasCheckpoint,
 		images,
@@ -178,9 +216,10 @@ export async function handleEditMessageConfirm(
 		return
 	}
 
-	const { messageIndex, apiConversationHistoryIndex } = findMessageIndices(messageTs, currentMirror)
+	const { messageIndex, apiConversationHistoryIndex } = resolveMessageIndices(messageTs, currentMirror)
 
 	if (messageIndex === -1) {
+		await provider.postStateToWebviewWithoutTaskHistory?.()
 		const errorMessage = t("common:errors.message.message_not_found", { messageTs })
 		console.error("[handleEditMessageConfirm]", errorMessage)
 		await vscode.window.showErrorMessage(errorMessage)

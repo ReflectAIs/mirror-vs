@@ -69,6 +69,14 @@ export class TaskUserInteraction {
 
 		let askTs: number
 
+		let timeouts: NodeJS.Timeout[] = []
+		const provider = this.task.providerRef.deref()
+		const state = !partial && provider ? await provider.getState() : undefined
+		const approval = !partial
+			? await checkAutoApproval({ state, ask: type, text, isProtected })
+			: { decision: "ask" as const }
+		const isPreAnswered = approval.decision === "approve" || approval.decision === "deny"
+
 		if (partial !== undefined) {
 			const lastMessage = this.mirrorMessages.at(-1)
 
@@ -82,12 +90,7 @@ export class TaskUserInteraction {
 					lastMessage.partial = partial
 					lastMessage.progressStatus = progressStatus
 					lastMessage.isProtected = isProtected
-					// TODO: Be more efficient about saving and posting only new
-					// data or one whole message at a time so ignore partial for
-					// saves, and only post parts of partial message instead of
-					// whole array in new listener.
 					this.task.mirrorMessagesManager.updateMirrorMessage(lastMessage)
-					// console.log("Task#ask: current ask promise was ignored (#1)")
 					throw new AskIgnoredError("updating existing partial")
 				} else {
 					// This is a new partial message, so add it with partial
@@ -102,7 +105,6 @@ export class TaskUserInteraction {
 						partial,
 						isProtected,
 					})
-					// console.log("Task#ask: current ask promise was ignored (#2)")
 					throw new AskIgnoredError("new partial")
 				}
 			} else {
@@ -113,23 +115,15 @@ export class TaskUserInteraction {
 					this.task.askResponseText = undefined
 					this.task.askResponseImages = undefined
 
-					// Bug for the history books:
-					// In the webview we use the ts as the chatrow key for the
-					// virtuoso list. Since we would update this ts right at the
-					// end of streaming, it would cause the view to flicker. The
-					// key prop has to be stable otherwise react has trouble
-					// reconciling items between renders, causing unmounting and
-					// remounting of components (flickering).
-					// The lesson here is if you see flickering when rendering
-					// lists, it's likely because the key prop is not stable.
-					// So in this case we must make sure that the message ts is
-					// never altered after first setting it.
 					askTs = lastMessage.ts
 					this.task.lastMessageTs = askTs
 					lastMessage.text = text
 					lastMessage.partial = false
 					lastMessage.progressStatus = progressStatus
 					lastMessage.isProtected = isProtected
+					if (isPreAnswered) {
+						lastMessage.isAnswered = true
+					}
 					await this.task.mirrorMessagesManager.saveMirrorMessages()
 					this.task.mirrorMessagesManager.updateMirrorMessage(lastMessage)
 				} else {
@@ -145,6 +139,7 @@ export class TaskUserInteraction {
 						ask: type,
 						text,
 						isProtected,
+						...(isPreAnswered ? { isAnswered: true } : {}),
 					})
 				}
 			}
@@ -161,15 +156,9 @@ export class TaskUserInteraction {
 				ask: type,
 				text,
 				isProtected,
+				...(isPreAnswered ? { isAnswered: true } : {}),
 			})
 		}
-
-		let timeouts: NodeJS.Timeout[] = []
-
-		// Automatically approve if the ask according to the user's settings.
-		const provider = this.task.providerRef.deref()
-		const state = provider ? await provider.getState() : undefined
-		const approval = await checkAutoApproval({ state, ask: type, text, isProtected })
 
 		if (approval.decision === "approve") {
 			this.approveAsk()

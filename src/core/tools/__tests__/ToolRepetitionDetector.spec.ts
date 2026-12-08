@@ -551,20 +551,23 @@ describe("ToolRepetitionDetector", () => {
 			}
 		})
 
-		it("should detect repeated execution loops on heavy interactive CLI commands like firebase", () => {
+		it("should allow consecutive execute_command calls with different commands even if they share the same base command", () => {
 			const detector = new ToolRepetitionDetector(2)
 
-			for (let i = 0; i < 5; i++) {
-				const firebaseCmd = createToolUse("execute_command", "execute_command", {
-					command: `firebase deploy --only hosting:${i}`,
+			for (let i = 0; i < 6; i++) {
+				const cmd = createToolUse("execute_command", "execute_command", {
+					command: `cd /workspace && git show HEAD:file${i}.ts`,
 				})
-				expect(detector.check(firebaseCmd).allowExecution).toBe(true)
+				expect(detector.check(cmd).allowExecution).toBe(true)
 			}
 
-			const failingAttempt = createToolUse("execute_command", "execute_command", { command: "firebase deploy" })
-			const result = detector.check(failingAttempt)
-			expect(result.allowExecution).toBe(false)
-			expect(result.askUser?.messageDetail).toContain("firebase")
+			// Only block when the exact same command/params are repeated consecutively past the limit
+			const sameCmd = createToolUse("execute_command", "execute_command", { command: "firebase deploy" })
+			expect(detector.check(sameCmd).allowExecution).toBe(true)
+			expect(detector.check(sameCmd).allowExecution).toBe(true)
+			const blocked = detector.check(sameCmd)
+			expect(blocked.allowExecution).toBe(false)
+			expect(blocked.askUser?.messageDetail).toContain("execute_command")
 		})
 
 		it("should detect alternating 2-tool loops (A -> B -> A -> B -> A -> B)", () => {

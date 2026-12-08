@@ -380,6 +380,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 		// Token-level degeneration detector (catches fastest loops at API layer)
 		const degenerationDetector = new StreamDegenerationDetector()
+		const toolArgDetectors = new Map<number, StreamDegenerationDetector>()
 
 		for await (const chunk of stream) {
 			// OpenRouter returns an error object instead of the OpenAI SDK throwing an error.
@@ -471,16 +472,24 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				if ("tool_calls" in delta && Array.isArray(delta.tool_calls)) {
 					let shouldAbortForDegeneration = false
 					for (const toolCall of delta.tool_calls) {
-						if (toolCall.function?.arguments && degenerationDetector.check(toolCall.function.arguments)) {
-							console.warn(
-								`[OpenRouter] Token degeneration loop detected in tool arguments for model ${modelId}. Terminating stream.`,
-							)
-							yield {
-								type: "text",
-								text: "\n\n[Generation stopped: Repetitive token loop detected from provider stream.]",
+						if (toolCall.function?.arguments) {
+							const toolIdx = toolCall.index ?? 0
+							let argDetector = toolArgDetectors.get(toolIdx)
+							if (!argDetector) {
+								argDetector = new StreamDegenerationDetector({ mode: "tool_arguments" })
+								toolArgDetectors.set(toolIdx, argDetector)
 							}
-							shouldAbortForDegeneration = true
-							break
+							if (argDetector.check(toolCall.function.arguments)) {
+								console.warn(
+									`[OpenRouter] Token degeneration loop detected in tool arguments for model ${modelId}. Terminating stream.`,
+								)
+								yield {
+									type: "text",
+									text: "\n\n[Generation stopped: Repetitive token loop detected from provider stream.]",
+								}
+								shouldAbortForDegeneration = true
+								break
+							}
 						}
 						yield {
 							type: "tool_call_partial",

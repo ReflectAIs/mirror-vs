@@ -577,6 +577,19 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 				case "ask":
 					userRespondedRef.current = false
 					const isPartial = lastMessage.partial === true
+					if (
+						lastMessage.isAnswered === true &&
+						(lastMessage.ask === "tool" ||
+							lastMessage.ask === "command" ||
+							lastMessage.ask === "use_mcp_server")
+					) {
+						setSendingDisabled(false)
+						setMirrorAsk(undefined)
+						setEnableButtons(false)
+						setPrimaryButtonText(undefined)
+						setSecondaryButtonText(undefined)
+						break
+					}
 					switch (lastMessage.ask) {
 						case "api_req_failed":
 							playSound("progress_loop")
@@ -2018,7 +2031,10 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 		const pending = optimisticUserMessages.filter(
 			(opt) =>
 				!sliced.some(
-					(m) => m.say === "user_feedback" && (m.text || "") === (opt.text || "") && m.ts >= opt.ts - 5000,
+					(m) =>
+						m.say === "user_feedback" &&
+						(((m.text || "") === (opt.text || "") && m.ts >= opt.ts - 5000) ||
+							Math.abs(m.ts - opt.ts) <= 15_000),
 				),
 		)
 		return {
@@ -2369,48 +2385,43 @@ function isWorkMessage(msg: MirrorMessage, idx: number, total: number): boolean 
 			return Boolean(msg.text?.startsWith("[Terminal Callback:") || msg.text?.startsWith("[Terminal Notice:"))
 		}
 		if (msg.say === "api_req_started") {
-			if (idx < total - 1) return true
 			const info = safeJsonParse<{
 				cost?: number
 				cancelReason?: string
 				streamingFailedMessage?: string
+				apiRequestFailedMessage?: string
 			}>(msg.text)
-			return Boolean(info && info.cost === undefined && !info.cancelReason && !info.streamingFailedMessage)
+			// Keep failed/errored API requests outside the working panel so errors never disappear into it
+			if (info?.streamingFailedMessage || info?.apiRequestFailedMessage || info?.cancelReason) {
+				return false
+			}
+			if (idx < total - 1) return true
+			return Boolean(info && info.cost === undefined)
 		}
-		// Finished / non-active rate-limit or retry messages render null in ChatRow and must not split work groups
+		// Active rate-limit/retry error cards stay outside the working panel;
+		// finished ones render null in ChatRow and must not split work groups.
 		if (msg.say === "api_req_rate_limit_wait" || msg.say === "api_req_retry_delayed") {
-			return !(idx === total - 1 && msg.partial === true)
+			return msg.partial !== true
 		}
-		if (msg.say === "text" && (msg.text ?? "").trim() === "" && (msg.images?.length ?? 0) === 0) {
-			return true
+		if (msg.say === "text") {
+			const trimmed = (msg.text ?? "").trim()
+			const isStreamingWorkNotePrefix =
+				msg.partial === true && trimmed.startsWith("<") && "<work_note>".startsWith(trimmed)
+			if (
+				(trimmed === "" && (msg.images?.length ?? 0) === 0) ||
+				trimmed.startsWith("<work_note>") ||
+				isStreamingWorkNotePrefix
+			) {
+				return true
+			}
+			return false
 		}
 		return Boolean(msg.say && WORK_SAY_TYPES.has(msg.say))
 	}
 	if (msg.type === "ask") {
-		if (msg.ask === "tool") {
-			const parsed = safeJsonParse<{ tool?: string }>(msg.text)
-			if (parsed?.tool === "updateTodoList") {
-				return false
-			}
-		}
 		return Boolean(msg.ask && WORK_ASK_TYPES.has(msg.ask))
 	}
 	return false
-}
-
-function isIntermediateNarrationText(msg: MirrorMessage, idx: number, messages: MirrorMessage[]): boolean {
-	if (msg.type !== "say" || msg.say !== "text") return false
-	if (msg.images && msg.images.length > 0) return false
-	// Must be followed by at least one work step (never swallow final/trailing text)
-	const next = messages[idx + 1]
-	if (!next || !isWorkMessage(next, idx + 1, messages.length)) return false
-	const text = (msg.text || "").trim()
-	if (!text) return true
-	// Keep structured/substantive updates (headings, lists, code blocks, long explanations) visible
-	if (text.length > 220 || text.includes("\n") || text.includes("```")) {
-		return false
-	}
-	return true
 }
 
 function isTerminalCallbackMsg(msg: MirrorMessage): boolean {
@@ -2446,19 +2457,42 @@ export function groupWorkMessages(messages: MirrorMessage[]): MirrorMessage[] {
 
 	const flush = () => {
 		if (run.length === 0) return
-		// If the run is only api_req_started with no actual tools/reasoning, emit as-is
-		const hasSubstantiveWork = run.some((m) => m.say !== "api_req_started")
+		// Wrap in work_group if there are substantive work items OR an active in-progress api_req_started
+		// so "Working for Xs" is immediately visible while waiting for the model's first token.
+		const hasActiveApiReq = run.some((m) => {
+			if (m.say !== "api_req_started") return false
+			const info = safeJsonParse<{
+				cost?: number
+				cancelReason?: string
+				streamingFailedMessage?: string
+				apiRequestFailedMessage?: string
+			}>(m.text)
+			return Boolean(
+				info &&
+					info.cost === undefined &&
+					!info.cancelReason &&
+					!info.streamingFailedMessage &&
+					!info.apiRequestFailedMessage,
+			)
+		})
+		const hasSubstantiveWork = hasActiveApiReq || run.some((m) => m.say !== "api_req_started")
 		if (!hasSubstantiveWork) {
 			result.push(...run)
 		} else {
 			const firstTs = run[0]?.ts ?? 0
-			const lastTs = run[run.length - 1]?.ts ?? firstTs
+			let endTs = run[run.length - 1]?.ts ?? firstTs
+			for (const item of run) {
+				const itemDuration = typeof (item as any).duration === "number" ? (item as any).duration : 0
+				if (item.ts + itemDuration > endTs) {
+					endTs = item.ts + itemDuration
+				}
+			}
 			result.push({
 				type: "say",
 				say: "work_group" as any,
 				ts: firstTs,
 				workGroupItems: run,
-				workGroupDurationMs: Math.max(1000, lastTs - firstTs),
+				workGroupDurationMs: Math.max(1000, endTs - firstTs),
 			} as any)
 		}
 		run = []
@@ -2467,9 +2501,6 @@ export function groupWorkMessages(messages: MirrorMessage[]): MirrorMessage[] {
 	for (let i = 0; i < deduped.length; i++) {
 		const msg = deduped[i]
 		if (isWorkMessage(msg, i, deduped.length)) {
-			run.push(msg)
-		} else if (run.length > 0 && isIntermediateNarrationText(msg, i, deduped)) {
-			// Fold brief "Let me read..." narration into the active work group
 			run.push(msg)
 		} else {
 			flush()

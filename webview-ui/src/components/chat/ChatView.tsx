@@ -231,7 +231,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		lastDisplayedMessage?.say === "completion_result"
 
 	useEffect(() => {
-		if (isTaskCompleted) {
+		if (isTaskCompleted && scrollPhaseRef2.current !== "USER_BROWSING_HISTORY") {
 			setFooterMinHeight(16)
 			resetToBottom2()
 			const rafId = requestAnimationFrame(() => {
@@ -322,13 +322,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 					anchoredPromptIndexRef.current = null
 					setFooterMinHeight(16)
 				}
-			}, 300)
+			}, 600)
 			return () => clearTimeout(timer)
 		}
 		if (anchoredPromptIndexRef.current === null) return
+		const promptIdx = latestUserFeedbackIndex ?? anchoredPromptIndexRef.current
 		const container = scrollContainerRef.current
 		if (!container) return
-		const promptEl = container.querySelector<HTMLElement>(`[data-index="${anchoredPromptIndexRef.current}"]`)
+		const promptEl = container.querySelector<HTMLElement>(`[data-index="${promptIdx}"]`)
 		if (!promptEl) return
 		const containerRect = container.getBoundingClientRect()
 		const promptTop = promptEl.getBoundingClientRect().top
@@ -339,8 +340,19 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (turnHeight >= containerRect.height - 60) {
 			anchoredPromptIndexRef.current = null
 			setFooterMinHeight(16)
+			if (scrollPhaseRef2.current !== "USER_BROWSING_HISTORY") {
+				scrollToBottomAuto2()
+			}
 		}
-	}, [displayedMessages, footerMinHeight, isStreaming, isWaitingForCallback, scrollContainerRef])
+	}, [
+		displayedMessages,
+		footerMinHeight,
+		isStreaming,
+		isWaitingForCallback,
+		latestUserFeedbackIndex,
+		scrollContainerRef,
+		scrollToBottomAuto2,
+	])
 
 	const chatVirtuosoComponents = useMemo(
 		() => ({
@@ -363,7 +375,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	)
 
 	const followOutputWithAnchor = useCallback(() => {
-		if (footerMinHeight > 16) return false
+		if (footerMinHeight > 16 || anchoredPromptIndexRef.current !== null) return false
 		return followOutputCallback2()
 	}, [footerMinHeight, followOutputCallback2])
 
@@ -694,21 +706,24 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			{task && (
 				<>
-					<div className="relative grow flex flex-col min-h-0 min-w-0 max-w-full">
+					<div className="relative grow min-h-0 min-w-0 max-w-full">
 						<Virtuoso
 							ref={virtuosoRef as any}
 							scrollerRef={(ref) => {
 								;(scrollContainerRef as any).current = ref as HTMLDivElement | null
 							}}
-							key={`${
+							key={
 								activeTabId ||
 								currentTaskId ||
 								currentTaskItem?.id ||
 								(task?.ts ? String(task.ts) : "chat-virtuoso")
-							}-${displayedMessages.length > 0 ? "populated" : "empty"}`}
-							className="scrollable grow overflow-y-auto overflow-x-hidden min-w-0 max-w-full"
+							}
+							style={{ position: "absolute", inset: 0 }}
+							className="scrollable overflow-y-auto overflow-x-hidden min-w-0 max-w-full"
 							increaseViewportBy={{ top: 800, bottom: 800 }}
-							initialTopMostItemIndex={displayedMessages.length > 0 ? displayedMessages.length - 1 : 0}
+							initialTopMostItemIndex={
+								displayedMessages.length > 0 ? { index: displayedMessages.length - 1, align: "end" } : 0
+							}
 							data={displayedMessages}
 							itemContent={itemContent}
 							followOutput={followOutputWithAnchor}

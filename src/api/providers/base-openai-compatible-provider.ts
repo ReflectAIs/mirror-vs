@@ -136,6 +136,7 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 		let lastUsage: OpenAI.CompletionUsage | undefined
 		const activeToolCallIds = new Set<string>()
 		const degenerationDetector = new StreamDegenerationDetector()
+		const toolArgDetectors = new Map<number, StreamDegenerationDetector>()
 
 		for await (const chunk of stream) {
 			// Check for provider-specific error responses (e.g., MiniMax base_resp)
@@ -181,16 +182,24 @@ export abstract class BaseOpenAiCompatibleProvider<ModelName extends string>
 			if (delta?.tool_calls) {
 				let shouldAbortForDegeneration = false
 				for (const toolCall of delta.tool_calls) {
-					if (toolCall.function?.arguments && degenerationDetector.check(toolCall.function.arguments)) {
-						console.warn(
-							`[${this.providerName}] Token degeneration loop detected in tool arguments. Terminating stream generation.`,
-						)
-						yield {
-							type: "text",
-							text: "\n\n[Generation stopped: Repetitive token loop detected from provider stream.]",
+					if (toolCall.function?.arguments) {
+						const toolIdx = toolCall.index ?? 0
+						let argDetector = toolArgDetectors.get(toolIdx)
+						if (!argDetector) {
+							argDetector = new StreamDegenerationDetector({ mode: "tool_arguments" })
+							toolArgDetectors.set(toolIdx, argDetector)
 						}
-						shouldAbortForDegeneration = true
-						break
+						if (argDetector.check(toolCall.function.arguments)) {
+							console.warn(
+								`[${this.providerName}] Token degeneration loop detected in tool arguments. Terminating stream generation.`,
+							)
+							yield {
+								type: "text",
+								text: "\n\n[Generation stopped: Repetitive token loop detected from provider stream.]",
+							}
+							shouldAbortForDegeneration = true
+							break
+						}
 					}
 					if (toolCall.id) {
 						activeToolCallIds.add(toolCall.id)

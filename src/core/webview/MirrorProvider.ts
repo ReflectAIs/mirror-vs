@@ -2103,6 +2103,9 @@ export class MirrorProvider
 	}
 
 	async restoreSessionTabs(): Promise<void> {
+		if (this.isRestoringTabs) {
+			return
+		}
 		await this.taskHistoryStore.initialized
 		const sessionId = this.getCurrentSessionId()
 		if (!sessionId) return
@@ -2121,7 +2124,7 @@ export class MirrorProvider
 		try {
 			const restoredIds: string[] = []
 			for (const taskId of savedOpenIds) {
-				if (this.getLiveTask(taskId)) {
+				if (this.backgroundTasks.has(taskId) || this.mirrorStack.some((t) => t.taskId === taskId)) {
 					restoredIds.push(taskId)
 					continue
 				}
