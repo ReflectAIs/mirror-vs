@@ -220,24 +220,29 @@ export class TaskLifecycleManager {
 		// Immediately cancel the underlying HTTP request if one is in progress
 		task.cancelCurrentRequest()
 
-		// Immediately clear streaming flags and finalize any trailing partial message so the UI
+		// Immediately clear streaming flags and finalize any partial messages so the UI
 		// stops showing the Stop button and streaming spinner right away.
 		task.isStreaming = false
 		task.isWaitingForFirstChunk = false
-		const lastMsg = task.mirrorMessages?.at(-1)
-		if (lastMsg && lastMsg.partial === true) {
-			lastMsg.partial = false
-			void task.mirrorMessagesManager?.updateMirrorMessage?.(lastMsg)
+		for (const msg of task.mirrorMessages ?? []) {
+			if (msg.partial === true) {
+				msg.partial = false
+				void task.mirrorMessagesManager?.updateMirrorMessage?.(msg)
+			}
 		}
-		if (lastMsg?.type === "say" && lastMsg.say === "api_req_started" && lastMsg.text) {
-			try {
-				const info = JSON.parse(lastMsg.text)
-				if (info.cost === undefined && !info.cancelReason && !info.streamingFailedMessage) {
-					info.cancelReason = "user_cancelled"
-					lastMsg.text = JSON.stringify(info)
-					void task.mirrorMessagesManager?.updateMirrorMessage?.(lastMsg)
-				}
-			} catch {}
+		for (let i = (task.mirrorMessages?.length ?? 0) - 1; i >= 0; i--) {
+			const msg = task.mirrorMessages[i]
+			if (msg?.type === "say" && msg.say === "api_req_started" && msg.text) {
+				try {
+					const info = JSON.parse(msg.text)
+					if (info.cost === undefined && !info.cancelReason && !info.streamingFailedMessage) {
+						info.cancelReason = "user_cancelled"
+						msg.text = JSON.stringify(info)
+						void task.mirrorMessagesManager?.updateMirrorMessage?.(msg)
+					}
+				} catch {}
+				break
+			}
 		}
 
 		// Begin abort (non-blocking)

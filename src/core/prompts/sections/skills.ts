@@ -63,6 +63,7 @@ Step 2: Branching Decision
 - Use the skill tool to load the skill by name.
 - Load the skill's instructions fully into context BEFORE continuing.
 - Follow the skill instructions precisely.
+- Verify local repository files, scripts, and paths before acting on skill examples; adapt to what actually exists in the workspace.
 - Do NOT respond outside the skill-defined flow.
 </if_skill_applies>
 

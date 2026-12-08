@@ -186,7 +186,18 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 			prevState.activeTabId !== undefined &&
 			newState.activeTabId !== prevState.activeTabId)
 
-	if (!isTaskSwitch) {
+	// When all tabs in the current session are closed (tabs: [] and activeTabId: ""),
+	// clear the active task and chat messages so the chat window returns to the empty state.
+	const isAllTabsClosed = newState.tabs !== undefined && newState.tabs.length === 0 && newState.activeTabId === ""
+
+	if (isAllTabsClosed) {
+		rest.mirrorMessages = []
+		rest.currentTaskId = undefined
+		rest.currentTaskItem = undefined
+		rest.currentTaskTodos = []
+		rest.fileEdits = []
+		rest.messageQueue = []
+	} else if (!isTaskSwitch) {
 		const incomingLen = newState.mirrorMessages?.length ?? 0
 		const prevLen = prevState.mirrorMessages?.length ?? 0
 		if (
@@ -517,9 +528,7 @@ export const ExtensionStateContextProvider: React.FC<{ children: React.ReactNode
 		}
 	}, [handleMessage])
 
-	useEffect(() => {
-		vscode.postMessage({ type: "webviewDidLaunch" })
-	}, [])
+	// Note: App.tsx sends webviewDidLaunch on mount (and retries on hydration timeout).
 
 	const contextValue: ExtensionStateContextType = {
 		...state,

@@ -196,7 +196,7 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		let newContent: string | undefined = block.params.content
 
 		// Wait for path to stabilize before showing UI (prevents truncated paths)
-		if (!this.hasPathStabilized(relPath) || newContent === undefined) {
+		if (!this.hasPathStabilized(relPath)) {
 			return
 		}
 
@@ -206,10 +206,6 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 			state?.experiments ?? {},
 			EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION,
 		)
-
-		if (isPreventFocusDisruptionEnabled) {
-			return
-		}
 
 		// relPath is guaranteed non-null after hasPathStabilized
 		let fileExists: boolean
@@ -224,7 +220,7 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 
 		// Create parent directories early for new files to prevent ENOENT errors
 		// in subsequent operations (e.g., diffViewProvider.open)
-		if (!fileExists) {
+		if (!fileExists && !isPreventFocusDisruptionEnabled) {
 			await createDirectoriesForFile(absolutePath)
 		}
 
@@ -242,7 +238,7 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		const partialMessage = JSON.stringify(sharedMessageProps)
 		await task.ask("tool", partialMessage, block.partial).catch(() => {})
 
-		if (newContent) {
+		if (newContent && !isPreventFocusDisruptionEnabled) {
 			if (!task.diffViewProvider.isEditing) {
 				await task.diffViewProvider.open(relPath!)
 			}

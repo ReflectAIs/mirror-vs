@@ -7,6 +7,7 @@ interface ToolDisclosureProps {
 	children: React.ReactNode
 	defaultExpanded?: boolean
 	isExpanded?: boolean
+	isActive?: boolean
 	onToggle?: () => void
 	onRowClick?: () => void
 	status?: React.ReactNode
@@ -20,6 +21,7 @@ export const ToolDisclosure = memo(
 		children,
 		defaultExpanded = false,
 		isExpanded: controlledExpanded,
+		isActive = false,
 		onToggle,
 		onRowClick,
 		status,
@@ -50,7 +52,12 @@ export const ToolDisclosure = memo(
 			<div className={cn("my-0.5 select-none min-w-0 max-w-full", className)}>
 				<div
 					onClick={handleRowClick}
-					className="inline-flex items-center gap-1.5 py-0.5 px-1 -mx-1 rounded hover:bg-white/[0.04] text-[12px] text-vscode-descriptionForeground/80 hover:text-vscode-foreground cursor-pointer transition-colors group min-w-0 max-w-full overflow-hidden">
+					className={cn(
+						"inline-flex items-center gap-1.5 py-0.5 px-1 -mx-1 rounded hover:bg-white/[0.04] text-[12px] cursor-pointer transition-colors group min-w-0 max-w-full overflow-hidden",
+						isActive
+							? "text-vscode-foreground/90 font-medium animate-pulse"
+							: "text-vscode-descriptionForeground/80 hover:text-vscode-foreground",
+					)}>
 					<span
 						className="font-normal flex items-center gap-1.5 min-w-0 truncate"
 						title={typeof title === "string" ? title : undefined}>

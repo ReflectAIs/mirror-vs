@@ -95,4 +95,41 @@ describe("StreamDegenerationDetector", () => {
 		const detected = detector.check("function LineChart() {}\n")
 		expect(detected).toBe(true)
 	})
+
+	it("should NOT false-positive on git 40-zero null SHA constants in scripts", () => {
+		const detector = new StreamDegenerationDetector()
+		expect(detector.check('if [ "$remote_sha" = "0000000000000000000000000000000000000000" ]; then\n')).toBe(false)
+
+		const streamedDetector = new StreamDegenerationDetector()
+		streamedDetector.check('if [ "$remote_sha" = "')
+		for (let i = 0; i < 20; i++) {
+			expect(streamedDetector.check("00")).toBe(false)
+		}
+		expect(streamedDetector.check('" ]; then\n')).toBe(false)
+	})
+
+	it("should NOT false-positive on bounded hex constants or JSON boilerplate in tool_arguments mode", () => {
+		const detector = new StreamDegenerationDetector({ mode: "tool_arguments" })
+		expect(detector.check('{"path":"scripts/check.sh","content":"const HASH = \\"')).toBe(false)
+		for (let i = 0; i < 16; i++) {
+			expect(detector.check("ffff")).toBe(false)
+		}
+		expect(detector.check('\\";\\n')).toBe(false)
+		// Repeated JSON escaped newlines/tabs should not trigger
+		for (let i = 0; i < 25; i++) {
+			expect(detector.check("\\n\\t")).toBe(false)
+		}
+	})
+
+	it("should still catch real infinite loops in tool_arguments mode", () => {
+		const detector = new StreamDegenerationDetector({ mode: "tool_arguments" })
+		let detected = false
+		for (let i = 0; i < 30; i++) {
+			if (detector.check("retry_this_exact_broken_phrase_")) {
+				detected = true
+				break
+			}
+		}
+		expect(detected).toBe(true)
+	})
 })

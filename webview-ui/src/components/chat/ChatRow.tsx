@@ -547,15 +547,30 @@ export const ChatRowContent = ({
 					)
 				}
 
-				// Regular single file diff
+				// Regular single file diff / write
 				const editFileName = tool.path ? tool.path.split(/[\/\\]/).pop() : "file"
-				const isEditInProgress = (isLast && isStreaming) || message.partial
+				const isNewFile = tool.tool === "newFileCreated"
+				const isEditInProgress = Boolean(message.partial || (isLast && isStreaming && !message.isAnswered))
+				const editVerb = isEditInProgress
+					? isNewFile
+						? "Creating"
+						: "Editing"
+					: isNewFile
+						? "Created"
+						: "Edited"
 				return (
 					<ToolDisclosure
+						isActive={isEditInProgress}
 						title={
 							<div className="flex items-center gap-1.5 min-w-0 flex-1">
-								<span className="text-vscode-descriptionForeground/70 font-normal shrink-0">
-									{isEditInProgress ? "Editing" : "Edited"}
+								<span
+									className={cn(
+										"shrink-0",
+										isEditInProgress
+											? "text-vscode-foreground/90 font-medium"
+											: "text-vscode-descriptionForeground/70 font-normal",
+									)}>
+									{editVerb}
 								</span>
 								{getFileBadge(tool.path || "")}
 								<span className="font-semibold text-vscode-foreground truncate">{editFileName}</span>
@@ -1672,11 +1687,12 @@ export const ChatRowContent = ({
 							messageTs={message.ts}
 						/>
 					)
-				case "text":
+				case "text": {
+					const displayText = message.text?.replace(/^<work_note>\s*/i, "").replace(/\s*<\/work_note>$/i, "")
 					return (
 						<div className="group my-1 px-1 py-0.5 transition-all">
 							<div className="leading-[1.6] text-[13px]">
-								<Markdown markdown={message.text} partial={message.partial} />
+								<Markdown markdown={displayText} partial={message.partial} />
 								{message.images && message.images.length > 0 && (
 									<div style={{ marginTop: "10px" }}>
 										{message.images.map((image, index) => (
@@ -1685,7 +1701,7 @@ export const ChatRowContent = ({
 									</div>
 								)}
 							</div>
-							{!message.partial && message.text && (
+							{!message.partial && displayText && (
 								<div
 									className={cn(
 										"mt-1.5 flex items-center gap-2 text-[11px] text-vscode-descriptionForeground/60 transition-opacity duration-150",
@@ -1694,13 +1710,13 @@ export const ChatRowContent = ({
 									<button
 										type="button"
 										onClick={() => {
-											navigator.clipboard.writeText(message.text || "")
+											navigator.clipboard.writeText(displayText || "")
 										}}
 										className="p-1 rounded hover:bg-white/[0.06] text-vscode-descriptionForeground/70 hover:text-vscode-foreground transition-colors cursor-pointer bg-transparent border-none"
 										title="Copy response">
 										<Copy className="size-3" />
 									</button>
-									<OpenMarkdownPreviewButton markdown={message.text} />
+									<OpenMarkdownPreviewButton markdown={displayText} />
 									{message.ts && (
 										<span className="text-[10.5px] text-vscode-descriptionForeground/50 select-none">
 											{(() => {
@@ -1717,6 +1733,7 @@ export const ChatRowContent = ({
 							)}
 						</div>
 					)
+				}
 				case "user_feedback": {
 					if (
 						message.text?.startsWith("[Terminal Callback:") ||

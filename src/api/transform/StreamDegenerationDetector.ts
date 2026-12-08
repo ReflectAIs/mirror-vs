@@ -1,3 +1,5 @@
+export type StreamDegenerationMode = "text" | "tool_arguments"
+
 /**
  * Utility for detecting infinite token degeneration/repetition loops in LLM streaming responses.
  * Common in inference providers (like Fireworks AI or quantized models) when temperature or
@@ -8,9 +10,15 @@ export class StreamDegenerationDetector {
 	private fullBuffer: string = ""
 	private readonly maxConsecutiveSameChunk: number
 	private readonly maxConsecutiveSubstrings: number
+	private readonly mode: StreamDegenerationMode
 
-	constructor(options?: { maxConsecutiveSameChunk?: number; maxConsecutiveSubstrings?: number }) {
-		this.maxConsecutiveSameChunk = options?.maxConsecutiveSameChunk ?? 15
+	constructor(options?: {
+		maxConsecutiveSameChunk?: number
+		maxConsecutiveSubstrings?: number
+		mode?: StreamDegenerationMode
+	}) {
+		this.mode = options?.mode ?? "text"
+		this.maxConsecutiveSameChunk = options?.maxConsecutiveSameChunk ?? (this.mode === "tool_arguments" ? 24 : 15)
 		this.maxConsecutiveSubstrings = options?.maxConsecutiveSubstrings ?? 8
 	}
 
@@ -27,14 +35,22 @@ export class StreamDegenerationDetector {
 		}
 
 		// 1. Check identical consecutive text chunks (e.g., repeating the same token 15+ times)
-		// Ignore pure whitespace or formatting delimiters like table borders/separators
+		// Ignore pure whitespace, formatting delimiters, or uniform zero/hex padding (e.g. git 40-zero null SHA)
 		if (this.recentChunks.length >= this.maxConsecutiveSameChunk) {
 			const tail = this.recentChunks.slice(-this.maxConsecutiveSameChunk)
 			if (tail.every((c) => c === tail[0])) {
 				const chunk = tail[0]
-				// Don't trigger if the chunk is just formatting/separator characters (e.g., '-', '|', ' ', '=', '_', '*')
-				const isFormattingOnly = /^[\s\-|:=_+*#`~]+$/.test(chunk)
-				if (!isFormattingOnly) {
+				const isFormattingOnly =
+					this.mode === "tool_arguments"
+						? /^[\s\\nrt\-|:=_+*#`~{}\[\](),."']+$/.test(chunk)
+						: /^[\s\-|:=_+*#`~]+$/.test(chunk)
+				const recentTail = this.fullBuffer.slice(-96)
+				const isBoundedZeroPad = /^0+$/.test(chunk) && /(?:^|[^0])0{1,64}$/.test(recentTail)
+				const isBoundedHexConstant =
+					this.mode === "tool_arguments" &&
+					/^[0-9a-fA-F]+$/.test(chunk) &&
+					/(?:^|[^0-9a-fA-F])[0-9a-fA-F]{1,64}$/.test(recentTail)
+				if (!isFormattingOnly && !isBoundedZeroPad && !isBoundedHexConstant) {
 					return true
 				}
 			}
@@ -64,13 +80,14 @@ export class StreamDegenerationDetector {
 				.filter((l) => l.length > 0)
 			const isStructuralLine = (l: string) => /^[{}\[\]();,\s\-|:=_+*#`~]+$/.test(l)
 
-			// 3a. Identical non-structural line repeating 4+ times consecutively
-			if (recentLines.length >= 4) {
+			// 3a. Identical non-structural line repeating consecutively (4+ in text, 6+ in tool_arguments)
+			const lineRepeatThreshold = this.mode === "tool_arguments" ? 6 : 4
+			if (recentLines.length >= lineRepeatThreshold) {
 				let repeatCount = 1
 				for (let i = recentLines.length - 1; i > 0; i--) {
 					if (recentLines[i] === recentLines[i - 1] && !isStructuralLine(recentLines[i])) {
 						repeatCount++
-						if (repeatCount >= 4) {
+						if (repeatCount >= lineRepeatThreshold) {
 							return true
 						}
 					} else {
@@ -99,17 +116,31 @@ export class StreamDegenerationDetector {
 		// 4. Check repeating n-gram phrase patterns in recent buffer window (length 2..60 chars)
 		const bufLen = this.fullBuffer.length
 		if (bufLen >= 40) {
-			const sampleWindow = this.fullBuffer.slice(-300)
+			const sampleWindow = this.fullBuffer.slice(-360)
 			for (let patternLen = 2; patternLen <= 60; patternLen++) {
 				const pattern = sampleWindow.slice(-patternLen)
 
-				// Don't flag formatting characters or table syntax (e.g., '---', '|---|', ' - ', spaces)
-				if (/^[\s\-|:=_+*#`~]+$/.test(pattern)) {
+				// Don't flag formatting/JSON syntax, table syntax, or bounded zero/hex constants (e.g. git null SHA, SHA-256)
+				const isFormattingPattern =
+					this.mode === "tool_arguments"
+						? /^[\s\\nrt\-|:=_+*#`~{}\[\](),."']+$/.test(pattern)
+						: /^[\s\-|:=_+*#`~]+$/.test(pattern)
+				const isBoundedZeroSeq = /^0+$/.test(pattern) && /(?:^|[^0])0{1,64}$/.test(sampleWindow)
+				const isBoundedHexSeq =
+					this.mode === "tool_arguments" &&
+					/^[0-9a-fA-F]+$/.test(pattern) &&
+					/(?:^|[^0-9a-fA-F])[0-9a-fA-F]{1,64}$/.test(sampleWindow)
+
+				if (isFormattingPattern || isBoundedZeroSeq || isBoundedHexSeq) {
 					continue
 				}
 
-				// Check if the pattern repeats consecutively at least maxConsecutiveSubstrings times
-				const repeatTarget = Math.max(3, Math.min(this.maxConsecutiveSubstrings, Math.floor(120 / patternLen)))
+				// Check if the pattern repeats consecutively; use higher threshold in tool_arguments mode
+				// so structured boilerplate/fixtures don't false-positive.
+				const repeatTarget =
+					this.mode === "tool_arguments"
+						? Math.max(4, Math.min(this.maxConsecutiveSubstrings * 2, Math.floor(240 / patternLen)))
+						: Math.max(3, Math.min(this.maxConsecutiveSubstrings, Math.floor(120 / patternLen)))
 				const expectedRepeat = pattern.repeat(repeatTarget)
 				if (sampleWindow.endsWith(expectedRepeat)) {
 					return true
