@@ -411,5 +411,76 @@ describe("mergeExtensionState", () => {
 			expect(result.mirrorMessages).toBe(newMessages)
 			expect(result.mirrorMessagesSeq).toBe(1)
 		})
+
+		it("does not resurrect deleted messages when a newer seq truncates the list", () => {
+			// Regression: deleting a message truncates mirrorMessages on the backend and
+			// pushes a newer seq. The old "prevLast.ts > nextLast.ts" guard re-appended the
+			// removed messages, so the deleted message stayed visible in the UI and a second
+			// delete failed with "message with this timestamp does not exist".
+			const beforeDelete = [makeMessage(1, "a"), makeMessage(2, "b"), makeMessage(3, "c")]
+			const afterDelete = [makeMessage(1, "a")]
+
+			const prevState: ExtensionState = {
+				...baseState,
+				mirrorMessages: beforeDelete,
+				mirrorMessagesSeq: 7,
+			}
+
+			const result = mergeExtensionState(prevState, {
+				mirrorMessages: afterDelete,
+				mirrorMessagesSeq: 8,
+			})
+
+			expect(result.mirrorMessages).toBe(afterDelete)
+			expect(result.mirrorMessagesSeq).toBe(8)
+		})
+
+		it("does not resurrect deleted messages when the deleted message was the last one", () => {
+			const beforeDelete = [makeMessage(1, "a"), makeMessage(2, "b")]
+			const afterDelete = [makeMessage(1, "a")]
+
+			const prevState: ExtensionState = {
+				...baseState,
+				mirrorMessages: beforeDelete,
+				mirrorMessagesSeq: 3,
+			}
+
+			const result = mergeExtensionState(prevState, {
+				mirrorMessages: afterDelete,
+				mirrorMessagesSeq: 4,
+			})
+
+			expect(result.mirrorMessages).toBe(afterDelete)
+		})
+
+		it("still re-appends newer messages when no seq is available (legacy guard)", () => {
+			const prevState: ExtensionState = {
+				...baseState,
+				mirrorMessages: [makeMessage(1, "a"), makeMessage(2, "b")],
+			}
+
+			const result = mergeExtensionState(prevState, {
+				mirrorMessages: [makeMessage(1, "a")],
+			})
+
+			expect(result.mirrorMessages.map((m) => m.ts)).toEqual([1, 2])
+		})
+
+		it("keeps the longer local copy for an in-progress streaming message", () => {
+			const prevState: ExtensionState = {
+				...baseState,
+				mirrorMessages: [
+					{ ts: 1, type: "say", say: "text", text: "hello world", partial: true } as MirrorMessage,
+				],
+				mirrorMessagesSeq: 2,
+			}
+
+			const result = mergeExtensionState(prevState, {
+				mirrorMessages: [{ ts: 1, type: "say", say: "text", text: "hello", partial: true } as MirrorMessage],
+				mirrorMessagesSeq: 3,
+			})
+
+			expect(result.mirrorMessages[0].text).toBe("hello world")
+		})
 	})
 })

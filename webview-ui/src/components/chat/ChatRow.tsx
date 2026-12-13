@@ -2324,10 +2324,12 @@ export const ChatRowContent = ({
 									{title}
 								</div>
 							)}
-							<div className="flex flex-col gap-2 ml-6">
-								<Markdown
-									markdown={message.partial === true ? message?.text : followUpData?.question}
-								/>
+							<div className="ml-6 flex flex-col gap-3 rounded-xl border border-vscode-focusBorder/25 bg-vscode-editor-background/35 p-3 sm:p-3.5">
+								<div className="border-b border-vscode-panel-border/70 pb-3 text-sm leading-relaxed">
+									<Markdown
+										markdown={message.partial === true ? message?.text : followUpData?.question}
+									/>
+								</div>
 								<FollowUpSuggest
 									suggestions={followUpData?.suggest}
 									onSuggestionClick={onSuggestionClick}

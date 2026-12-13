@@ -1,0 +1,82 @@
+[
+	{
+		"id": "B1",
+		"name": "Re-derivation of established facts",
+		"metric": "re-derivations",
+		"baseline": 36,
+		"improved": 3,
+		"target": 3,
+		"unit": "",
+		"pass": true
+	},
+	{
+		"id": "B2",
+		"name": "Re-reads after a dedup hit",
+		"metric": "extra reads",
+		"baseline": 2,
+		"improved": 1,
+		"target": 1,
+		"unit": "",
+		"pass": true
+	},
+	{
+		"id": "B3",
+		"name": "Corrupted files after a rejected diff",
+		"metric": "corrupted files",
+		"baseline": 1,
+		"improved": 0,
+		"target": 0,
+		"unit": "",
+		"pass": true
+	},
+	{
+		"id": "B4",
+		"name": "Clarifying turns on a question-shaped ask",
+		"metric": "clarifying turns",
+		"baseline": 0,
+		"improved": 1,
+		"target": 1,
+		"unit": "",
+		"pass": true
+	},
+	{
+		"id": "B5",
+		"name": "Honorifics and flattery",
+		"metric": "occurrences",
+		"baseline": 8,
+		"improved": 0,
+		"target": 0,
+		"unit": "",
+		"pass": true
+	},
+	{
+		"id": "B6",
+		"name": "Reads of a single file",
+		"metric": "max reads",
+		"baseline": 40,
+		"improved": 5,
+		"target": 5,
+		"unit": "",
+		"pass": true
+	},
+	{
+		"id": "B7",
+		"name": "Tool calls before the todo list",
+		"metric": "tool calls",
+		"baseline": 50,
+		"improved": 2,
+		"target": 3,
+		"unit": "",
+		"pass": true
+	},
+	{
+		"id": "B8",
+		"name": "Reminder cost over 30 turns",
+		"metric": "chars",
+		"baseline": 24270,
+		"improved": 1737,
+		"target": 4854,
+		"unit": "",
+		"pass": true
+	}
+]

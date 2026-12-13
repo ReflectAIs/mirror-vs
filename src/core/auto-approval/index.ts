@@ -8,10 +8,12 @@ import {
 } from "@mirror-vs/types"
 
 import { MirrorAskResponse } from "../../shared/WebviewMessage"
+import { BROWSER_TOOL_ACTIONS } from "../../shared/tools"
 
 import { isWriteToolAction, isReadOnlyToolAction } from "./tools"
 import { isMcpToolAlwaysAllowed } from "./mcp"
 import { getCommandDecision } from "./commands"
+import { classifyRiskyCommand } from "../tools/riskyCommandClassifier"
 
 // We have auto-approval actions for different categories.
 export type AutoApprovalState =
@@ -26,6 +28,7 @@ export type AutoApprovalState =
 	| "alwaysAllowBrowser"
 	| "alwaysAllowDevice"
 	| "autonomousMode"
+	| "autonomousAllowAllCommands"
 
 // Some of these actions have additional settings associated with them.
 export type AutoApprovalStateOptions =
@@ -47,19 +50,6 @@ export type CheckAutoApprovalResult =
 			timeout: number
 			fn: () => { askResponse: MirrorAskResponse; text?: string; images?: string[] }
 	  }
-
-const BROWSER_TOOL_ACTIONS = [
-	"browserNavigate",
-	"browserClick",
-	"browserType",
-	"browserScreenshot",
-	"browserScroll",
-	"browserSelect",
-	"browserEvaluate",
-	"browserSnapshot",
-	"browserActions",
-	"renderPreview",
-]
 
 export async function checkAutoApproval({
 	state,
@@ -93,12 +83,36 @@ export async function checkAutoApproval({
 		return { decision: "ask" }
 	}
 
+	// ── Risky-command check (runs BEFORE autonomous mode) ────────────────
+	// Destructive operations (history rewrites, force-push, hard reset,
+	// recursive deletes, writes inside .git/) are confirmed by the user by
+	// default, even in autonomous/trust-everything mode. Classification is by
+	// intent, so equivalent commands (e.g. `mv` instead of `rm -rf`) are caught.
+	//
+	// `autonomousAllowAllCommands` is an explicit opt-in that lets autonomous
+	// mode approve these too. It defaults to false so the safe behaviour is
+	// preserved unless the user deliberately turns it on.
+	const allowAllInAutonomous = state.autonomousMode === true && state.autonomousAllowAllCommands === true
+
+	// Planner/executor routing setting for risky actions:
+	//   "off"    — no extra gate from this layer
+	//   "ask"    — confirm risky actions (default)
+	//   "always" — confirm risky actions even when autonomous mode allows everything
+	const reviewPolicy = ((state as any).riskyActionReview as "off" | "ask" | "always" | undefined) ?? "ask"
+	const riskyGateActive = reviewPolicy === "always" || (reviewPolicy === "ask" && !allowAllInAutonomous)
+
+	if (ask === "command" && text && riskyGateActive) {
+		if (classifyRiskyCommand(text).risky) {
+			return { decision: "ask" }
+		}
+	}
+
 	// ── Git command check (runs BEFORE autonomous mode) ──────────────────
-	// Git operations (commit, push, add, pull, merge, rebase, etc.) must
-	// NEVER be silently auto-approved — they modify the user's repository.
-	// Even in autonomous/trust-everything mode, we respect the explicit
-	// alwaysAllowGitCommit toggle so users can keep git as a manual gate.
-	if (ask === "command" && text) {
+	// Git operations (commit, push, add, pull, merge, rebase, etc.) modify the
+	// user's repository, so they are gated by the explicit alwaysAllowGitCommit
+	// toggle. When the user has opted into autonomousAllowAllCommands, that
+	// opt-in supersedes the git gate as well.
+	if (ask === "command" && text && !allowAllInAutonomous) {
 		const trimmedText = text.trim()
 		const isGitCommand = /^git\b/.test(trimmedText)
 
@@ -110,8 +124,10 @@ export async function checkAutoApproval({
 		}
 	}
 
-	// Autonomous mode: auto-approve ALL execute commands and ALL outside-workspace file operations.
-	// This is a trust-everything mode that bypasses the granular toggles.
+	// Autonomous mode: auto-approve execute commands, MCP use, and outside-workspace file operations.
+	// Browser and device control are deliberately NOT covered by this blanket trust: they are
+	// governed by their own alwaysAllowBrowser / alwaysAllowDevice toggles in every mode, so
+	// disabling the toggle in Auto-approve also disables it here.
 	if (state.autonomousMode === true) {
 		if (ask === "command") {
 			return { decision: "approve" }
@@ -129,8 +145,12 @@ export async function checkAutoApproval({
 					return { decision: "approve" }
 				}
 
-				if (BROWSER_TOOL_ACTIONS.includes(tool.tool) || (tool.tool as string) === "device_action") {
-					return { decision: "approve" }
+				if (BROWSER_TOOL_ACTIONS.includes(tool.tool)) {
+					return state.alwaysAllowBrowser === true ? { decision: "approve" } : { decision: "ask" }
+				}
+
+				if ((tool.tool as string) === "device_action" || (tool.tool as string) === "deviceAction") {
+					return state.alwaysAllowDevice === true ? { decision: "approve" } : { decision: "ask" }
 				}
 
 				if (tool.tool === "switchMode") {

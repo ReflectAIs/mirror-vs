@@ -436,6 +436,34 @@ describe("ReadCommandOutputTool", () => {
 			expect(mockTask.didToolFailInCurrentTurn).toBe(false)
 		})
 
+		it("recovers a command-name alias from the latest real artifact in task history", async () => {
+			const realArtifactId = "cmd-1706119234567.txt"
+			const content = "Recovered output"
+			const buffer = Buffer.from(content)
+			mockTask.apiConversationHistory = [
+				{
+					role: "user",
+					content: `Command output was truncated. Artifact ID: ${realArtifactId}`,
+				},
+			]
+			mockFileHandle.read.mockImplementation((target: Buffer) => {
+				buffer.copy(target)
+				return Promise.resolve({ bytesRead: buffer.length })
+			})
+
+			await tool.execute({ artifact_id: "cmd-api-tests.txt" }, mockTask, mockCallbacks)
+
+			expect(fs.access).toHaveBeenCalledWith(
+				path.join(globalStoragePath, "tasks", taskId, "command-output", realArtifactId),
+			)
+			expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
+				expect.stringContaining(
+					`Recovered "cmd-api-tests.txt" as the latest actual artifact referenced in this task: "${realArtifactId}"`,
+				),
+			)
+			expect(mockTask.didToolFailInCurrentTurn).toBe(false)
+		})
+
 		it("should handle invalid offset gracefully", async () => {
 			const artifactId = "cmd-1706119234567.txt"
 			const fileSize = 1000

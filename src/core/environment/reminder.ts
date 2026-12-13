@@ -1,5 +1,25 @@
 import { TodoItem, TodoStatus } from "@mirror-vs/types"
 
+/** Stable fingerprint of a todo list, used to detect whether the table changed. */
+export function todoListFingerprint(todoList?: TodoItem[]): string {
+	if (!todoList || todoList.length === 0) return "empty"
+	return todoList.map((t) => `${t.status}:${t.content}`).join("|")
+}
+
+/**
+ * One-line reminder used when the full table has not changed since the last turn.
+ * Keeps the model oriented without re-sending the whole table.
+ */
+export function formatCompactReminder(todoList?: TodoItem[]): string {
+	if (!todoList || todoList.length === 0) {
+		return "Todos: none yet. Call `update_todo_list` if this task has multiple steps."
+	}
+	const completed = todoList.filter((t) => t.status === "completed").length
+	const activeIdx = todoList.findIndex((t) => t.status === "in_progress")
+	const active = activeIdx !== -1 ? `; active: step ${activeIdx + 1}` : ""
+	return `Todos: ${completed}/${todoList.length} done${active}.`
+}
+
 /**
  * Format the reminders section as a markdown block in English, with basic instructions.
  */

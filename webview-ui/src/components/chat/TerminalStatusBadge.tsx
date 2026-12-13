@@ -1,5 +1,5 @@
 import React from "react"
-import { Terminal, Server, OctagonX } from "lucide-react"
+import { Terminal, Server, OctagonX, LoaderCircle, CircleDot, Command } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { useExtensionState } from "@/context/ExtensionStateContext"
@@ -30,26 +30,24 @@ export const TerminalStatusBadge: React.FC<TerminalStatusBadgeProps> = ({ classN
 				}>
 				<PopoverTrigger
 					data-testid="terminal-status-trigger"
+					aria-label={isWaitingForCallback ? "Waiting for terminal callback" : `${count} active terminals`}
 					className={cn(
-						"inline-flex items-center gap-1 relative whitespace-nowrap px-1.5 py-1 text-xs",
-						"bg-transparent border border-[rgba(255,255,255,0.08)] text-vscode-foreground",
-						"rounded-md",
-						"transition-all duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder focus-visible:ring-inset",
-						"opacity-90 hover:opacity-100 hover:bg-[rgba(255,255,255,0.03)] hover:border-[rgba(255,255,255,0.15)] cursor-pointer",
+						"inline-flex h-7 items-center gap-1.5 relative whitespace-nowrap px-2 text-[11px] font-medium",
+						"bg-vscode-input-background/60 border border-vscode-panel-border/60 text-vscode-foreground",
+						"rounded-lg shadow-sm",
+						"transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder",
+						"hover:bg-vscode-toolbar-hoverBackground hover:border-vscode-focusBorder/50 cursor-pointer",
 						className,
 					)}>
-					<Terminal
-						className={cn(
-							"size-3 flex-shrink-0",
-							isWaitingForCallback
-								? "text-vscode-focusBorder animate-pulse"
-								: count > 0
-									? "text-green-500"
-									: "text-vscode-descriptionForeground",
-						)}
-					/>
-					<span className="hidden min-[450px]:inline truncate min-w-0">
-						{isWaitingForCallback ? "Waiting..." : count > 0 ? count : "—"}
+					{isWaitingForCallback ? (
+						<LoaderCircle className="size-3.5 shrink-0 text-amber-400 animate-spin" />
+					) : count > 0 ? (
+						<CircleDot className="size-3.5 shrink-0 text-emerald-400" />
+					) : (
+						<Terminal className="size-3.5 shrink-0 text-vscode-descriptionForeground" />
+					)}
+					<span className="truncate">
+						{isWaitingForCallback ? "Waiting" : count > 0 ? `${count} running` : "Terminal"}
 					</span>
 				</PopoverTrigger>
 			</StandardTooltip>
@@ -57,26 +55,49 @@ export const TerminalStatusBadge: React.FC<TerminalStatusBadgeProps> = ({ classN
 				align="start"
 				sideOffset={4}
 				container={portalContainer}
-				className="p-0 overflow-hidden w-[min(400px,calc(100vw-2rem))]"
+				className="p-0 overflow-hidden w-[min(380px,calc(100vw-2rem))] border-vscode-panel-border bg-vscode-editor-background shadow-xl"
 				onOpenAutoFocus={(e) => e.preventDefault()}>
 				<div className="flex flex-col w-full max-h-[70vh]">
 					{/* Header */}
-					<div className="p-3 border-b border-vscode-dropdown-border shrink-0">
-						<h4 className="m-0 font-bold text-base text-vscode-foreground flex items-center justify-between">
-							<span>{count > 0 ? "Active Terminals" : "Terminals"}</span>
-							{isWaitingForCallback && (
-								<span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-vscode-badge-background text-vscode-badge-foreground">
-									Waiting
-								</span>
+					<div className="flex items-center gap-3 p-4 border-b border-vscode-dropdown-border/80 shrink-0 bg-vscode-sideBar-background/60">
+						<div
+							className={cn(
+								"flex size-9 shrink-0 items-center justify-center rounded-xl border",
+								isWaitingForCallback
+									? "border-amber-400/25 bg-amber-400/10 text-amber-300"
+									: count > 0
+										? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
+										: "border-vscode-panel-border bg-vscode-input-background text-vscode-descriptionForeground",
+							)}>
+							{isWaitingForCallback ? (
+								<LoaderCircle className="size-4 animate-spin" />
+							) : (
+								<Command className="size-4" />
 							)}
-						</h4>
-						<p className="m-0 mt-0.5 text-xs text-vscode-descriptionForeground">
-							{isWaitingForCallback
-								? "Extension is waiting for background terminal callback..."
-								: count > 0
-									? `${count} terminal${count !== 1 ? "s" : ""} currently running`
-									: "No terminals are currently running"}
-						</p>
+						</div>
+						<div className="min-w-0 flex-1">
+							<div className="flex items-center gap-2">
+								<h4 className="m-0 text-sm font-semibold text-vscode-foreground">Terminal activity</h4>
+								<span
+									className={cn(
+										"rounded-full px-2 py-0.5 text-[10px] font-semibold tracking-wide",
+										isWaitingForCallback
+											? "bg-amber-400/10 text-amber-300"
+											: count > 0
+												? "bg-emerald-400/10 text-emerald-300"
+												: "bg-vscode-input-background text-vscode-descriptionForeground",
+									)}>
+									{isWaitingForCallback ? "WAITING" : count > 0 ? `${count} ACTIVE` : "IDLE"}
+								</span>
+							</div>
+							<p className="m-0 mt-1 text-xs leading-relaxed text-vscode-descriptionForeground">
+								{isWaitingForCallback
+									? "Waiting for a running command to finish and return its output."
+									: count > 0
+										? `${count} command${count !== 1 ? "s are" : " is"} running in the background.`
+										: "Running commands and SSH sessions will appear here."}
+							</p>
+						</div>
 					</div>
 
 					{/* Terminal list */}
@@ -88,8 +109,28 @@ export const TerminalStatusBadge: React.FC<TerminalStatusBadgeProps> = ({ classN
 								))}
 							</div>
 						) : (
-							<div className="p-6 text-center text-xs text-vscode-descriptionForeground">
-								No active terminals or SSH sessions.
+							<div className="flex flex-col items-center px-6 py-8 text-center">
+								<div
+									className={cn(
+										"mb-3 flex size-10 items-center justify-center rounded-full",
+										isWaitingForCallback
+											? "bg-amber-400/10 text-amber-300"
+											: "bg-vscode-input-background text-vscode-descriptionForeground",
+									)}>
+									{isWaitingForCallback ? (
+										<LoaderCircle className="size-4 animate-spin" />
+									) : (
+										<Terminal className="size-4" />
+									)}
+								</div>
+								<div className="text-sm font-medium text-vscode-foreground">
+									{isWaitingForCallback ? "Callback is pending" : "Nothing running"}
+								</div>
+								<p className="mb-0 mt-1 max-w-[260px] text-xs leading-relaxed text-vscode-descriptionForeground">
+									{isWaitingForCallback
+										? "The command may have exited or its terminal state is syncing. The chat will update when the callback arrives."
+										: "Background commands and SSH sessions show up here while they are active."}
+								</p>
 							</div>
 						)}
 					</div>
@@ -151,8 +192,8 @@ const TerminalRow = React.memo(
 		return (
 			<div
 				onClick={handleRowClick}
-				className="flex flex-col gap-0.5 px-3 py-2.5 border-b border-vscode-dropdown-border last:border-b-0 hover:bg-[rgba(255,255,255,0.06)] cursor-pointer transition-colors group">
-				<div className="flex items-center gap-2">
+				className="flex flex-col gap-2 border-b border-vscode-dropdown-border/70 px-3 py-3 last:border-b-0 hover:bg-vscode-list-hoverBackground cursor-pointer transition-colors group">
+				<div className="flex items-center gap-2 min-w-0">
 					{terminal.type === "ssh" ? (
 						<Server className="size-3 text-amber-500 shrink-0" />
 					) : (
@@ -170,23 +211,25 @@ const TerminalRow = React.memo(
 					<Button
 						variant="ghost"
 						size="icon"
-						className="size-5 opacity-0 group-hover:opacity-100 transition-opacity"
+						className="size-6 opacity-60 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
 						onClick={handleKill}
 						title="Terminate process">
 						<OctagonX className="size-3.5 text-red-400 hover:text-red-300" />
 					</Button>
 				</div>
-				<div className="flex items-center gap-1.5 min-w-0">
-					<span className="text-xs font-mono text-vscode-foreground truncate" title={displayCommand}>
+				<div className="rounded-md border border-vscode-panel-border/70 bg-vscode-terminal-background/70 px-2 py-1.5 min-w-0">
+					<span
+						className="block text-[11px] font-mono leading-relaxed text-vscode-foreground truncate"
+						title={displayCommand}>
 						{displayCommand}
 					</span>
 				</div>
 				{displayCwd !== "—" && (
-					<div className="flex items-center gap-1 min-w-0">
-						<span className="text-[10px] text-vscode-descriptionForeground truncate" title={displayCwd}>
-							{displayCwd}
-						</span>
-					</div>
+					<span
+						className="block pl-0.5 text-[10px] text-vscode-descriptionForeground truncate"
+						title={displayCwd}>
+						{displayCwd}
+					</span>
 				)}
 			</div>
 		)

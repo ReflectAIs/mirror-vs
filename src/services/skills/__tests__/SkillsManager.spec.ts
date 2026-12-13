@@ -11,6 +11,7 @@ const {
 	mockRealpath,
 	mockMkdir,
 	mockWriteFile,
+	mockCp,
 	mockRm,
 	mockRename,
 	mockRmdir,
@@ -24,6 +25,7 @@ const {
 	mockRealpath: vi.fn(),
 	mockMkdir: vi.fn(),
 	mockWriteFile: vi.fn(),
+	mockCp: vi.fn(),
 	mockRm: vi.fn(),
 	mockRename: vi.fn(),
 	mockRmdir: vi.fn(),
@@ -47,6 +49,7 @@ vi.mock("fs/promises", () => ({
 		realpath: mockRealpath,
 		mkdir: mockMkdir,
 		writeFile: mockWriteFile,
+		cp: mockCp,
 		rm: mockRm,
 		rename: mockRename,
 		rmdir: mockRmdir,
@@ -57,6 +60,7 @@ vi.mock("fs/promises", () => ({
 	realpath: mockRealpath,
 	mkdir: mockMkdir,
 	writeFile: mockWriteFile,
+	cp: mockCp,
 	rm: mockRm,
 	rename: mockRename,
 	rmdir: mockRmdir,
@@ -146,6 +150,68 @@ describe("SkillsManager", () => {
 
 	afterEach(async () => {
 		await skillsManager.dispose()
+	})
+
+	describe("predefined skills", () => {
+		it("adds bundled packs and disables newly introduced skills on upgrade", async () => {
+			const state: Record<string, unknown> = { predefinedSkillsSeeded: true }
+			const globalState = {
+				get: vi.fn((key: string) => state[key]),
+				update: vi.fn(async (key: string, value: unknown) => {
+					state[key] = value
+				}),
+			}
+			const setValue = vi.fn(async (_key: string, _value: unknown) => {})
+			Object.assign(mockProvider, {
+				context: { extensionPath: "/test/extension", globalState },
+				contextProxy: { getValue: vi.fn(() => []), setValue },
+			})
+			const packagedSkillsPrefix = `${p("/test/extension", "dist", "predefined-skills")}${path.sep}`
+			mockDirectoryExists.mockImplementation(async (dir: string) => dir.startsWith(packagedSkillsPrefix))
+			mockFileExists.mockResolvedValue(false)
+
+			await (skillsManager as any).ensurePredefinedSkills()
+
+			expect(mockCp).toHaveBeenCalledWith(
+				expect.stringContaining(p("dist", "predefined-skills", "ponytail")),
+				expect.stringContaining(p("predefined-skills", "ponytail")),
+				expect.objectContaining({ recursive: true, force: false }),
+			)
+			const disabledNames = setValue.mock.calls[0][1] as string[]
+			expect(disabledNames).toContain("ponytail")
+			expect(disabledNames).toContain("egm-review")
+			expect(disabledNames).toContain("cloudflare-security-audit")
+			expect(disabledNames).not.toContain("agent-reach")
+			expect(state.predefinedSkillCatalogNames).toContain("agent-reach")
+		})
+
+		it("merges newly bundled skills into an existing pack without overwriting user files", async () => {
+			const state: Record<string, unknown> = { predefinedSkillsSeeded: true }
+			const globalState = {
+				get: vi.fn((key: string) => state[key]),
+				update: vi.fn(async (key: string, value: unknown) => {
+					state[key] = value
+				}),
+			}
+			Object.assign(mockProvider, {
+				context: { extensionPath: "/test/extension", globalState },
+				contextProxy: { getValue: vi.fn(() => []), setValue: vi.fn(async () => {}) },
+			})
+			const packagedSkillsPrefix = `${p("/test/extension", "dist", "predefined-skills")}${path.sep}`
+			const existingPackDir = p(GLOBAL_MIRROR_DIR, "predefined-skills", "egm")
+			mockDirectoryExists.mockImplementation(async (dir: string) => {
+				return dir.startsWith(packagedSkillsPrefix) || dir === existingPackDir
+			})
+			mockFileExists.mockResolvedValue(false)
+
+			await (skillsManager as any).ensurePredefinedSkills()
+
+			expect(mockCp).toHaveBeenCalledWith(
+				p("/test/extension", "dist", "predefined-skills", "egm"),
+				existingPackDir,
+				expect.objectContaining({ recursive: true, force: false, errorOnExist: false }),
+			)
+		})
 	})
 
 	describe("discoverSkills", () => {

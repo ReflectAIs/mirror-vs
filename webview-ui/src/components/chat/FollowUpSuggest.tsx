@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
-import { ClipboardCopy, Timer, XCircle } from "lucide-react"
+import { ArrowRight, ClipboardCopy, Timer, XCircle } from "lucide-react"
 
 import { Button, StandardTooltip } from "@/components/ui"
 
@@ -111,7 +111,13 @@ export const FollowUpSuggest = ({
 	}
 
 	return (
-		<div className="flex mb-2 flex-col h-full gap-2">
+		<div className="mb-2 flex flex-col gap-2" role="group" aria-label="Suggested replies">
+			<div className="flex items-center justify-between px-0.5 text-[10px] font-semibold uppercase tracking-wider text-vscode-descriptionForeground">
+				<span>Quick replies</span>
+				<span>
+					{suggestions.length} {suggestions.length === 1 ? "option" : "options"}
+				</span>
+			</div>
 			{suggestions.map((suggestion, index) => {
 				const isFirstSuggestion = index === 0
 
@@ -120,19 +126,30 @@ export const FollowUpSuggest = ({
 						<Button
 							variant="outline"
 							className={cn(
-								"text-left whitespace-normal break-words w-full h-auto px-3 py-2 justify-start pr-8 rounded-xl",
+								"group/reply min-h-11 text-left whitespace-normal break-words w-full h-auto px-2.5 py-2 justify-start rounded-xl",
+								"border-vscode-panel-border/80 bg-vscode-input-background/45 hover:bg-vscode-list-hoverBackground hover:border-vscode-focusBorder/60",
+								"focus-visible:ring-1 focus-visible:ring-vscode-focusBorder transition-colors",
 								isFirstSuggestion &&
 									countdown !== null &&
 									!suggestionSelected &&
 									!isAnswered &&
-									"border-vscode-foreground/60 rounded-b-none -mb-1",
+									"border-vscode-focusBorder/60",
 							)}
 							onClick={(event) => handleSuggestionClick(suggestion, event)}
 							aria-label={suggestion.answer}>
-							{suggestion.answer}
+							<span className="mr-2 flex size-6 shrink-0 items-center justify-center rounded-md bg-vscode-editor-background text-[10px] font-semibold text-vscode-descriptionForeground group-hover/reply:text-vscode-foreground">
+								{index + 1}
+							</span>
+							<span className="min-w-0 flex-1 py-0.5 leading-relaxed">{suggestion.answer}</span>
+							{suggestion.mode && (
+								<span className="ml-2 shrink-0 rounded-full bg-vscode-badge-background/70 px-2 py-0.5 text-[10px] text-vscode-badge-foreground">
+									{suggestion.mode}
+								</span>
+							)}
+							<ArrowRight className="ml-1 size-3.5 shrink-0 text-vscode-descriptionForeground/60 transition-transform group-hover/reply:translate-x-0.5 group-hover/reply:text-vscode-foreground" />
 						</Button>
 						{isFirstSuggestion && countdown !== null && !suggestionSelected && !isAnswered && (
-							<div className="rounded-b-xl border-1 border-t-0 border-vscode-foreground/60 text-vscode-descriptionForeground text-xs m-0 mt-1 px-3 pt-2 pb-2 flex items-center gap-2">
+							<div className="-mt-1 flex items-center gap-2 rounded-b-xl border border-t-0 border-vscode-focusBorder/40 bg-vscode-input-background/30 px-3 pb-2 pt-2 text-[11px] text-vscode-descriptionForeground">
 								<StandardTooltip content={t("chat:followUpSuggest.cancelTimer")}>
 									<button
 										className="flex items-center justify-center rounded p-0.5 hover:bg-vscode-toolbar-hoverBackground transition-colors cursor-pointer border-none text-vscode-descriptionForeground hover:text-vscode-foreground shrink-0"
@@ -145,21 +162,17 @@ export const FollowUpSuggest = ({
 										<XCircle className="size-3.5" />
 									</button>
 								</StandardTooltip>
-								<span>
-									<Timer className="size-3 inline-block -mt-0.5 mr-1 animate-pulse" />
+								<span className="inline-flex items-center gap-1.5">
+									<Timer className="size-3 animate-pulse" />
 									{t("chat:followUpSuggest.timerPrefix", { seconds: countdown })}
 								</span>
 							</div>
 						)}
-						{suggestion.mode && (
-							<div className="absolute bottom-0 right-0 text-[10px] text-vscode-badge-foreground pl-1 pr-2.5 pt-0.5 pb-1.5 flex items-center gap-0.5 bg-transparent rounded-xl">
-								<span className="codicon codicon-arrow-right" style={{ fontSize: "8px" }} />
-								{suggestion.mode}
-							</div>
-						)}
 						<StandardTooltip content={t("chat:followUpSuggest.copyToInput")}>
-							<div
-								className="absolute cursor-pointer top-1.5 right-1.5 opacity-0 group-hover:opacity-100 transition-opacity bg-vscode-input-background px-0.5 rounded"
+							<button
+								type="button"
+								className="absolute right-1.5 top-1.5 flex size-6 cursor-pointer items-center justify-center rounded-md border border-vscode-panel-border bg-vscode-editor-background text-vscode-descriptionForeground opacity-70 transition-colors hover:text-vscode-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-vscode-focusBorder sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
+								aria-label={t("chat:followUpSuggest.copyToInput")}
 								onClick={(e) => {
 									e.stopPropagation()
 									// Cancel the auto-approve timer when edit button is clicked
@@ -169,7 +182,7 @@ export const FollowUpSuggest = ({
 									onSuggestionClick?.(suggestion, { ...e, shiftKey: true })
 								}}>
 								<ClipboardCopy className="w-4" />
-							</div>
+							</button>
 						</StandardTooltip>
 					</div>
 				)

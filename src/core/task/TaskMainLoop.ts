@@ -34,6 +34,7 @@ import type { GroundingSource } from "../../api/transform/stream"
 import { Task } from "./Task"
 import { isTransientProviderError } from "./transient-error"
 import { WorktreeSandboxManager } from "../../integrations/git/WorktreeSandboxManager"
+import { completeTaskFromPlainText, isSubstantiveFinalAnswer } from "./plainTextCompletion"
 import { getModelHealthMap } from "../../api/providers/free-router"
 
 // ────────────────────────────────────────────────────────────
@@ -1489,9 +1490,27 @@ export class TaskMainLoop {
 
 					const isBackgroundRunning = this.task.terminalProcess !== undefined
 					if (!didToolUse) {
-						// If background commands are running or model was conversing/answering without tools,
-						// don't force a tool error loop. Let the model wait or complete the turn.
-						if (isBackgroundRunning || this.task.consecutiveNoToolUseCount >= 1) {
+						// A substantive plain-text answer with nothing left in the plan is the
+						// task's final answer. Present it through the completion flow instead
+						// of nudging for a tool call or silently dropping it on the second turn.
+						const pendingTodos = (this.task.todoList ?? []).filter((todo) => todo.status !== "completed")
+						const plainText = assistantMessage.trim()
+						if (
+							!isBackgroundRunning &&
+							!this.task.isPaused &&
+							pendingTodos.length === 0 &&
+							isSubstantiveFinalAnswer(plainText)
+						) {
+							const outcome = await completeTaskFromPlainText(this.task, plainText)
+							if (outcome.completed) {
+								return true
+							}
+							if (outcome.feedbackText) {
+								this.task.userMessageContent.push({ type: "text", text: outcome.feedbackText })
+							}
+						} else if (isBackgroundRunning || this.task.consecutiveNoToolUseCount >= 1) {
+							// If background commands are running or the model was conversing,
+							// don't force a tool error loop. Let it wait or complete the turn.
 							this.task.consecutiveNoToolUseCount = 0
 						} else {
 							// Increment consecutive no-tool-use counter

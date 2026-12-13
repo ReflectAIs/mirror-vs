@@ -70,7 +70,7 @@ describe("skillInvocation", () => {
 			const result = buildSkillResult("deploy", "production", mockSkillContent)
 
 			expect(result).toBe(
-				`Skill: deploy\nDescription: A test skill\nProvided arguments: production\nSource: project\n\n--- Skill Instructions ---\n\nDo the thing`,
+				`Skill: deploy\nDescription: A test skill\nProvided arguments: production\nSource: project\nSkill file: /mock/.mirror/skills/test-skill/SKILL.md\nSkill directory: /mock/.mirror/skills/test-skill\nFor shell examples, set SKILL_DIR to this directory or replace $SKILL_DIR with this path.\n\n--- Skill Instructions ---\n\nDo the thing`,
 			)
 		})
 

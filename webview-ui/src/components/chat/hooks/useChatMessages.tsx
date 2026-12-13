@@ -1044,26 +1044,16 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 					if (mirrorAskRef.current === "followup") {
 						markFollowUpAsAnswered()
 					}
-
-					switch (mirrorAskRef.current) {
-						case "followup":
-						case "tool":
-						case "command":
-						case "command_output":
-						case "use_mcp_server":
-						case "completion_result":
-						case "resume_task":
-						case "resume_completed_task":
-						case "mistake_limit_reached":
-							vscode.postMessage({
-								type: "askResponse",
-								askResponse: "messageResponse",
-								text,
-								images,
-								...(currentTabId ? { taskId: currentTabId } : {}),
-							})
-							break
-					}
+					// Every ask state accepts a freeform message. Keeping this generic
+					// prevents newer ask types (or stale ask UI state) from silently
+					// dropping the user's send because they were omitted from a switch.
+					vscode.postMessage({
+						type: "askResponse",
+						askResponse: "messageResponse",
+						text,
+						images,
+						...(currentTabId ? { taskId: currentTabId } : {}),
+					})
 				} else {
 					vscode.postMessage({
 						type: "askResponse",
@@ -1484,9 +1474,29 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 								}
 							}
 							break
-						case "focusInput":
-							textAreaRef.current?.focus()
+						case "focusInput": {
+							// Take the DOM focus only when this webview already owns the
+							// window focus. When the user is typing in the editor or the
+							// terminal, focusing the textarea moves their cursor into the
+							// chat input after every completed edit or turn.
+							const focusIfWindowFocused = () => {
+								if (typeof document === "undefined" || !document.hasFocus()) {
+									return false
+								}
+								const active = document.activeElement as HTMLElement | null
+								if (active && active !== document.body && active !== textAreaRef.current) {
+									return false
+								}
+								textAreaRef.current?.focus()
+								return true
+							}
+							if (!focusIfWindowFocused() && typeof requestAnimationFrame === "function") {
+								// The view may be revealed in the same tick as this message;
+								// one frame later it owns the focus and the retry succeeds.
+								requestAnimationFrame(() => focusIfWindowFocused())
+							}
 							break
+						}
 					}
 					break
 				case "selectedImages":
@@ -1719,22 +1729,24 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 		return () => clearInterval(cleanupInterval)
 	}, [modifiedMessages, visibleMessages])
 
-	useDebounceEffect(
-		() => {
-			if (!isHidden && !sendingDisabled && !enableButtons) {
-				textAreaRef.current?.focus()
-			}
-		},
-		50,
-		[isHidden, sendingDisabled, enableButtons],
-	)
-
-	// Ensure textarea remains focused when a command starts outputting / enters background queue mode
-	useEffect(() => {
-		if (mirrorAsk === "command_output" && !isHidden) {
-			textAreaRef.current?.focus()
+	// Focus the input only when the user is not doing something else.
+	// Previously this stole focus on every state flip (after each turn, when a
+	// command finished, ...), yanking the cursor out of other panels.
+	const focusInputIfIdle = () => {
+		if (isHidden || sendingDisabled || enableButtons) return
+		if (typeof document === "undefined" || !document.hasFocus()) return
+		const active = document.activeElement as HTMLElement | null
+		if (active && active !== document.body && active !== textAreaRef.current) {
+			// The user is editing a field, a menu or a button: never steal focus.
+			return
 		}
-	}, [mirrorAsk, isHidden])
+		textAreaRef.current?.focus()
+	}
+
+	useDebounceEffect(focusInputIfIdle, 50, [isHidden, sendingDisabled, enableButtons])
+
+	// Entering command-output mode no longer steals focus; the user stays where
+	// they were and can still click the input.
 
 	// TTS effect
 	useEffect(() => {
@@ -2015,30 +2027,17 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 	// Retain 100% of groupedMessages in the frontend so chat history is never truncated.
 	// Collapse consecutive completed tool/terminal/reasoning steps into Antigravity-style "Worked for Xs >" groups.
 	const { displayedMessages, hasEarlierMessages, hiddenEarlierCount } = useMemo(() => {
-		const grouped = groupWorkMessages(groupedMessages)
+		// Add pending user messages before grouping. Appending them after grouping can
+		// place a user bubble underneath a work row that started after the message,
+		// and makes the optimistic order differ from the persisted chat after reload.
+		const chronologicalMessages = mergeOptimisticUserMessages(groupedMessages, optimisticUserMessages)
+		const grouped = groupWorkMessages(chronologicalMessages)
 		const isWindowed = grouped.length > messageLimit
 		const sliced = isWindowed ? grouped.slice(grouped.length - messageLimit) : grouped
 		const rawOmitted = Math.max(0, modifiedMessages.length - windowedModifiedMessages.length)
 		const groupedOmitted = Math.max(0, grouped.length - sliced.length)
-
-		if (optimisticUserMessages.length === 0) {
-			return {
-				displayedMessages: sliced,
-				hasEarlierMessages: isWindowed || rawOmitted > 0,
-				hiddenEarlierCount: groupedOmitted + rawOmitted,
-			}
-		}
-		const pending = optimisticUserMessages.filter(
-			(opt) =>
-				!sliced.some(
-					(m) =>
-						m.say === "user_feedback" &&
-						(((m.text || "") === (opt.text || "") && m.ts >= opt.ts - 5000) ||
-							Math.abs(m.ts - opt.ts) <= 15_000),
-				),
-		)
 		return {
-			displayedMessages: pending.length > 0 ? [...sliced, ...pending] : sliced,
+			displayedMessages: sliced,
 			hasEarlierMessages: isWindowed || rawOmitted > 0,
 			hiddenEarlierCount: groupedOmitted + rawOmitted,
 		}
@@ -2439,6 +2438,19 @@ function isCommandWithSameCmd(prev: MirrorMessage | undefined, callbackMsg: Mirr
 	const cmd = parseCommandAndOutput(prev.text).command.trim()
 	if (!cmd) return false
 	return cbText.includes(`'${cmd}'`)
+}
+
+export function mergeOptimisticUserMessages(messages: MirrorMessage[], optimistic: MirrorMessage[]): MirrorMessage[] {
+	const pending = optimistic.filter(
+		(opt) =>
+			!messages.some(
+				(message) =>
+					message.say === "user_feedback" &&
+					(message.text || "") === (opt.text || "") &&
+					message.ts >= opt.ts - 5000,
+			),
+	)
+	return pending.length > 0 ? [...messages, ...pending].sort((a, b) => a.ts - b.ts) : messages
 }
 
 export function groupWorkMessages(messages: MirrorMessage[]): MirrorMessage[] {

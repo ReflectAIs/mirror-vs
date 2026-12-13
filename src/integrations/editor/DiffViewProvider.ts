@@ -422,7 +422,15 @@ export class DiffViewProvider {
 				return
 			}
 
-			await provider.focus()
+			// Activating the view is only needed when it is not visible right now.
+			// Calling `focus()` on an already visible view steals the cursor from
+			// whatever the user switched to while the edit was being applied — for
+			// example the file the diff just closed — and that reads as the chat
+			// input grabbing focus after every turn. The webview also guards
+			// `focusInput` on its side, so no focus is taken from another area.
+			if (!provider.isViewVisible) {
+				await provider.focus()
+			}
 			await provider.postMessageToWebview({ type: "action", action: "focusInput" })
 		} catch (error) {
 			console.error("Failed to restore webview focus:", error)

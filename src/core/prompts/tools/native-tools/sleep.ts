@@ -1,7 +1,8 @@
 import type OpenAI from "openai"
 
-const SLEEP_DESCRIPTION = `Pause execution for a specified duration in seconds.
-Use this tool when you have initiated a background terminal command, dev server, build, or long-running process and need to wait for progress or completion, instead of running wasteful shell commands like 'sleep 5' or 'echo waiting' via execute_command.
+const SLEEP_DESCRIPTION = `Pause once so a background process can make progress.
+Use this tool when you have started a background terminal command, dev server, build, or long-running process and need to give it a short, bounded head start. This is the \`sleep\` TOOL — never use the shell command \`sleep 5\` or an \`echo\` loop inside \`execute_command\`.
+Make at most ONE call per wait. Do not call it repeatedly to poll: the terminal callback and the 90-second progress notice tell you when the process finishes, so end your turn instead of looping.
 
 Parameters:
 - seconds: (optional) Number of seconds to pause (between 1 and 300). Defaults to 5.

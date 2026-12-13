@@ -152,6 +152,7 @@ export type NativeToolArgs = {
 	search_files: { path: string; regex: string; file_pattern?: string | null }
 	switch_mode: { mode_slug: string; reason: string }
 	update_todo_list: { todos: string }
+	record_finding: { key: string; text: string }
 	web_search: { query: string }
 	github_search: { query: string; type?: string; maxResults?: number }
 	docs_search: { query: string; docKey?: string; maxResults?: number }
@@ -414,6 +415,7 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
 	new_task: "create new task",
 	codebase_search: "codebase search",
 	update_todo_list: "update todo list",
+	record_finding: "record finding",
 	run_slash_command: "run slash command",
 	skill: "load skill",
 	generate_image: "generate images",
@@ -444,6 +446,33 @@ export const TOOL_DISPLAY_NAMES: Record<ToolName, string> = {
 	read_session_context: "read session shared context",
 	code_graph: "LSP code graph search",
 } as const
+
+/**
+ * Single source of truth for browser tools.
+ *
+ * Each entry pairs the tool name (used by the availability layer) with the
+ * camelCase action label the tool puts in its approval payload. Adding a
+ * browser tool here makes it visible to TOOL_GROUPS.browser, the mode filter,
+ * and the auto-approval layer at once, so the three lists cannot drift.
+ */
+export const BROWSER_TOOL_PAIRS = [
+	{ tool: "browser_navigate", action: "browserNavigate" },
+	{ tool: "browser_click", action: "browserClick" },
+	{ tool: "browser_type", action: "browserType" },
+	{ tool: "browser_screenshot", action: "browserScreenshot" },
+	{ tool: "browser_scroll", action: "browserScroll" },
+	{ tool: "browser_select", action: "browserSelect" },
+	{ tool: "browser_evaluate_script", action: "browserEvaluate" },
+	{ tool: "render_preview", action: "renderPreview" },
+	{ tool: "browser_snapshot", action: "browserSnapshot" },
+	{ tool: "browser_actions", action: "browserActions" },
+] as const
+
+/** Browser tool names, derived from {@link BROWSER_TOOL_PAIRS}. */
+export const BROWSER_TOOL_NAMES: ToolName[] = BROWSER_TOOL_PAIRS.map((pair) => pair.tool)
+
+/** Approval-payload action labels for browser tools, derived from {@link BROWSER_TOOL_PAIRS}. */
+export const BROWSER_TOOL_ACTIONS: string[] = BROWSER_TOOL_PAIRS.map((pair) => pair.action)
 
 // Define available tool groups.
 export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
@@ -481,18 +510,7 @@ export const TOOL_GROUPS: Record<ToolGroup, ToolGroupConfig> = {
 		alwaysAvailable: true,
 	},
 	browser: {
-		tools: [
-			"browser_navigate",
-			"browser_click",
-			"browser_type",
-			"browser_screenshot",
-			"browser_scroll",
-			"browser_select",
-			"browser_evaluate_script",
-			"render_preview",
-			"browser_snapshot",
-			"browser_actions",
-		],
+		tools: BROWSER_TOOL_NAMES,
 	},
 	device: {
 		tools: ["device_action"],
@@ -510,6 +528,7 @@ export const ALWAYS_AVAILABLE_TOOLS: ToolName[] = [
 	"switch_mode",
 	"new_task",
 	"update_todo_list",
+	"record_finding",
 	"run_slash_command",
 	"skill",
 	"sleep",

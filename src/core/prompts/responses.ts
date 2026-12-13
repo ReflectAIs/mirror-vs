@@ -40,15 +40,14 @@ export const formatResponse = {
 		}),
 
 	noToolsUsed: () => {
-		const instructions = getToolInstructionsReminder()
-
-		return `[ERROR] You did not use a tool in your previous response! Please retry with a tool use.
-
-${instructions}
+		// Deliberately cheap: the full tool-instructions reminder is several hundred
+		// tokens and is already in the system prompt. Re-sending it on every
+		// no-tool turn is pure cost, so only the corrective guidance is repeated.
+		return `[ERROR] You did not use a tool in your previous response. Please retry with a tool use.
 
 # Next Steps
 
-If you have completed the user's task, use the attempt_completion tool.
+If you have completed the user's task, use the attempt_completion tool with the final answer.
 If you require additional information from the user, use the ask_followup_question tool.
 Otherwise, if you have not completed the task and do not need additional information, then proceed with the next step of the task.
 (This is an automated message, so do not respond to it conversationally.)`
@@ -183,7 +182,10 @@ Otherwise, if you have not completed the task and do not need additional informa
 			return `${mirrorIgnoreParsed.join(
 				"\n",
 			)}\n\n(File list truncated. Use list_files on specific subdirectories if you need to explore further.)`
-		} else if (mirrorIgnoreParsed.length === 0 || (mirrorIgnoreParsed.length === 1 && mirrorIgnoreParsed[0] === "")) {
+		} else if (
+			mirrorIgnoreParsed.length === 0 ||
+			(mirrorIgnoreParsed.length === 1 && mirrorIgnoreParsed[0] === "")
+		) {
 			return "No files found."
 		} else {
 			return mirrorIgnoreParsed.join("\n")

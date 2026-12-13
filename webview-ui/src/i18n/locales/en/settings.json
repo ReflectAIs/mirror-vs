@@ -297,6 +297,10 @@
 			"label": "Autonomous Mode",
 			"description": "When enabled, all execute commands and file operations outside the workspace are automatically approved without permission. This is a full trust mode — use with caution."
 		},
+		"autonomousAllowAllCommands": {
+			"label": "Allow all commands in autonomous mode",
+			"description": "Also auto-approve destructive commands (history rewrites, force-push, hard reset, recursive deletes, writes inside version-control metadata) and git commands. Without this, those still require confirmation even in autonomous mode. Only enable if you have backups."
+		},
 		"readOnly": {
 			"label": "Read",
 			"description": "When enabled, the assistant will automatically view directory contents and read files without requiring you to click the Approve button.",

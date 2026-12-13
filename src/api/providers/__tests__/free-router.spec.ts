@@ -12,6 +12,7 @@ import {
 import { OpenRouterHandler } from "../openrouter"
 import { NvidiaHandler } from "../nvidia"
 import { GroqHandler } from "../groq"
+import { getAvailableFreeRouterModels, freeRouterOmniRouteModelId } from "@mirror-vs/types"
 
 vitest.mock("../openrouter")
 vitest.mock("../nvidia")
@@ -96,6 +97,22 @@ describe("FreeRouterHandler", () => {
 	})
 
 	describe("Model Pool and Selection", () => {
+		it("offers OmniRoute only after its gateway API key is configured", () => {
+			expect(getAvailableFreeRouterModels({}).some((model) => model.id === freeRouterOmniRouteModelId)).toBe(
+				false,
+			)
+			expect(
+				getAvailableFreeRouterModels({ omniRouteApiKey: "gateway-key" }).some(
+					(model) => model.id === freeRouterOmniRouteModelId,
+				),
+			).toBe(true)
+		})
+
+		it("does not route a saved OmniRoute selection without its API key", () => {
+			const handler = new FreeRouterHandler({ freeRouterModels: [freeRouterOmniRouteModelId] })
+			expect(handler.getModelPool()).toEqual([])
+		})
+
 		it("returns curated default free models pool in priority order", () => {
 			const handler = new FreeRouterHandler({})
 			const pool = handler.getModelPool()

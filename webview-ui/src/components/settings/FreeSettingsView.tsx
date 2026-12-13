@@ -15,7 +15,6 @@ import {
 } from "lucide-react"
 
 import {
-	type ProviderName,
 	type ProviderSettings,
 	freeRouterDefaultModelId,
 	getAvailableFreeRouterModels,
@@ -41,12 +40,14 @@ interface FreeSettingsViewProps {
 }
 
 interface ProviderEntry {
-	id: ProviderName
+	id: string
 	name: string
 	keyField: keyof ProviderSettings
 	keyUrl: string
 	keyLabel: string
 	keyPlaceholder: string
+	baseUrlField?: keyof ProviderSettings
+	baseUrlPlaceholder?: string
 	accentColor: string
 }
 
@@ -103,6 +104,17 @@ const PROVIDER_ENTRIES: ProviderEntry[] = [
 		keyUrl: "https://openrouter.ai/keys",
 		keyLabel: "Get Key",
 		keyPlaceholder: "sk-or-...",
+		accentColor: "emerald",
+	},
+	{
+		id: "omniroute",
+		name: "OmniRoute",
+		keyField: "omniRouteApiKey",
+		keyUrl: "https://github.com/cheaper-inference/OmniRoute",
+		keyLabel: "Setup Guide",
+		keyPlaceholder: "OmniRoute dashboard API key",
+		baseUrlField: "omniRouteBaseUrl",
+		baseUrlPlaceholder: "http://127.0.0.1:20128/v1",
 		accentColor: "emerald",
 	},
 ]
@@ -296,61 +308,81 @@ export const FreeSettingsView: React.FC<FreeSettingsViewProps> = ({
 							<div
 								key={provider.id}
 								className={cn(
-									"flex items-center gap-3 px-3 py-2.5 rounded-lg border transition-all",
+									"flex flex-col gap-1 px-3 py-2.5 rounded-lg border transition-all",
 									hasKey
 										? `border-vscode-editorGroup-border/60 bg-vscode-editor-background ring-1 ${accent.ring}`
 										: "border-vscode-editorGroup-border/40 bg-vscode-editor-background/60",
 								)}>
-								<div
-									className={cn(
-										"w-2 h-2 rounded-full shrink-0 transition-colors",
-										hasKey ? accent.dot : "bg-vscode-descriptionForeground/30",
-									)}
-								/>
-								<div className="w-24 shrink-0">
-									<span className="text-[12px] font-semibold text-vscode-foreground">
-										{provider.name}
-									</span>
-								</div>
-								<div className="relative flex items-center flex-1 min-w-0">
-									<VSCodeTextField
-										type={isVisible ? "text" : "password"}
-										value={keyVal}
-										onInput={(e: any) =>
-											setApiConfigurationField(provider.keyField, e.target.value)
-										}
-										placeholder={provider.keyPlaceholder}
-										className="w-full text-xs"
-									/>
-									<button
-										type="button"
-										onClick={() => toggleKeyVisibility(provider.id)}
-										className="absolute right-2 text-vscode-descriptionForeground hover:text-vscode-foreground p-0.5 border-none bg-transparent cursor-pointer">
-										{isVisible ? (
-											<EyeOff className="w-3.5 h-3.5" />
-										) : (
-											<Eye className="w-3.5 h-3.5" />
-										)}
-									</button>
-								</div>
-								{hasKey ? (
-									<span
+								<div className="flex items-center gap-3 w-full min-w-0">
+									<div
 										className={cn(
-											"shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border",
-											accent.badge,
-										)}>
-										<Check className="w-2.5 h-2.5" />
-										Connected
-									</span>
-								) : (
-									<a
-										href={provider.keyUrl}
-										target="_blank"
-										rel="noopener noreferrer"
-										className="shrink-0 inline-flex items-center gap-1 text-[11px] text-vscode-textLink-foreground hover:underline whitespace-nowrap">
-										{provider.keyLabel}
-										<ExternalLink className="w-2.5 h-2.5" />
-									</a>
+											"w-2 h-2 rounded-full shrink-0 transition-colors",
+											hasKey ? accent.dot : "bg-vscode-descriptionForeground/30",
+										)}
+									/>
+									<div className="w-24 shrink-0">
+										<span className="text-[12px] font-semibold text-vscode-foreground">
+											{provider.name}
+										</span>
+									</div>
+									<div className="relative flex items-center flex-1 min-w-0">
+										<VSCodeTextField
+											type={isVisible ? "text" : "password"}
+											value={keyVal}
+											onInput={(e: any) =>
+												setApiConfigurationField(provider.keyField, e.target.value)
+											}
+											placeholder={provider.keyPlaceholder}
+											className="w-full text-xs"
+										/>
+										<button
+											type="button"
+											onClick={() => toggleKeyVisibility(provider.id)}
+											className="absolute right-2 text-vscode-descriptionForeground hover:text-vscode-foreground p-0.5 border-none bg-transparent cursor-pointer">
+											{isVisible ? (
+												<EyeOff className="w-3.5 h-3.5" />
+											) : (
+												<Eye className="w-3.5 h-3.5" />
+											)}
+										</button>
+									</div>
+									{provider.baseUrlField && (
+										<div className="flex items-center gap-1.5 w-64 shrink-0">
+											<span className="text-[10px] text-vscode-descriptionForeground">URL</span>
+											<VSCodeTextField
+												value={(apiConfig[provider.baseUrlField] as string) || ""}
+												onInput={(e: any) =>
+													setApiConfigurationField(provider.baseUrlField!, e.target.value)
+												}
+												placeholder={provider.baseUrlPlaceholder}
+												className="w-full text-xs"
+											/>
+										</div>
+									)}
+									{hasKey ? (
+										<span
+											className={cn(
+												"shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium border",
+												accent.badge,
+											)}>
+											<Check className="w-2.5 h-2.5" />
+											Connected
+										</span>
+									) : (
+										<a
+											href={provider.keyUrl}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="shrink-0 inline-flex items-center gap-1 text-[11px] text-vscode-textLink-foreground hover:underline whitespace-nowrap">
+											{provider.keyLabel}
+											<ExternalLink className="w-2.5 h-2.5" />
+										</a>
+									)}
+								</div>
+								{provider.id === "omniroute" && (
+									<div className="ml-[calc(6rem+0.75rem)] text-[10px] text-vscode-descriptionForeground">
+										Requires a running OmniRoute server; create its API key in the local dashboard.
+									</div>
 								)}
 							</div>
 						)

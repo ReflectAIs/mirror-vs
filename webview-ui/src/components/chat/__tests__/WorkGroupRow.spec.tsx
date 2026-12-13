@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from "@testing-library/react"
 import type { MirrorMessage } from "@mirror-vs/types"
 
 import { WorkGroupRow, formatWorkDuration } from "../WorkGroupRow"
-import { groupWorkMessages } from "../hooks/useChatMessages"
+import { groupWorkMessages, mergeOptimisticUserMessages } from "../hooks/useChatMessages"
 
 describe("WorkGroupRow & groupWorkMessages", () => {
 	it("formats duration cleanly", () => {
@@ -28,6 +28,18 @@ describe("WorkGroupRow & groupWorkMessages", () => {
 		expect((grouped[1] as any).workGroupItems).toHaveLength(3)
 		expect((grouped[1] as any).workGroupDurationMs).toBe(10_000)
 		expect(grouped[2].say).toBe("text")
+	})
+
+	it("keeps an optimistic user message between work rows at its timestamp position", () => {
+		const messages: MirrorMessage[] = [
+			{ type: "say", say: "reasoning", ts: 1000, text: "first work" },
+			{ type: "say", say: "reasoning", ts: 3000, text: "second work" },
+		]
+		const optimistic: MirrorMessage[] = [{ type: "say", say: "user_feedback", ts: 2000, text: "steer task" }]
+
+		const grouped = groupWorkMessages(mergeOptimisticUserMessages(messages, optimistic))
+		expect(grouped.map((message) => message.say)).toEqual(["work_group", "user_feedback", "work_group"])
+		expect(grouped[1].text).toBe("steer task")
 	})
 
 	it("keeps <work_note> inside work_group while keeping normal text visible outside and starting a new work_group below", () => {
@@ -305,5 +317,90 @@ describe("WorkGroupRow & groupWorkMessages", () => {
 		const finishedGrouped = groupWorkMessages(withReasoningDuration)
 		expect((finishedGrouped[1] as any).say).toBe("work_group")
 		expect((finishedGrouped[1] as any).workGroupDurationMs).toBe(15_500)
+	})
+
+	describe("work panel auto-scroll", () => {
+		// Unique group keys per test: WorkGroupRow caches expanded state in a module-level
+		// Map keyed by items[0].ts, so reusing timestamps would leak state between tests.
+		const makeItems = (base: number): MirrorMessage[] => [
+			{ type: "ask", ask: "command", ts: base, text: "ls", isAnswered: true },
+			{ type: "ask", ask: "command", ts: base + 1000, text: "pwd", isAnswered: true },
+		]
+
+		function mockScrollMetrics(el: HTMLElement, scrollHeight: number, clientHeight: number) {
+			Object.defineProperty(el, "scrollHeight", { value: scrollHeight, configurable: true })
+			Object.defineProperty(el, "clientHeight", { value: clientHeight, configurable: true })
+		}
+
+		const flushFrame = () => new Promise((r) => requestAnimationFrame(() => r(null)))
+
+		it("scrolls the panel to the bottom when it is opened", async () => {
+			// jsdom does not implement Element.scrollTo, so install it before spying.
+			// Collapsing unmounts the panel and re-opening mounts a fresh node, so spy on the
+			// prototype to catch whichever node the open effect ends up scrolling.
+			const originalScrollTo = (HTMLElement.prototype as any).scrollTo
+			;(HTMLElement.prototype as any).scrollTo = () => {}
+			const scrollTo = vi.spyOn(HTMLElement.prototype as any, "scrollTo").mockImplementation(() => {})
+			const scrollHeightSpy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(1000)
+
+			try {
+				const { container } = render(
+					<WorkGroupRow
+						items={makeItems(10_000)}
+						durationMs={1000}
+						renderItem={(item) => <div>{item.ask}</div>}
+					/>,
+				)
+				fireEvent.click(screen.getByRole("button"))
+				await flushFrame()
+
+				expect(container.querySelector('[data-testid="work-group-scroll"]')).toBeTruthy()
+
+				// Collapse then re-open so the open effect runs with metrics in place.
+				fireEvent.click(screen.getByRole("button"))
+				fireEvent.click(screen.getByRole("button"))
+				await flushFrame()
+
+				expect(scrollTo).toHaveBeenCalledWith({ top: 1000, behavior: "auto" })
+			} finally {
+				scrollTo.mockRestore()
+				scrollHeightSpy.mockRestore()
+				if (originalScrollTo === undefined) {
+					delete (HTMLElement.prototype as any).scrollTo
+				} else {
+					;(HTMLElement.prototype as any).scrollTo = originalScrollTo
+				}
+			}
+		})
+
+		it("stops following new output after the user scrolls up", async () => {
+			const items = makeItems(20_000)
+			const { container, rerender } = render(
+				<WorkGroupRow items={items} durationMs={1000} renderItem={(item) => <div>{item.ask}</div>} />,
+			)
+			fireEvent.click(screen.getByRole("button"))
+			await flushFrame()
+
+			const panel = container.querySelector('[data-testid="work-group-scroll"]') as HTMLElement
+			mockScrollMetrics(panel, 1000, 200)
+			const scrollTo = vi.fn()
+			panel.scrollTo = scrollTo
+
+			// User scrolls up: far from the bottom.
+			panel.scrollTop = 100
+			fireEvent.scroll(panel)
+			scrollTo.mockClear()
+
+			rerender(
+				<WorkGroupRow
+					items={[...items, { type: "ask", ask: "command", ts: 21_000, text: "whoami", isAnswered: true }]}
+					durationMs={1000}
+					renderItem={(item) => <div>{item.ask}</div>}
+				/>,
+			)
+			await flushFrame()
+
+			expect(scrollTo).not.toHaveBeenCalled()
+		})
 	})
 })

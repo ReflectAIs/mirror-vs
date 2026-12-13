@@ -34,6 +34,7 @@ import edit_file from "./edit_file"
 import searchFiles from "./search_files"
 import switchMode from "./switch_mode"
 import updateTodoList from "./update_todo_list"
+import recordFinding from "./record_finding"
 import webSearch from "./web_search"
 import writeToFile from "./write_to_file"
 import getWorkspaceFileTree from "./get_workspace_file_tree"
@@ -107,6 +108,7 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		searchFiles,
 		switchMode,
 		updateTodoList,
+		recordFinding,
 		webSearch,
 		writeToFile,
 		getWorkspaceFileTree,

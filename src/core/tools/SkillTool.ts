@@ -11,13 +11,17 @@ import {
 interface SkillParams {
 	skill: string
 	args?: string
+	/** Optional section heading to load instead of the whole skill body. */
+	section?: string
+	/** When true, load the full body instead of the summary + heading index. */
+	full?: boolean
 }
 
 export class SkillTool extends BaseTool<"skill"> {
 	readonly name = "skill" as const
 
 	async execute(params: SkillParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
-		const { skill: skillName, args } = params
+		const { skill: skillName, args, section, full } = params
 		const { askApproval, handleError, pushToolResult } = callbacks
 
 		try {
@@ -47,8 +51,19 @@ export class SkillTool extends BaseTool<"skill"> {
 			const state = await provider?.getState()
 			const currentMode = state?.mode ?? "code"
 
-			// Fetch skill content
-			const skillContent = await resolveSkillContentForMode(skillsManager, skillName, currentMode)
+			// Fetch skill content. Default to a summary + heading index (~500-800
+			// tokens) so selecting a skill does not load the whole ~5k body. The
+			// model can then request a specific section, or pass full=true.
+			let skillContent = await resolveSkillContentForMode(skillsManager, skillName, currentMode)
+
+			if (skillContent && section) {
+				const sectionContent = await skillsManager.getSkillSection?.(skillName, section, currentMode)
+				if (sectionContent) skillContent = sectionContent
+			} else if (skillContent && !full) {
+				// Fall back to the full body when summary support is unavailable.
+				const summary = await skillsManager.getSkillSummary?.(skillName, currentMode)
+				if (summary) skillContent = summary
+			}
 
 			if (!skillContent) {
 				// Get available skills for error message

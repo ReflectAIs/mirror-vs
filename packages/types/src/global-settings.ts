@@ -100,6 +100,13 @@ export const globalSettingsSchema = z.object({
 
 	autoApprovalEnabled: z.boolean().optional(),
 	autonomousMode: z.boolean().optional(),
+	/**
+	 * When autonomous mode is on, also auto-approve risky commands (history
+	 * rewrites, force-push, hard reset, recursive deletes, writes inside VCS
+	 * metadata) and git commands. Defaults to false so destructive operations
+	 * still require confirmation unless the user explicitly opts in.
+	 */
+	autonomousAllowAllCommands: z.boolean().optional(),
 	alwaysAllowReadOnly: z.boolean().optional(),
 	alwaysAllowReadOnlyOutsideWorkspace: z.boolean().optional(),
 	alwaysAllowWrite: z.boolean().optional(),
@@ -129,6 +136,40 @@ export const globalSettingsSchema = z.object({
 	autoCondenseContextPercent: z.number().optional(),
 	condenseProvider: z.string().optional(),
 	condenseModelId: z.string().optional(),
+
+	/**
+	 * Extra confirmation gate for risky actions (destructive shell commands).
+	 * "off" disables this layer, "ask" is the default, "always" confirms even
+	 * when autonomous mode is allowed to approve everything.
+	 */
+	riskyActionReview: z.enum(["off", "ask", "always"]).optional(),
+
+	/**
+	 * Where planning/review should run relative to execution. The harness never
+	 * hard-codes model names; the user maps models to roles here.
+	 */
+	plannerRouting: z.enum(["off", "plan-only", "plan-and-review"]).optional(),
+	plannerModelId: z.string().optional(),
+	reviewerModelId: z.string().optional(),
+
+	/**
+	 * Per-model harness tuning, keyed by model id (exact match or longest prefix).
+	 */
+	modelCapabilityProfiles: z
+		.record(
+			z.string(),
+			z.object({
+				commandBatchSize: z.number().min(1).optional(),
+				promptVerbosity: z.enum(["concise", "normal", "detailed"]).optional(),
+				validationStrictness: z.enum(["lenient", "standard", "strict"]).optional(),
+				retryBudget: z.number().min(0).optional(),
+				outputCapBytes: z.number().min(1000).optional(),
+			}),
+		)
+		.optional(),
+
+	/** Warn when free space on the workspace volume drops below this many MB. */
+	diskSpaceWarningThresholdMb: z.number().min(0).optional(),
 
 	/**
 	 * Whether to include current time in the environment details

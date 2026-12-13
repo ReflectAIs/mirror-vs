@@ -89,9 +89,281 @@ const PREDEFINED_SKILLS: PredefinedSkillTemplate[] = [
 3. **Test Coverage**: Verify new behavior and regression cases have focused, deterministic tests.
 4. **Review Summary**: List blocking issues first, then non-blocking suggestions.`,
 	},
+	{
+		name: "repo-content-scan",
+		description:
+			"Scans a repository's full history for suspicious content using one grep pass plus structural heuristics, without writing ad-hoc scripts.",
+		instructions: `# Repository Content Scan
+
+## Golden Rules
+- Never write a new scan script per run. Use the commands below, adapted with \`execute_command\`.
+- Always scan ALL refs, not just the current branch. Remote-only refs are a blind spot.
+- Keep full output in a file; read it with \`read_command_output\` rather than printing it inline.
+
+## Step 1: Enumerate refs
+\`\`\`
+git for-each-ref --format='%(refname:short)' refs/heads refs/tags
+git ls-remote --heads --tags origin
+\`\`\`
+Compare the two lists. Any ref present remotely but not locally is a blind spot — fetch it before scanning.
+
+## Step 2: One grep pass over all commits
+\`\`\`
+git grep -I -P -n --full-name '<pattern1>|<pattern2>' $(git rev-list --all) > /tmp/scan.txt 2>&1
+\`\`\`
+Use \`-P\` for PCRE patterns. If the shell lacks PCRE support, fall back to \`-E\` with POSIX patterns.
+Batch the commit list if it is very large to stay under the argument limit.
+
+## Step 3: Structural heuristics
+Signatures alone miss novel payloads. Also flag:
+- Files whose size is a large outlier versus other files with the same name across history.
+- Lines longer than ~2000 characters.
+- Long whitespace runs followed by code.
+- Obfuscated identifier patterns such as \`_0x[0-9a-f]{4,}\`.
+
+## Step 4: Report
+For each hit, report the path, the commit, and which refs contain it. Deduplicate by path — the same file is usually hit in many commits.`,
+	},
+	{
+		name: "history-rewrite",
+		description:
+			"Guarded workflow for rewriting repository history: bundle, dry-run in a temp clone, compare, apply, re-sweep — in that fixed order.",
+		instructions: `# Guarded History Rewrite
+
+## Golden Rules
+- Never rewrite history without a verified backup bundle first.
+- Never run the rewrite directly in the real repository before a dry-run in a temp clone.
+- Callback flags take an INLINE code body, never a file path. A path is evaluated as a string literal and silently drops every file.
+- Always compare refs and commit counts before and after. A ref-count drop means stop and restore.
+
+## Step 1: Bundle
+\`\`\`
+git bundle create /tmp/backup.bundle --all
+git bundle verify /tmp/backup.bundle
+\`\`\`
+Both commands must succeed. If verify fails, stop.
+
+## Step 2: Dry-run in a temp clone
+\`\`\`
+git clone --mirror . /tmp/dryrun-repo
+cd /tmp/dryrun-repo && <the rewrite command>
+\`\`\`
+Run the exact command you intend to use, in the clone.
+
+## Step 3: Compare
+In the clone, check:
+\`\`\`
+git rev-list --all --count
+git for-each-ref --format='%(refname:short)' refs/heads refs/tags
+git ls-tree -r --name-only <each-ref> | wc -l
+\`\`\`
+If any ref disappeared, any ref now has zero files, or the commit count collapsed, the command is wrong. Do not apply it.
+
+## Step 4: Apply
+Only after a clean dry-run, run the same command in the real repository.
+
+## Step 5: Re-sweep
+Re-run the scan skill and confirm the target content is gone from every ref.
+
+## Restore
+If anything went wrong:
+\`\`\`
+git fetch /tmp/backup.bundle 'refs/*:refs/*'
+\`\`\`
+
+## Verified command templates
+Remove a path from all history:
+\`\`\`
+git filter-repo --path <path> --invert-paths
+\`\`\`
+Rename files (inline callback body — note the quotes):
+\`\`\`
+git filter-repo --filename-callback 'return filename.replace(b"<old>", b"<new>")'
+\`\`\`
+Strip content (inline callback body):
+\`\`\`
+git filter-repo --blob-callback 'if b"<pattern>" in blob.data: blob.data = blob.data.replace(b"<pattern>", b"")'
+\`\`\``,
+	},
+	{
+		name: "verified-command-templates",
+		description:
+			"Fill-in command templates for operations that are easy to improvise incorrectly, with the exact argument shapes that work.",
+		instructions: `# Verified Command Templates
+
+## Golden Rules
+- Prefer a template over improvising. Improvised argument shapes are the most common source of silent data loss.
+- Fill every placeholder. Never run a command that still contains \`<...>\`.
+- Flags that expect an inline expression must receive code, not a path.
+
+## History rewrite
+Remove a path from all history:
+\`\`\`
+git filter-repo --path <path> --invert-paths
+\`\`\`
+Rename files — inline callback body:
+\`\`\`
+git filter-repo --filename-callback 'return filename.replace(b"<old>", b"<new>")'
+\`\`\`
+Strip content — inline callback body:
+\`\`\`
+git filter-repo --blob-callback 'if b"<pattern>" in blob.data: blob.data = blob.data.replace(b"<pattern>", b"")'
+\`\`\`
+
+## Backup and restore
+\`\`\`
+git bundle create <bundle-path> --all
+git bundle verify <bundle-path>
+git fetch <bundle-path> 'refs/*:refs/*'
+\`\`\`
+
+## Repository scan
+\`\`\`
+git grep -I -P -n --full-name '<pattern>' $(git rev-list --all) > <out-file> 2>&1
+\`\`\`
+
+## Long-running command
+\`\`\`
+<command> > <out-file> 2>&1
+\`\`\`
+Then read \`<out-file>\` with \`read_command_output\`. Never pipe into \`tail\`/\`head\`.`,
+	},
 ]
 
 const PREDEFINED_SKILL_NAMES = new Set(PREDEFINED_SKILLS.map((s) => s.name))
+
+const BUNDLED_SKILLS: Array<{ pack: string; names: string[] }> = [
+	{ pack: "ponytail", names: ["ponytail"] },
+	{ pack: "unslop", names: ["unslop"] },
+	{
+		pack: "egm",
+		names: [
+			"egm",
+			"egm-bootstrap",
+			"egm-brainstorm",
+			"egm-draft",
+			"egm-drift-report",
+			"egm-lite",
+			"egm-resolve",
+			"egm-review",
+			"egm-review-loop",
+		],
+	},
+	{ pack: "agent-reach", names: ["agent-reach"] },
+	{ pack: "cloudflare-security-audit", names: ["cloudflare-security-audit"] },
+]
+
+const PREDEFINED_SKILL_NAMES_ALL = new Set([...PREDEFINED_SKILL_NAMES, ...BUNDLED_SKILLS.flatMap((pack) => pack.names)])
+
+const PREDEFINED_SKILLS_ENABLED_BY_DEFAULT = new Set(["agent-reach"])
+
+const LEGACY_PREDEFINED_SKILL_NAMES = [
+	"qa-browser-tester",
+	"security-audit",
+	"performance-profiler",
+	"api-contract-review",
+	"pr-code-review",
+	"repo-content-scan",
+	"history-rewrite",
+	"verified-command-templates",
+]
+
+/** Maximum characters of preamble kept in a skill summary. */
+const SKILL_SUMMARY_PREAMBLE_CHARS = 1200
+
+/**
+ * Split a skill body into a short preamble (golden rules) plus a heading index.
+ * Used to keep initial skill selection cheap while still telling the model what
+ * sections exist and how to fetch them.
+ */
+/**
+ * Headings whose content is treated as critical rules and always included in the
+ * summary, regardless of where they appear in the body.
+ */
+const CRITICAL_SECTION_RE = /^(?:golden rules?|critical rules?|safety|must|never|important|warnings?)\b/i
+
+export function summarizeSkillBody(body: string): { summary: string; index: string[] } {
+	const lines = body.split("\n")
+	const headings: string[] = []
+	let firstHeadingLine = lines.length
+
+	for (let i = 0; i < lines.length; i++) {
+		const m = lines[i].match(/^(#{1,6})\s+(.*\S)\s*$/)
+		if (!m) continue
+		// A leading H1 is the skill title — keep it in the preamble rather than
+		// treating it as the first section, so the golden rules that follow it are
+		// not dropped from the summary.
+		if (m[1].length === 1 && headings.length === 0 && firstHeadingLine === lines.length) {
+			continue
+		}
+		if (firstHeadingLine === lines.length) firstHeadingLine = i
+		headings.push(m[2])
+	}
+
+	const preamble = lines.slice(0, firstHeadingLine).join("\n").trim()
+	const trimmedPreamble =
+		preamble.length > SKILL_SUMMARY_PREAMBLE_CHARS
+			? preamble.slice(0, SKILL_SUMMARY_PREAMBLE_CHARS) + "\n…[preamble truncated]"
+			: preamble
+
+	// Always include critical-rule sections, wherever they appear. A summary that
+	// drops the safety rules is worse than no summary at all.
+	const criticalBlocks: string[] = []
+	for (const heading of headings) {
+		if (!CRITICAL_SECTION_RE.test(heading)) continue
+		const section = extractSkillSection(body, heading)
+		if (section) criticalBlocks.push(section)
+	}
+
+	const indexBlock =
+		headings.length > 0
+			? [
+					"",
+					'SECTIONS (load on demand with skill(name, section="<heading>")):',
+					...headings.map((h) => `- ${h}`),
+				].join("\n")
+			: ""
+
+	const parts = [trimmedPreamble, ...criticalBlocks, indexBlock].filter(Boolean)
+	return { summary: parts.join("\n\n").trim(), index: headings }
+}
+
+/**
+ * Extract a single section from a skill body by heading name (case-insensitive,
+ * prefix match). Returns the heading and everything up to the next heading of
+ * the same or higher level.
+ */
+export function extractSkillSection(body: string, section: string): string | null {
+	const lines = body.split("\n")
+	const target = section.trim().toLowerCase()
+
+	let start = -1
+	let startLevel = 0
+
+	for (let i = 0; i < lines.length; i++) {
+		const m = lines[i].match(/^(#{1,6})\s+(.*\S)\s*$/)
+		if (!m) continue
+		const heading = m[2].trim().toLowerCase()
+		if (heading === target || heading.startsWith(target)) {
+			start = i
+			startLevel = m[1].length
+			break
+		}
+	}
+
+	if (start === -1) return null
+
+	let end = lines.length
+	for (let i = start + 1; i < lines.length; i++) {
+		const m = lines[i].match(/^(#{1,6})\s+/)
+		if (m && m[1].length <= startLevel) {
+			end = i
+			break
+		}
+	}
+
+	return lines.slice(start, end).join("\n").trim()
+}
 
 export class SkillsManager {
 	private skills: Map<string, SkillMetadata> = new Map()
@@ -125,14 +397,36 @@ export class SkillsManager {
 		if (!globalState || typeof globalState.get !== "function") {
 			return
 		}
-		if (globalState.get<boolean>("predefinedSkillsSeeded")) {
-			return
-		}
-
 		try {
 			const globalSkillsDir = path.join(getGlobalMirrorDirectory(), "skills")
 			const existingDisabled = provider?.contextProxy?.getValue?.("disabledSkills") ?? []
 			const disabledSet = new Set<string>(Array.isArray(existingDisabled) ? existingDisabled : [])
+			const previouslySeeded =
+				globalState.get<string[]>("predefinedSkillCatalogNames") ??
+				(globalState.get<boolean>("predefinedSkillsSeeded") ? LEGACY_PREDEFINED_SKILL_NAMES : [])
+			const seededSet = new Set(previouslySeeded)
+
+			// Preserve upstream layouts so relative references and helper scripts keep working.
+			const extensionPath = provider?.context?.extensionPath
+			if (extensionPath) {
+				const packagedSkillsDir = path.join(extensionPath, "dist", "predefined-skills")
+				const installedPacksDir = path.join(getGlobalMirrorDirectory(), "predefined-skills")
+				for (const { pack } of BUNDLED_SKILLS) {
+					const sourceDir = path.join(packagedSkillsDir, pack)
+					const targetDir = path.join(installedPacksDir, pack)
+					if (await directoryExists(sourceDir)) {
+						await fs.mkdir(installedPacksDir, { recursive: true })
+						// Merge additions from extension updates into existing packs. With
+						// force:false, existing user files are preserved while newly bundled
+						// skills and support files become available.
+						await fs.cp(sourceDir, targetDir, {
+							recursive: true,
+							force: false,
+							errorOnExist: false,
+						})
+					}
+				}
+			}
 
 			for (const tpl of PREDEFINED_SKILLS) {
 				const skillDir = path.join(globalSkillsDir, tpl.name)
@@ -149,12 +443,20 @@ export class SkillsManager {
 					const content = matter.stringify(tpl.instructions, frontmatterData)
 					await fs.writeFile(skillMdPath, content, "utf-8")
 				}
-				disabledSet.add(tpl.name)
+				if (!seededSet.has(tpl.name)) disabledSet.add(tpl.name)
+			}
+			for (const { names } of BUNDLED_SKILLS) {
+				for (const name of names) {
+					if (!seededSet.has(name) && !PREDEFINED_SKILLS_ENABLED_BY_DEFAULT.has(name)) {
+						disabledSet.add(name)
+					}
+				}
 			}
 
 			if (provider?.contextProxy?.setValue) {
 				await provider.contextProxy.setValue("disabledSkills", Array.from(disabledSet))
 			}
+			await globalState.update("predefinedSkillCatalogNames", Array.from(PREDEFINED_SKILL_NAMES_ALL))
 			await globalState.update("predefinedSkillsSeeded", true)
 		} catch (error) {
 			console.error("[SkillsManager] Failed to seed predefined skills:", error)
@@ -428,6 +730,39 @@ export class SkillsManager {
 	}
 
 	/**
+	 * Return a lightweight skill summary: the golden rules / preamble plus a
+	 * heading index, instead of the whole body. Keeps initial skill selection to
+	 * roughly 500-800 tokens; sections can then be fetched on demand with
+	 * `getSkillSection`.
+	 */
+	async getSkillSummary(name: string, currentMode?: string): Promise<SkillContent | null> {
+		const full = await this.getSkillContent(name, currentMode)
+		if (!full) return null
+
+		const { summary, index } = summarizeSkillBody(full.instructions)
+		return {
+			...full,
+			instructions: summary,
+			sectionIndex: index,
+		}
+	}
+
+	/**
+	 * Return a single named section of a skill body (e.g. section="Step 6").
+	 * Falls back to the full body when the section cannot be found.
+	 */
+	async getSkillSection(name: string, section: string, currentMode?: string): Promise<SkillContent | null> {
+		const full = await this.getSkillContent(name, currentMode)
+		if (!full) return null
+
+		const extracted = extractSkillSection(full.instructions, section)
+		return {
+			...full,
+			instructions: extracted ?? full.instructions,
+		}
+	}
+
+	/**
 	 * Get all skills metadata (for UI display)
 	 * Returns skills from all sources without content
 	 */
@@ -436,7 +771,7 @@ export class SkillsManager {
 		return this.getAllSkills().map((skill) => ({
 			...skill,
 			disabled: disabledSet.has(skill.name),
-			predefined: PREDEFINED_SKILL_NAMES.has(skill.name),
+			predefined: PREDEFINED_SKILL_NAMES_ALL.has(skill.name),
 		}))
 	}
 
@@ -730,6 +1065,14 @@ Add your skill instructions here.
 
 		// Get list of modes to check for mode-specific skills
 		const modesList = await this.getAvailableModes()
+
+		// Bundled packs are the lowest-priority source. User and project copies override them.
+		for (const { pack } of BUNDLED_SKILLS) {
+			dirs.push({
+				dir: path.join(globalMirrorDir, "predefined-skills", pack, "skills"),
+				source: "global",
+			})
+		}
 
 		// Priority rules for skills with the same name:
 		// 1. Source level: project > global (handled by shouldOverrideSkill in getSkillsForMode)

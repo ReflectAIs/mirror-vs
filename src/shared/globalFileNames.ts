@@ -5,6 +5,7 @@ export const GlobalFileNames = {
 	mcpSettings: "mcp_settings.json",
 	customModes: "custom_modes.yaml",
 	taskMetadata: "task_metadata.json",
+	findings: "findings.json",
 	historyItem: "history_item.json",
 	historyIndex: "_index.json",
 }

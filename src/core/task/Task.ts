@@ -100,6 +100,8 @@ import { MirrorProvider } from "../webview/MirrorProvider"
 import { MultiSearchReplaceDiffStrategy } from "../diff/strategies/multi-search-replace"
 import { type ApiMessage, readApiMessages } from "../task-persistence"
 import { getEnvironmentDetails } from "../environment/getEnvironmentDetails"
+import { type BlockedIntentState } from "../environment/policyBlocks"
+import { type Pitfall, recordPitfall } from "../environment/pitfalls"
 import { checkContextWindowExceededError } from "../context/context-management/context-error-handling"
 import {
 	type CheckpointDiffOptions,
@@ -459,7 +461,6 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	public _waitingForCallbackCommand?: string
 
 	public get isWaitingForCallback(): boolean {
-		if (this._isWaitingForCallback) return true
 		if (
 			this.isLoopActive ||
 			this.isStreaming ||
@@ -470,9 +471,18 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 		) {
 			return false
 		}
-		return Boolean(
-			this.terminalProcess !== undefined || TerminalRegistry.getTerminals(true, this.taskId).length > 0,
-		)
+
+		// The explicit flag can outlive a terminal process when a command times out,
+		// is aborted, or its callback is lost. Only expose callback-waiting while
+		// there is still a live process/terminal capable of producing that callback.
+		const hasActiveTerminal =
+			this.terminalProcess !== undefined || TerminalRegistry.getTerminals(true, this.taskId).length > 0
+		if (!hasActiveTerminal) {
+			this._isWaitingForCallback = false
+			this._waitingForCallbackCommand = undefined
+			return false
+		}
+		return this._isWaitingForCallback || hasActiveTerminal
 	}
 
 	public set isWaitingForCallback(val: boolean) {
@@ -593,6 +603,11 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	experiments?: Record<string, boolean>
 	sandboxPath?: string
 	worktreePath?: string
+
+	// Harness state
+	policyBlockState?: BlockedIntentState
+	approvedRemoteHosts?: string[]
+	pitfalls?: Pitfall[]
 
 	constructor({
 		provider,
@@ -1303,6 +1318,9 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 	}
 
 	public async condenseContext(): Promise<void> {
+		// Condensation drops the earlier reminder table from context, so force a
+		// full refresh on the next environment-details build.
+		;(this as any).forceFullReminder = true
 		return this.contextManager.condenseContext()
 	}
 
@@ -1563,6 +1581,12 @@ export class Task extends EventEmitter<TaskEvents> implements TaskLike {
 
 	public recordToolError(toolName: ToolName, error?: string) {
 		return this.toolTrackingManager.recordToolError(toolName, error)
+	}
+
+	/** Record a failed attempt as a pitfall (separate from explicit findings). */
+	public recordPitfall(toolName: string, text: string): void {
+		const key = `${toolName}:${text.replace(/\s+/g, " ").slice(0, 80)}`
+		this.pitfalls = recordPitfall(this.pitfalls ?? [], key, text)
 	}
 
 	// Getters — delegated to TaskGetters

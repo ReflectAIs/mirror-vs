@@ -6,6 +6,8 @@ import {
 	DEFAULT_FREE_ROUTER_MODELS,
 	getSelectedFreeRouterModels,
 	getAvailableFreeRouterModels,
+	freeRouterOmniRouteModelId,
+	freeRouterOmniRouteDefaultBaseUrl,
 	type ModelInfo,
 } from "@mirror-vs/types"
 
@@ -36,6 +38,26 @@ const modelHealthMap = new Map<string, ModelHealth>()
  * Default cooldown period when a free model hits rate limits or quota exhaustion (10 minutes).
  */
 export const DEFAULT_FREE_ROUTER_COOLDOWN_MS = 10 * 60 * 1000
+
+function normalizeOmniRouteBaseUrl(value?: string): string {
+	const baseUrl = (value?.trim() || freeRouterOmniRouteDefaultBaseUrl).replace(/\/+$/, "")
+	return /\/v1$/i.test(baseUrl) ? baseUrl : `${baseUrl}/v1`
+}
+
+class OmniRouteHandler extends OpenRouterHandler {
+	constructor(options: ApiHandlerOptions) {
+		super(options)
+		this.models[options.openRouterModelId || "auto/best-free"] = freeRouterModels[freeRouterOmniRouteModelId]
+	}
+
+	protected override shouldLoadDynamicModels(): boolean {
+		return false
+	}
+
+	override async fetchModel() {
+		return this.getModel()
+	}
+}
 
 /**
  * Returns the current health state of all tracked free models.
@@ -237,6 +259,19 @@ export class FreeRouterHandler extends BaseProvider {
 	 * Dispatches to Groq, Cerebras, NVIDIA, SambaNova, Gemini, or OpenRouter based on model prefix.
 	 */
 	public buildCandidateHandler(candidateModelId: string) {
+		if (candidateModelId === freeRouterOmniRouteModelId || candidateModelId.startsWith("omniroute/")) {
+			const modelId =
+				candidateModelId === freeRouterOmniRouteModelId
+					? "auto/best-free"
+					: candidateModelId.slice("omniroute/".length)
+			return new OmniRouteHandler({
+				...this.options,
+				openRouterModelId: modelId,
+				openRouterApiKey: this.options.omniRouteApiKey,
+				openRouterBaseUrl: normalizeOmniRouteBaseUrl(this.options.omniRouteBaseUrl),
+			})
+		}
+
 		if (candidateModelId.startsWith("groq/")) {
 			const modelId = candidateModelId.replace(/^groq\//, "")
 			return new GroqHandler({
@@ -297,7 +332,9 @@ export class FreeRouterHandler extends BaseProvider {
 	public getModelPool(): string[] {
 		// 1. If user explicitly specified models in settings (custom/selected models), use them
 		if (Array.isArray(this.options.freeRouterModels) && this.options.freeRouterModels.length > 0) {
-			const pool = [...this.options.freeRouterModels]
+			const pool = this.options.omniRouteApiKey?.trim()
+				? [...this.options.freeRouterModels]
+				: this.options.freeRouterModels.filter((id) => !id.startsWith("omniroute/"))
 			if (this.options.apiModelId && this.options.apiModelId.trim()) {
 				const preferred = this.options.apiModelId.trim()
 				if (pool.includes(preferred)) {
@@ -332,6 +369,10 @@ export class FreeRouterHandler extends BaseProvider {
 
 		if (this.options.geminiApiKey) {
 			pool.push("gemini/gemini-2.5-flash", "gemini/gemini-2.0-flash")
+		}
+
+		if (this.options.omniRouteApiKey?.trim()) {
+			pool.push(freeRouterOmniRouteModelId)
 		}
 
 		// Always include OpenRouter free models as resilient baseline

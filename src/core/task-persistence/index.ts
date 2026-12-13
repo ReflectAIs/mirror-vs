@@ -1,5 +1,6 @@
 export { type ApiMessage, readApiMessages, saveApiMessages } from "./apiMessages"
 export { readTaskMessages, saveTaskMessages } from "./taskMessages"
 export { readTaskFileEdits, saveTaskFileEdits } from "./taskFileEdits"
+export { readFindings, saveFindings } from "./findingsStore"
 export { taskMetadata } from "./taskMetadata"
 export { TaskHistoryStore } from "./TaskHistoryStore"

@@ -22,6 +22,12 @@ import { TaskUserInteraction } from "../TaskUserInteraction"
 // "completes" but the loop sends "no tools used" → model calls
 // attempt_completion again → another yesButtonClicked → infinite loop,
 // queue never drains.
+//
+// IMPORTANT: ask() itself calls tryDrainQueuedMessage() once it has
+// registered its message (messages queued while the previous round was
+// streaming must not be missed). Tests therefore never call
+// tryDrainQueuedMessage() a second time on a completion_result ask that
+// already drained internally — that would dequeue two messages for one ask.
 
 describe("Task.ask queued message drain", () => {
 	// Shared setup for a bare Task prototype (no constructor side-effects).
@@ -62,11 +68,51 @@ describe("Task.ask queued message drain", () => {
 		return task
 	}
 
+	const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+	/**
+	 * Start an ask WITHOUT awaiting it and wait until it has registered itself.
+	 *
+	 * `ask()` is async: it awaits `checkAutoApproval`, resets `askResponse`,
+	 * appends its mirror message, runs an internal drain, then blocks. Calling
+	 * `tryDrainQueuedMessage()` / `handleWebviewAskResponse()` before that
+	 * initialization finishes either no-ops or gets wiped by it.
+	 *
+	 * The promise is returned inside an object on purpose: an `async` function
+	 * always adopts a returned promise, which would make `await startAsk(...)`
+	 * wait for the ask to resolve instead of the ask to be *started*.
+	 */
+	async function startAsk(
+		task: Task,
+		type: Parameters<Task["ask"]>[0],
+		text?: string,
+		partial?: boolean,
+	): Promise<{ askPromise: ReturnType<Task["ask"]> }> {
+		const messages = (task as any).mirrorMessages as any[]
+		const countBefore = messages.length
+		const askPromise = task.ask(type, text, partial)
+
+		let settled = false
+		const markSettled = () => {
+			settled = true
+		}
+		askPromise.then(markSettled, markSettled)
+
+		// Wait until ask() has registered its message (or bailed out early).
+		while (!settled && messages.length === countBefore) {
+			await tick()
+		}
+		// One more tick so ask() reaches its blocking wait.
+		await tick()
+
+		return { askPromise }
+	}
+
 	// ── Basic drain: followup ask ──────────────────────────────────────
 
 	it("does not auto-drain queued message while blocked on followup ask", async () => {
 		const task = await makeTaskWithQueue()
-		const askPromise = task.ask("followup", "Q?", false)
+		const { askPromise } = await startAsk(task, "followup", "Q?", false)
 		;(task as any).messageQueueService.addMessage("picked answer")
 		const drained = task.tryDrainQueuedMessage()
 		// Interactive asks are deliberately NOT auto-drained; the user must
@@ -86,11 +132,11 @@ describe("Task.ask queued message drain", () => {
 		;(task as any).messageQueueService.on("stateChanged", () => {
 			task.tryDrainQueuedMessage()
 		})
-		const askPromise = task.ask("followup", "Q?", false)
+		const { askPromise } = await startAsk(task, "followup", "Q?", false)
+		// The stateChanged handler fires on addMessage: the interactive ask must
+		// NOT be drained, so the queue keeps its message.
 		;(task as any).messageQueueService.addMessage("picked answer")
-		// Allow the stateChanged handler to run: the interactive ask must NOT
-		// be drained, so the queue keeps its message.
-		await new Promise((resolve) => setTimeout(resolve, 0))
+		await tick()
 		expect((task as any).messageQueueService.messages.length).toBe(1)
 
 		// Resolve the ask explicitly and verify the queued text flows through.
@@ -126,8 +172,9 @@ describe("Task.ask queued message drain", () => {
 		;(task as any).messageQueueService.addMessage("Message two")
 		;(task as any).messageQueueService.addMessage("Message three")
 
-		const askPromise = task.ask("completion_result", "", false)
-		task.tryDrainQueuedMessage()
+		// Messages were queued while the previous round was streaming, so
+		// ask() drains the first one as part of its own initialization.
+		const { askPromise } = await startAsk(task, "completion_result", "", false)
 		const result = await askPromise
 
 		// Must respond with messageResponse (queued text), NOT yesButtonClicked
@@ -146,37 +193,33 @@ describe("Task.ask queued message drain", () => {
 		;(task as any).messageQueueService.addMessage("Msg 3")
 
 		// First completion_result → drains Msg 1
-		let askPromise = task.ask("completion_result", "", false)
-		task.tryDrainQueuedMessage()
-		let result = await askPromise
-		expect(result.response).toBe("messageResponse")
-		expect(result.text).toBe("Msg 1")
+		const first = await startAsk(task, "completion_result", "", false)
+		const firstResult = await first.askPromise
+		expect(firstResult.response).toBe("messageResponse")
+		expect(firstResult.text).toBe("Msg 1")
 		expect((task as any).messageQueueService.messages.length).toBe(2)
 
 		// Second completion_result → drains Msg 2
-		askPromise = task.ask("completion_result", "", false)
-		task.tryDrainQueuedMessage()
-		result = await askPromise
-		expect(result.response).toBe("messageResponse")
-		expect(result.text).toBe("Msg 2")
+		const second = await startAsk(task, "completion_result", "", false)
+		const secondResult = await second.askPromise
+		expect(secondResult.response).toBe("messageResponse")
+		expect(secondResult.text).toBe("Msg 2")
 		expect((task as any).messageQueueService.messages.length).toBe(1)
 
 		// Third completion_result → drains Msg 3
-		askPromise = task.ask("completion_result", "", false)
-		task.tryDrainQueuedMessage()
-		result = await askPromise
-		expect(result.response).toBe("messageResponse")
-		expect(result.text).toBe("Msg 3")
+		const third = await startAsk(task, "completion_result", "", false)
+		const thirdResult = await third.askPromise
+		expect(thirdResult.response).toBe("messageResponse")
+		expect(thirdResult.text).toBe("Msg 3")
 		expect((task as any).messageQueueService.messages.length).toBe(0)
 
-		// Fourth: queue is empty → yesButtonClicked (task truly completes)
-		askPromise = task.ask("completion_result", "", false)
-		task.tryDrainQueuedMessage()
-		// When queue is empty, tryDrainQueuedMessage is a no-op, so the
-		// ask remains pending until something else resolves it.
+		// Fourth: queue is empty → the drain is a no-op, so the ask remains
+		// pending until something else resolves it.
+		const fourth = await startAsk(task, "completion_result", "", false)
+		expect(task.tryDrainQueuedMessage()).toBe(false)
 		task.handleWebviewAskResponse("yesButtonClicked")
-		result = await askPromise
-		expect(result.response).toBe("yesButtonClicked")
+		const fourthResult = await fourth.askPromise
+		expect(fourthResult.response).toBe("yesButtonClicked")
 	})
 
 	// ── resume_completed_task same behavior ────────────────────────────
@@ -186,8 +229,7 @@ describe("Task.ask queued message drain", () => {
 		;(task as any).messageQueueService.addMessage("Resume feedback")
 		;(task as any).messageQueueService.addMessage("Extra message")
 
-		const askPromise = task.ask("resume_completed_task", "", false)
-		task.tryDrainQueuedMessage()
+		const { askPromise } = await startAsk(task, "resume_completed_task", "", false)
 		const result = await askPromise
 
 		expect(result.response).toBe("messageResponse")
@@ -199,16 +241,16 @@ describe("Task.ask queued message drain", () => {
 
 	it("via stateChanged: completion_result drains first message and continues within same task", async () => {
 		const task = await makeTaskWithQueue()
-		;(task as any).messageQueueService.addMessage("First")
-		;(task as any).messageQueueService.addMessage("Second")
 
 		// Wire up stateChanged → tryDrainQueuedMessage (as real constructor does)
 		;(task as any).messageQueueService.on("stateChanged", () => {
 			task.tryDrainQueuedMessage()
 		})
 
-		const askPromise = task.ask("completion_result", "", false)
-		task.tryDrainQueuedMessage()
+		const { askPromise } = await startAsk(task, "completion_result", "", false)
+		// Messages arriving while the ask blocks are drained by the handler.
+		;(task as any).messageQueueService.addMessage("First")
+		;(task as any).messageQueueService.addMessage("Second")
 		const result = await askPromise
 
 		expect(result.response).toBe("messageResponse")
@@ -254,7 +296,7 @@ describe("Task.ask queued message drain", () => {
 	it("does not auto-drain queued message inline for tool ask", async () => {
 		const task = await makeTaskWithQueue()
 
-		const askPromise = task.ask("tool", '{"tool":"readFile","path":"/tmp"}', false)
+		const { askPromise } = await startAsk(task, "tool", '{"tool":"readFile","path":"/tmp"}', false)
 		;(task as any).messageQueueService.addMessage("approve")
 		const drained = task.tryDrainQueuedMessage()
 		// tool ask is interactive, so it must NOT be auto-drained.
@@ -271,7 +313,7 @@ describe("Task.ask queued message drain", () => {
 	it("does not auto-drain queued message inline for resume_task ask", async () => {
 		const task = await makeTaskWithQueue()
 
-		const askPromise = task.ask("resume_task", "", false)
+		const { askPromise } = await startAsk(task, "resume_task", "", false)
 		;(task as any).messageQueueService.addMessage("yes continue")
 		const drained = task.tryDrainQueuedMessage()
 		// resume_task ask is interactive, so it must NOT be auto-drained.

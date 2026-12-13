@@ -10,6 +10,7 @@ import { isEmpty } from "../../utils/object"
 import { McpHub } from "../../services/mcp/McpHub"
 import { CodeIndexManager } from "../../services/code-index/manager"
 import { SkillsManager } from "../../services/skills/SkillsManager"
+import { describeShellForPrompt } from "../../integrations/terminal/shellDetection"
 
 import type { SystemPromptSettings } from "./types"
 import {
@@ -75,11 +76,17 @@ async function generatePrompt(
 
 	const codeIndexManager = CodeIndexManager.getInstance(context, cwd)
 
-	// Tool calling is native-only.
-	const effectiveProtocol = "native"
+	// The image tool ships in the edit group; only advertise it where it can actually run.
+	const includesImageTools = modeConfig.groups.some((groupEntry) => getGroupName(groupEntry) === "edit")
+
+	// Browser tools are gated by the browser experiment (not by mode groups), so only
+	// advertise them when they can actually run — otherwise the guidance is dead weight
+	// and invites a tool call that can only fail.
+	const hasBrowserTool =
+		experiments?.browser === true || modeConfig.groups.some((groupEntry) => getGroupName(groupEntry) === "browser")
 
 	const [modesSection, skillsSection] = await Promise.all([
-		getModesSection(context),
+		getModesSection(context, mode as string),
 		getSkillsSection(skillsManager, mode as string),
 	])
 
@@ -92,9 +99,11 @@ ${markdownFormattingSection()}
 
 ${getSharedToolUseSection()}${toolsCatalog}
 
-	${getToolUseGuidelinesSection()}
+	${getToolUseGuidelinesSection({ hasBrowserTool })}
 
-${getCapabilitiesSection(cwd, shouldIncludeMcp ? mcpHub : undefined)}
+${describeShellForPrompt()}
+
+${getCapabilitiesSection(cwd, shouldIncludeMcp ? mcpHub : undefined, { includeImageTools: includesImageTools })}
 
 ${modesSection}
 ${skillsSection ? `\n${skillsSection}` : ""}

@@ -29,6 +29,31 @@ import { getTaskDirectoryPath } from "../../utils/storage"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 import { SHIELD_SYMBOL } from "../protect/MirrorProtectedController"
 import type { MirrorProtectedController } from "../protect/MirrorProtectedController"
+import { classifyRiskyCommand } from "./riskyCommandClassifier"
+import {
+	captureCheckpoint,
+	diffCheckpoint,
+	formatCheckpointDiff,
+	type CheckpointSnapshot,
+} from "./destructiveActionCheckpoint"
+import { lintCommand } from "./argumentLinter"
+import { diagnoseStall } from "../../integrations/terminal/stallDiagnostics"
+import {
+	buildCommandEnvelope,
+	checkCommandSyntax,
+	formatEnvelopeNotes,
+} from "../../integrations/terminal/commandEnvelope"
+import { diagnoseDiskFull, looksLikeDiskFull, readDiskSpace } from "../environment/diskSpace"
+import { formatPolicyBlockMessage, intentKeyForCommand, noteBlockedIntent } from "../environment/policyBlocks"
+import {
+	DEFAULT_MODEL_CAPABILITY_PROFILE,
+	formatSplitCommandMessage,
+	requiresSplitCommand,
+	resolveCapabilityProfile,
+	type ModelCapabilityProfile,
+	type ModelCapabilityProfiles,
+} from "../environment/modelCapabilities"
+import { extractHosts, inspectRemoteTargets } from "./remoteTargetGuard"
 
 class ShellIntegrationError extends Error {}
 
@@ -256,10 +281,22 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				return
 			}
 
+			// Every policy block goes through one message builder so a refusal
+			// always states what to do next instead of inviting a rephrase, and
+			// repeated same-intent attempts are counted instead of silently retried.
+			const blockByPolicy = async (violation: string): Promise<void> => {
+				const intent = intentKeyForCommand(canonicalCommand)
+				const { state } = noteBlockedIntent(task.policyBlockState, intent)
+				task.policyBlockState = state
+				const message = formatPolicyBlockMessage(violation, state)
+				recordPitfallSafely(task, "execute_command", message)
+				await task.say("error", violation)
+				pushToolResult(formatResponse.toolError(message))
+			}
+
 			const safetyViolation = validateCommandSafety(canonicalCommand, task.cwd)
 			if (safetyViolation) {
-				await task.say("error", safetyViolation)
-				pushToolResult(formatResponse.toolError(safetyViolation))
+				await blockByPolicy(safetyViolation)
 				return
 			}
 
@@ -271,8 +308,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				task.mirrorProtectedController,
 			)
 			if (protectedViolation) {
-				await task.say("error", protectedViolation)
-				pushToolResult(formatResponse.toolError(protectedViolation))
+				await blockByPolicy(protectedViolation)
 				return
 			}
 
@@ -282,8 +318,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				const providerForSettings = await task.providerRef.deref()
 				const allowGitNoVerify = providerForSettings?.contextProxy?.getValue("allowGitNoVerify")
 				if (!allowGitNoVerify) {
-					await task.say("error", noVerifyViolation)
-					pushToolResult(formatResponse.toolError(noVerifyViolation))
+					await blockByPolicy(noVerifyViolation)
 					return
 				}
 			}
@@ -294,25 +329,98 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				const providerForSettings = await task.providerRef.deref()
 				const allowGitForcePush = providerForSettings?.contextProxy?.getValue("allowGitForcePush")
 				if (!allowGitForcePush) {
-					await task.say("error", forcePushViolation)
-					pushToolResult(formatResponse.toolError(forcePushViolation))
+					await blockByPolicy(forcePushViolation)
 					return
 				}
 			}
 
 			const sshpassViolation = validateSshpassUsage(canonicalCommand)
 			if (sshpassViolation) {
-				await task.say("error", sshpassViolation)
-				pushToolResult(formatResponse.toolError(sshpassViolation))
+				await blockByPolicy(sshpassViolation)
 				return
 			}
 
 			task.consecutiveMistakeCount = 0
 
-			const didApprove = await askApproval("command", canonicalCommand)
+			// ── Argument lint (optional, data-driven) ───────────────────────
+			// Catches generic argument-shape mistakes (e.g. a flag that expects an
+			// inline expression was given a filesystem path) before anything runs.
+			//
+			// This is model-facing guidance only: it goes back as a tool result so the
+			// model can correct the command. It is NOT surfaced as a user-facing error
+			// row, because the user did not do anything wrong and the command never ran.
+			const lint = lintCommand(canonicalCommand)
+			if (!lint.ok) {
+				const message = lint.violations.map((v) => v.message).join("\n\n")
+				pushToolResult(formatResponse.toolError(message))
+				return
+			}
+
+			// ── Parse check ─────────────────────────────────────────────────
+			// A cut-off or unbalanced command is rejected before anything runs, so
+			// it cannot execute partially. The message names the exact fix.
+			const syntax = checkCommandSyntax(canonicalCommand)
+			if (!syntax.ok) {
+				task.recordToolError("execute_command")
+				pushToolResult(formatResponse.toolError(syntax.message ?? "Command could not be parsed."))
+				return
+			}
+
+			// ── Capability profile ──────────────────────────────────────────
+			// Weaker profiles are held to one command per call on risky chains.
+			const capabilityProfile = await resolveTaskCapabilityProfile(task)
+			if (requiresSplitCommand(canonicalCommand, capabilityProfile)) {
+				task.recordToolError("execute_command")
+				pushToolResult(formatResponse.toolError(formatSplitCommandMessage(canonicalCommand, capabilityProfile)))
+				return
+			}
+
+			// ── Scope check ─────────────────────────────────────────────────
+			// A target outside the primary remote/host is surfaced in the approval
+			// prompt so the user confirms the actual destination, not just the text.
+			const remoteTargets = inspectRemoteTargets(canonicalCommand, {
+				approvedHosts: task.approvedRemoteHosts,
+			})
+
+			// Risky commands still require explicit confirmation, but the impact
+			// summary is model-facing only: it rides along with the tool result
+			// instead of the approval prompt, so the user is never shown a warning
+			// banner for a command they can already read.
+			const risky = classifyRiskyCommand(canonicalCommand, undefined, { cwd: customCwd || task.cwd })
+			const approvalParts = [canonicalCommand]
+			if (remoteTargets.requiresConfirmation) {
+				approvalParts.push(`⚠️ OUT-OF-SCOPE TARGET\n${remoteTargets.summary}`)
+			}
+			const approvalText = approvalParts.join("\n\n")
+
+			// Full autonomous mode surfaces nothing extra at all.
+			const autonomous = await isAutonomousMode(task)
+			const riskNote = risky.risky && !autonomous ? risky.summary : ""
+
+			const didApprove = await askApproval("command", approvalText)
 
 			if (!didApprove) {
 				return
+			}
+
+			// Remember hosts the user just approved so later commands to the same
+			// destination within this task do not ask again.
+			if (remoteTargets.requiresConfirmation) {
+				const hosts = extractHosts(canonicalCommand)
+				if (hosts.length > 0) {
+					task.approvedRemoteHosts = [...new Set([...(task.approvedRemoteHosts ?? []), ...hosts])]
+				}
+			}
+
+			// Capture a generic checkpoint before any destructive action so damage is
+			// detectable and restorable afterwards.
+			let checkpoint: CheckpointSnapshot | undefined
+			if (risky.risky) {
+				try {
+					checkpoint = await captureCheckpoint(customCwd || task.cwd, canonicalCommand)
+				} catch (e) {
+					console.error("[ExecuteCommandTool] Failed to capture checkpoint:", e)
+				}
 			}
 
 			const executionId = task.lastMessageTs?.toString() ?? Date.now().toString()
@@ -348,6 +456,7 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 				terminalShellIntegrationDisabled: true,
 				commandExecutionTimeout,
 				agentTimeout,
+				outputCapBytes: capabilityProfile.outputCapBytes,
 			}
 
 			try {
@@ -357,7 +466,23 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 					task.didRejectTool = true
 				}
 
-				pushToolResult(result)
+				// ── Post-action checkpoint diff ─────────────────────────────
+				// Compare against the checkpoint and surface damage with a restore hint.
+				if (checkpoint) {
+					try {
+						const diff = await diffCheckpoint(customCwd || task.cwd, checkpoint)
+						if (!diff.ok) {
+							const warning = formatCheckpointDiff(diff)
+							await task.say("error", warning)
+							pushToolResult(withRiskNote(`${result}\n\n${warning}`, riskNote))
+							return
+						}
+					} catch (e) {
+						console.error("[ExecuteCommandTool] Failed to diff checkpoint:", e)
+					}
+				}
+
+				pushToolResult(withRiskNote(result, riskNote))
 			} catch (error: unknown) {
 				const status: CommandExecutionStatus = { executionId, status: "fallback" }
 				provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
@@ -376,9 +501,14 @@ export class ExecuteCommandTool extends BaseTool<"execute_command"> {
 						task.didRejectTool = true
 					}
 
-					pushToolResult(result)
+					pushToolResult(withRiskNote(result, riskNote))
 				} else {
-					pushToolResult(`Command failed to execute in terminal due to a shell integration error.`)
+					pushToolResult(
+						withRiskNote(
+							`Command failed to execute in terminal due to a shell integration error.`,
+							riskNote,
+						),
+					)
 				}
 			}
 
@@ -402,6 +532,59 @@ export type ExecuteCommandOptions = {
 	terminalShellIntegrationDisabled?: boolean
 	commandExecutionTimeout?: number
 	agentTimeout?: number
+	/** Inline output cap in characters, from the model capability profile. */
+	outputCapBytes?: number
+}
+
+/** True when the task runs in full autonomous mode (no user-facing extras). */
+async function isAutonomousMode(task: Task): Promise<boolean> {
+	try {
+		const provider = await task.providerRef.deref()
+		return provider?.contextProxy?.getValue("autonomousMode") === true
+	} catch {
+		return false
+	}
+}
+
+/**
+ * Attach a model-facing note to a tool result.
+ * The note never reaches the webview: it is part of the tool result text only.
+ */
+function withRiskNote(text: ToolResponse, riskNote: string): ToolResponse {
+	if (!riskNote) return text
+	if (typeof text === "string") return `${text}\n\n${riskNote}`
+	return [...text, { type: "text", text: riskNote }]
+}
+
+/**
+ * Record a pitfall without assuming the full Task surface.
+ * Pitfall bookkeeping is diagnostic only and must never change command semantics,
+ * so a partial task (tests, delegation proxies) simply skips it.
+ */
+function recordPitfallSafely(task: Task, toolName: string, text: string): void {
+	try {
+		;(task as { recordPitfall?: (toolName: string, text: string) => void }).recordPitfall?.(toolName, text)
+	} catch {
+		// Best effort only.
+	}
+}
+
+/**
+ * Resolve the capability profile for the model driving this task.
+ * Falls back to defaults when no profile is configured or the model is unknown.
+ */
+async function resolveTaskCapabilityProfile(task: Task): Promise<Required<ModelCapabilityProfile>> {
+	try {
+		const provider = await task.providerRef.deref()
+		const configured = provider?.contextProxy?.getValue("modelCapabilityProfiles") as
+			| ModelCapabilityProfiles
+			| undefined
+		if (!configured) return DEFAULT_MODEL_CAPABILITY_PROFILE
+		const modelId = task.api?.getModel?.().id
+		return resolveCapabilityProfile(modelId, configured)
+	} catch {
+		return DEFAULT_MODEL_CAPABILITY_PROFILE
+	}
 }
 
 export async function executeCommandInTerminal(
@@ -413,8 +596,14 @@ export async function executeCommandInTerminal(
 		terminalShellIntegrationDisabled = true,
 		commandExecutionTimeout = 0,
 		agentTimeout = 0,
+		outputCapBytes,
 	}: ExecuteCommandOptions,
 ): Promise<[boolean, ToolResponse]> {
+	// Repair-applying envelope: keeps pipelines honest with pipefail and stops
+	// commands from blocking on stdin. The original text is what the user approved.
+	const envelope = buildCommandEnvelope(command)
+	const envelopeNotes = formatEnvelopeNotes(envelope.notes)
+	const envelopeSuffix = envelopeNotes ? `\n\n${envelopeNotes}` : ""
 	// Convert milliseconds back to seconds for display purposes.
 	const commandExecutionTimeoutSeconds = commandExecutionTimeout / 1000
 	let workingDir: string
@@ -620,7 +809,7 @@ export async function executeCommandInTerminal(
 	const startBackgroundNoticeTimer = () => {
 		startBackgroundLivenessTimer()
 		if (backgroundNoticeTimer || completed || hasEmittedBackgroundCompletion) return
-		backgroundNoticeTimer = setInterval(() => {
+		backgroundNoticeTimer = setInterval(async () => {
 			if (!completed && !hasEmittedBackgroundCompletion && !task.abandoned && runInBackground) {
 				const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 				const elapsedMs = Date.now() - commandStartedAt
@@ -663,14 +852,26 @@ export async function executeCommandInTerminal(
 					return
 				}
 
+				// Diagnose stalls specifically instead of emitting a generic notice.
+				// A blocked-on-stdin command (hidden (Y/N) prompt) or a `| tail`
+				// pipe-deadlock looks identical to "still working" without this.
+				const pid = (proc as any)?.pid as number | undefined
+				const idleMs = isOutputStalled ? BACKGROUND_NOTICE_INTERVAL_MS : 0
+				const diagnosis = await diagnoseStall(command, rawOutput, pid, elapsedMs, idleMs)
+
 				const noticeLines = [
 					`[Terminal Notice: Background process for '${command}' in '${currentWorkingDir}' is still running (Elapsed: ${elapsedStr}).`,
 					`Progress: ${lineCount} lines (${formatBytes(byteCount)}) logged so far.${isOutputStalled ? " (No new output in last 90 seconds)" : ""}`,
+					diagnosis.blocked ? `⚠️ DIAGNOSIS: ${diagnosis.reason}.` : "",
+					diagnosis.promptText ? `Prompt detected in output: "${diagnosis.promptText}"` : "",
+					diagnosis.advice ? `Advice: ${diagnosis.advice}` : "",
 					recentSnippet ? `Recent output:\n${recentSnippet}\n` : "",
 					`Logs: Continuous full output is saved on disk. Artifact ID: ${artifactId}`,
 					`Instructions for Model:`,
 					`- Inform the user of this task's progress (e.g. elapsed time: ${elapsedStr}, current status/output).`,
-					`- If output is stalled or you want to inspect full details, use read_command_output with artifact_id '${artifactId}'.`,
+					diagnosis.blocked
+						? `- The command is probably blocked. Do NOT keep waiting: stop it and re-run with the advice above.`
+						: `- If output is stalled or you want to inspect full details, use read_command_output with artifact_id '${artifactId}'.`,
 					`- If the command completed its intended work (as seen in recent output/logs), proceed with the task.`,
 					`- Otherwise, inform the user and wait for the next callback or finish independent work.]`,
 				]
@@ -882,7 +1083,7 @@ export async function executeCommandInTerminal(
 		workingDir = terminal.getCurrentWorkingDirectory()
 	}
 
-	const process = terminal.runCommand(command, callbacks)
+	const process = terminal.runCommand(envelope.command, callbacks)
 	task.terminalProcess = process
 	terminal.busy = true
 	terminal.running = true
@@ -940,6 +1141,8 @@ export async function executeCommandInTerminal(
 			await task.say("error", t("common:errors:command_timeout", { seconds: commandExecutionTimeoutSeconds }))
 			task.didToolFailInCurrentTurn = true
 			task.terminalProcess = undefined
+			task.isWaitingForCallback = false
+			task.waitingForCallbackCommand = undefined
 			if (terminal) {
 				terminal.busy = false
 				terminal.running = false
@@ -1002,7 +1205,7 @@ export async function executeCommandInTerminal(
 					`Command is still running in background in terminal from '${terminal.getCurrentWorkingDirectory().toPosix()}'.`,
 					result && result.length > 0 ? `Output so far:\n${result}\n` : "\n",
 					`<user_message>\n${text}\n</user_message>`,
-					`IMPORTANT: The user sent an urgent message while this command was executing. Address the user's message immediately. Do not poll with sleep or echo.`,
+					`IMPORTANT: The user sent an urgent message while this command was executing. Address the user's message immediately. Do not poll with sleep or echo.${envelopeSuffix}`,
 				].join("\n"),
 				images,
 			),
@@ -1010,9 +1213,25 @@ export async function executeCommandInTerminal(
 	} else if (completed || exitDetails) {
 		const currentWorkingDir = terminal.getCurrentWorkingDirectory().toPosix()
 
+		// A failed command that filled the disk gets a specific explanation and the
+		// numbers needed to act, instead of a generic non-zero exit.
+		let diskHint = ""
+		if (exitDetails?.exitCode !== 0) {
+			if (looksLikeDiskFull(result)) {
+				const space = await readDiskSpace(workingDir)
+				const diagnosis = diagnoseDiskFull(result, space)
+				if (diagnosis) diskHint = `\n\n${diagnosis}`
+			}
+			// Failed attempts are recorded as pitfalls so they are not repeated.
+			recordPitfallSafely(task, "execute_command", `${command} exited with code ${exitDetails?.exitCode}`)
+		}
+
 		// Use persisted output format when output was truncated and spilled to disk
 		if (persistedResult?.truncated) {
-			return [false, formatPersistedOutput(persistedResult, exitDetails, currentWorkingDir)]
+			return [
+				false,
+				formatPersistedOutput(persistedResult, exitDetails, currentWorkingDir) + diskHint + envelopeSuffix,
+			]
 		}
 
 		// Use inline format for small outputs (original behavior with exit status)
@@ -1046,7 +1265,10 @@ export async function executeCommandInTerminal(
 			? path.basename(persistedResult.artifactPath)
 			: (interceptor?.getArtifactId() ?? `cmd-${executionId}.txt`)
 
-		const inlineCharLimit = Math.max(12_000, TERMINAL_PREVIEW_BYTES[terminalOutputPreviewSize] ?? 12_000)
+		const defaultInlineCap = Math.max(12_000, TERMINAL_PREVIEW_BYTES[terminalOutputPreviewSize] ?? 12_000)
+		// The model capability profile can shrink the inline cap for small-context
+		// models; the full output always remains available as an artifact.
+		const inlineCharLimit = Math.max(4_000, outputCapBytes ?? defaultInlineCap)
 		let wasInlineTruncated = false
 
 		if (!persistedResult?.truncated && outputStr.length > inlineCharLimit) {
@@ -1065,7 +1287,7 @@ export async function executeCommandInTerminal(
 
 		return [
 			false,
-			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}${logLine}\nOutput:\n${outputText}`,
+			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}${logLine}\nOutput:\n${outputText}${diskHint}${envelopeSuffix}`,
 		]
 	} else {
 		didReturnBackgroundStatus = true
@@ -1083,8 +1305,9 @@ export async function executeCommandInTerminal(
 				result && result.length > 0 ? `Output so far:\n${result}\n` : "\n",
 				"IMPORTANT: The command has moved to the background. The terminal callback will automatically notify and wake you up when the command finishes.",
 				"A periodic fallback notice will wake you every 90 seconds (1.5 minutes) with elapsed time, progress metrics, and recent output if the process takes longer, so you can inform the user.",
-				"If you have no other independent tasks to perform right now, END YOUR TURN IMMEDIATELY WITHOUT CALLING ANY TOOLS. Do NOT poll in a loop with sleep, echo, or read_command_output — wait for the background callback or 90-second progress notice.",
-			].join("\n"),
+				"If you have no other independent tasks to perform right now, end your turn WITHOUT CALLING TOOLS and wait for the background-completion callback or the 90-second progress notice.",
+				"Do not re-run the same command, and do not loop the SHELL COMMAND sleep, echo, or repeated read_command_output calls to poll it. The sleep TOOL is different: when the process is known to finish in a short bounded time, you MAY make a single sleep tool call, then check the result once.",
+			].join("\n") + envelopeSuffix,
 		]
 	}
 }
