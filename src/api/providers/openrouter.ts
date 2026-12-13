@@ -124,7 +124,7 @@ function extractErrorFromMetadataRaw(raw: string | undefined): string | undefine
 // See `OpenAI.Chat.Completions.ChatCompletionChunk["usage"]`
 // `CompletionsAPI.CompletionUsage`
 // See also: https://openrouter.ai/docs/use-cases/usage-accounting
-interface CompletionUsage {
+export interface CompletionUsage {
 	completion_tokens?: number
 	completion_tokens_details?: {
 		reasoning_tokens?: number
@@ -133,11 +133,25 @@ interface CompletionUsage {
 	prompt_tokens_details?: {
 		cached_tokens?: number
 	}
+	input_tokens_details?: {
+		cached_tokens?: number
+	}
+	cache_read_input_tokens?: number
+	cached_tokens?: number
 	total_tokens?: number
 	cost?: number
 	cost_details?: {
 		upstream_inference_cost?: number
 	}
+}
+
+export function getOpenRouterCacheReadTokens(usage: CompletionUsage): number | undefined {
+	const tokens =
+		usage.prompt_tokens_details?.cached_tokens ??
+		usage.input_tokens_details?.cached_tokens ??
+		usage.cache_read_input_tokens ??
+		usage.cached_tokens
+	return typeof tokens === "number" && Number.isFinite(tokens) && tokens >= 0 ? tokens : undefined
 }
 
 export class OpenRouterHandler extends BaseProvider implements SingleCompletionHandler {
@@ -157,10 +171,16 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 		this.client = new OpenAI({ baseURL, apiKey, defaultHeaders: DEFAULT_HEADERS })
 
-		// Load models asynchronously to populate cache before getModel() is called
-		this.loadDynamicModels().catch((error) => {
-			console.error("[OpenRouterHandler] Failed to load dynamic models:", error)
-		})
+		// Load provider metadata for OpenRouter; compatible gateways can opt out.
+		if (this.shouldLoadDynamicModels()) {
+			this.loadDynamicModels().catch((error) => {
+				console.error("[OpenRouterHandler] Failed to load dynamic models:", error)
+			})
+		}
+	}
+
+	protected shouldLoadDynamicModels(): boolean {
+		return true
 	}
 
 	private async loadDynamicModels(): Promise<void> {
@@ -338,13 +358,18 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			...(reasoning && { reasoning }),
 			tools: this.convertToolsForOpenAI(metadata?.tools),
 			tool_choice: metadata?.tool_choice,
-			...(metadata?.taskId && { session_id: metadata.taskId }),
+			...(metadata?.taskId && !this.options.omniRouteApiKey && { session_id: metadata.taskId }),
 		}
 
 		// Add Anthropic beta header for fine-grained tool streaming when using Anthropic models
-		const requestOptions = modelId.startsWith("anthropic/")
-			? { headers: { "x-anthropic-beta": "fine-grained-tool-streaming-2025-05-14" } }
-			: undefined
+		const requestHeaders: Record<string, string> = {}
+		if (modelId.startsWith("anthropic/")) {
+			requestHeaders["x-anthropic-beta"] = "fine-grained-tool-streaming-2025-05-14"
+		}
+		if (metadata?.taskId && this.options.omniRouteApiKey) {
+			requestHeaders["X-Session-Id"] = metadata.taskId
+		}
+		const requestOptions = Object.keys(requestHeaders).length > 0 ? { headers: requestHeaders } : undefined
 
 		let stream
 		try {
@@ -548,7 +573,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				type: "usage",
 				inputTokens: lastUsage.prompt_tokens || 0,
 				outputTokens: lastUsage.completion_tokens || 0,
-				cacheReadTokens: lastUsage.prompt_tokens_details?.cached_tokens,
+				cacheReadTokens: getOpenRouterCacheReadTokens(lastUsage),
 				reasoningTokens: lastUsage.completion_tokens_details?.reasoning_tokens,
 				totalCost: (lastUsage.cost_details?.upstream_inference_cost || 0) + (lastUsage.cost || 0),
 			}

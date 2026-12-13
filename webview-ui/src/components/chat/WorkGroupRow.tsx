@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useMemo, useState } from "react"
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CheckCircle2, ChevronRight, Circle, Pause } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { MirrorMessage, MirrorSayTool } from "@mirror-vs/types"
@@ -121,6 +121,9 @@ export function getWorkGroupHeadline(items: MirrorMessage[]): string | undefined
 const workGroupExpandedCache = new Map<number, boolean>()
 const workGroupStepsExpandedCache = new Map<number, boolean>()
 
+/** Distance (px) from the bottom still considered "at the bottom". */
+const WORK_GROUP_BOTTOM_THRESHOLD = 24
+
 export const WorkGroupRow = memo(({ items, durationMs, isWorking = false, renderItem }: WorkGroupRowProps) => {
 	const groupKey = items[0]?.ts
 	const [isExpanded, setIsExpanded] = useState(() =>
@@ -130,6 +133,48 @@ export const WorkGroupRow = memo(({ items, durationMs, isWorking = false, render
 		groupKey ? (workGroupStepsExpandedCache.get(groupKey) ?? false) : false,
 	)
 	const [liveMs, setLiveMs] = useState(durationMs)
+
+	const scrollRef = useRef<HTMLDivElement | null>(null)
+	// Whether the panel should keep following new output. Starts true so opening the
+	// panel jumps to the newest step; flips to false as soon as the user scrolls up.
+	const followBottomRef = useRef(true)
+
+	const scrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
+		const el = scrollRef.current
+		if (!el) return
+		if (typeof el.scrollTo === "function") {
+			el.scrollTo({ top: el.scrollHeight, behavior })
+		} else {
+			// Fallback for environments without Element.scrollTo (older webviews, jsdom).
+			el.scrollTop = el.scrollHeight
+		}
+	}, [])
+
+	const handleScroll = useCallback(() => {
+		const el = scrollRef.current
+		if (!el) return
+		const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+		followBottomRef.current = distanceFromBottom <= WORK_GROUP_BOTTOM_THRESHOLD
+	}, [])
+
+	// On open (and whenever the panel is re-expanded), jump to the bottom so the newest
+	// step is visible. Reset the follow flag so a fresh open always starts at the bottom.
+	useEffect(() => {
+		if (!isExpanded) return
+		followBottomRef.current = true
+		// Wait a frame so the expanded content has been laid out before measuring.
+		const rafId = requestAnimationFrame(() => scrollToBottom("auto"))
+		return () => cancelAnimationFrame(rafId)
+	}, [isExpanded, scrollToBottom])
+
+	// While expanded, keep the newest step in view as items stream in — but only if the
+	// user hasn't scrolled up to read history.
+	useEffect(() => {
+		if (!isExpanded) return
+		if (!followBottomRef.current) return
+		const rafId = requestAnimationFrame(() => scrollToBottom("auto"))
+		return () => cancelAnimationFrame(rafId)
+	}, [isExpanded, items.length, scrollToBottom])
 
 	const handleToggleExpand = () => {
 		setIsExpanded((prev) => {
@@ -280,7 +325,11 @@ export const WorkGroupRow = memo(({ items, durationMs, isWorking = false, render
 				</div>
 			)}
 			{isExpanded && (
-				<div className="work-group-scroll mt-1 pl-3 pr-1 border-l border-white/[0.08] flex flex-col gap-0.5 min-w-0 max-w-full max-h-72 overflow-y-auto collapse-expand-in">
+				<div
+					ref={scrollRef}
+					onScroll={handleScroll}
+					data-testid="work-group-scroll"
+					className="work-group-scroll mt-1 pl-3 pr-1 border-l border-white/[0.08] flex flex-col gap-0.5 min-w-0 max-w-full max-h-72 overflow-y-auto overscroll-contain collapse-expand-in">
 					{visibleItems.length > 0 ? (
 						visibleItems.map((item, idx) => (
 							<React.Fragment key={`${item.ts}-${idx}`}>{renderItem(item, idx)}</React.Fragment>

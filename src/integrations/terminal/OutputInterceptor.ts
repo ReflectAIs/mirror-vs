@@ -4,6 +4,51 @@ import * as path from "path"
 import { TerminalOutputPreviewSize, TERMINAL_PREVIEW_BYTES, PersistedCommandOutput } from "@mirror-vs/types"
 
 /**
+ * Default per-line cap for the model-facing preview.
+ *
+ * A single 20 KB minified/obfuscated line costs ~5k tokens and tells the model
+ * almost nothing. Capping each line keeps the preview readable while the full,
+ * unmodified output stays available in the artifact for `read_command_output`.
+ */
+export const DEFAULT_PREVIEW_LINE_CAP = 300
+
+/** Lines longer than this are flagged as suspicious (common malware/obfuscation shape). */
+export const SUSPICIOUS_LINE_LENGTH = 2000
+
+export interface LineCapOptions {
+	/** Maximum characters per line in the preview. */
+	maxLineChars?: number
+	/** Flag lines longer than this as high-entropy/suspicious. */
+	suspiciousLineLength?: number
+}
+
+/**
+ * Cap each line of a preview string, appending a truncation marker that names the
+ * line number and original length. Also flags suspiciously long lines.
+ */
+export function capPreviewLines(text: string, options: LineCapOptions = {}): string {
+	const maxLineChars = options.maxLineChars ?? DEFAULT_PREVIEW_LINE_CAP
+	const suspiciousLineLength = options.suspiciousLineLength ?? SUSPICIOUS_LINE_LENGTH
+
+	const lines = text.split("\n")
+	let changed = false
+
+	const capped = lines.map((line, idx) => {
+		if (line.length <= maxLineChars) return line
+		changed = true
+		// The cap applies to every long line regardless of content. The marker
+		// states only the measured fact (length), not a guess about the content.
+		const veryLong = line.length > suspiciousLineLength
+		const marker = veryLong
+			? ` [line ${idx + 1}: ${line.length.toLocaleString()} chars truncated, very long line]`
+			: ` [line ${idx + 1}: ${line.length.toLocaleString()} chars truncated]`
+		return line.slice(0, maxLineChars) + marker
+	})
+
+	return changed ? capped.join("\n") : text
+}
+
+/**
  * Configuration options for creating an OutputInterceptor instance.
  */
 export interface OutputInterceptorOptions {
@@ -22,6 +67,10 @@ export interface OutputInterceptorOptions {
 	 * ensuring logs are always available for LLM inspection.
 	 */
 	alwaysPersistLog?: boolean
+	/** Maximum characters per line in the model-facing preview (default 300). */
+	maxPreviewLineChars?: number
+	/** Lines longer than this are flagged as high-entropy/suspicious (default 2000). */
+	suspiciousLineLength?: number
 }
 
 /**
@@ -386,6 +435,13 @@ export class OutputInterceptor {
 		const isTruncated = this.options.alwaysPersistLog
 			? this.omittedBytes > 0 || this.totalBytes > this.previewBytes
 			: this.spilledToDisk
+
+		// Cap individual lines for the model-facing preview only. The artifact on
+		// disk keeps the full, unmodified output.
+		preview = capPreviewLines(preview, {
+			maxLineChars: this.options.maxPreviewLineChars,
+			suspiciousLineLength: this.options.suspiciousLineLength,
+		})
 
 		return {
 			preview,

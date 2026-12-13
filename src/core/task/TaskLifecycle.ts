@@ -231,6 +231,10 @@ export class TaskLifecycle {
 
 	public async resumeTaskFromHistory() {
 		try {
+			// After a resume the model has no memory of the last reminder table, so
+			// force a full refresh on the next environment-details build.
+			;(this.task as any).forceFullReminder = true
+
 			const modifiedMirrorMessages = await this.task.mirrorMessagesManager.getSavedMirrorMessages()
 
 			// Load persisted fileEdits (local-only edit history) for this task

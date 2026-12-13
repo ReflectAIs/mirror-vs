@@ -6,7 +6,7 @@ import { Anthropic } from "@anthropic-ai/sdk"
 import OpenAI from "openai"
 
 import { openRouterDefaultModelId } from "@mirror-vs/types"
-import { OpenRouterHandler } from "../openrouter"
+import { getOpenRouterCacheReadTokens, OpenRouterHandler } from "../openrouter"
 import { ApiHandlerOptions } from "../../../shared/api"
 import { Package } from "../../../shared/package"
 
@@ -82,6 +82,20 @@ describe("OpenRouterHandler", () => {
 	}
 
 	beforeEach(() => vitest.clearAllMocks())
+
+	it.each([
+		[{ prompt_tokens_details: { cached_tokens: 17 } }, 17],
+		[{ input_tokens_details: { cached_tokens: 18 } }, 18],
+		[{ cache_read_input_tokens: 19 }, 19],
+		[{ cached_tokens: 20 }, 20],
+	])("preserves cache read counts from compatible gateway usage: %j", (usage, expected) => {
+		expect(getOpenRouterCacheReadTokens(usage)).toBe(expected)
+	})
+
+	it("ignores invalid cache token counts", () => {
+		expect(getOpenRouterCacheReadTokens({ cache_read_input_tokens: -1 })).toBeUndefined()
+		expect(getOpenRouterCacheReadTokens({ cache_read_input_tokens: Number.NaN })).toBeUndefined()
+	})
 
 	it("initializes with correct options", () => {
 		const handler = new OpenRouterHandler(mockOptions)

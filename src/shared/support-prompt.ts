@@ -85,6 +85,14 @@ Before providing your final summary, wrap your analysis in <analysis> tags to or
 			
 			Your summary should include the following sections:
 
+0. Findings and Decisions (PRESERVE EXACTLY): Carry forward every concrete fact and decision needed to continue the work without re-deriving it. Include, verbatim where possible:
+			- Identifiers and hashes (commit SHAs, blob hashes, file paths, branch/tag names, ports, IDs)
+			- Measured results and counts (e.g. "3 infected blobs", "750 commits", "scan took 31s")
+			- Locations of backups/artifacts (e.g. "backup bundle at /tmp/x.bundle")
+			- Decisions made and the reason (e.g. "chose filter-repo over filter-branch because …")
+			- Anything the user explicitly asked to remember
+			DROP raw logs, full scan output, and repetitive tool dumps — keep the distilled facts, not the noise.
+
 1. Primary Request and Intent: Capture all of the user's explicit requests and intents in detail
 2. Key Technical Concepts: List all important technical concepts, technologies, and frameworks discussed.
 3. Files and Code Sections: Enumerate specific files and code sections examined, modified, or created. Pay special attention to the most recent messages and include full code snippets where applicable and include a summary of why this file read or edit is important.

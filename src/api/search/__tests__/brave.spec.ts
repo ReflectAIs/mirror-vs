@@ -93,9 +93,11 @@ describe("BraveSearchProvider", () => {
 
 			const results = await provider.search("test query")
 
-			// URLSearchParams re-encodes encodeURIComponent output, so %20 becomes %2520
+			const requestUrl = new URL((global.fetch as any).mock.calls[0][0] as string)
+			expect(requestUrl.searchParams.get("q")).toBe("test query")
+			expect(requestUrl.searchParams.get("q")).not.toContain("%20")
 			expect(global.fetch).toHaveBeenCalledWith(
-				expect.stringContaining("q=test%2520query"),
+				expect.stringContaining("q=test+query"),
 				expect.objectContaining({
 					headers: expect.objectContaining({
 						"X-Subscription-Token": "test-key-123",

@@ -74,6 +74,7 @@ async function main() {
 							["node_modules/vscode-material-icons/generated", "assets/vscode-material-icons"],
 							["../webview-ui/audio", "webview-ui/audio"],
 							["services/image-runtime/workflows", "dist/workflows"],
+							["predefined-skills", "dist/predefined-skills"],
 						],
 						srcDir,
 						buildDir,

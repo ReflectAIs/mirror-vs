@@ -54,7 +54,7 @@ describe("SearchProviderRouter", () => {
 	describe("search", () => {
 		it("should use the active provider when available", async () => {
 			const provider = makeMockProvider("My", async () => [
-				{ url: "https://a.com", title: "A", snippet: "Desc A" },
+				{ url: "https://a.com", title: "Hello result", snippet: "Desc A" },
 			])
 			SearchProviderRegistry.register("duckduckgo", provider)
 
@@ -65,7 +65,7 @@ describe("SearchProviderRouter", () => {
 
 		it("should fall back to DuckDuckGo when the active provider is unavailable", async () => {
 			const fallback = makeMockProvider("DuckDuckGo", async () => [
-				{ url: "https://fallback.com", title: "F", snippet: "Fallback" },
+				{ url: "https://fallback.com", title: "Test fallback", snippet: "Fallback result for test" },
 			])
 			SearchProviderRegistry.register("duckduckgo", fallback)
 
@@ -75,6 +75,77 @@ describe("SearchProviderRouter", () => {
 			const results = await SearchProviderRouter.search("test")
 			expect(results).toHaveLength(1)
 			expect(results[0].url).toBe("https://fallback.com")
+		})
+
+		it("falls back when the active provider returns unrelated HTTP-success results", async () => {
+			const primary = makeMockProvider("DuckDuckGo", async () => [
+				{ url: "https://music.example/videos", title: "Gujarati music videos", snippet: "Popular songs" },
+			])
+			const fallback = makeMockProvider("BingRSS", async () => [
+				{
+					url: "https://zod.dev/v4",
+					title: "Zod v4 release notes",
+					snippet: "Release notes for Zod version 4.",
+				},
+			])
+			SearchProviderRegistry.register("duckduckgo", primary)
+			SearchProviderRegistry.register("bing-rss", fallback)
+
+			const results = await SearchProviderRouter.search("zod v4 release notes zod.dev")
+
+			expect(primary.search).toHaveBeenCalledWith("zod v4 release notes zod.dev", undefined)
+			expect(fallback.search).toHaveBeenCalledWith("zod v4 release notes zod.dev", undefined)
+			expect(results).toEqual([expect.objectContaining({ url: "https://zod.dev/v4" })])
+		})
+
+		it("returns no hits instead of passing unrelated results through", async () => {
+			const primary = makeMockProvider("DuckDuckGo", async () => [
+				{ url: "https://music.example/videos", title: "Gujarati music videos", snippet: "Popular songs" },
+			])
+			SearchProviderRegistry.register("duckduckgo", primary)
+
+			await expect(SearchProviderRouter.search("postgresql index bloat detection")).resolves.toEqual([])
+		})
+
+		it("returns an empty result instead of throwing after every fallback is blocked", async () => {
+			const primary = makeMockProvider("DuckDuckGo", async () => {
+				throw new Error("DuckDuckGo HTTP 202 bot challenge")
+			})
+			const bing = makeMockProvider("Bing RSS", async () => {
+				throw new Error("Bing unavailable")
+			})
+			const wikipedia = makeMockProvider("Wikipedia", async () => [])
+			SearchProviderRegistry.register("duckduckgo", primary)
+			SearchProviderRegistry.register("bing-rss", bing)
+			SearchProviderRegistry.register("wikipedia", wikipedia)
+
+			await expect(SearchProviderRouter.search("postgresql index bloat detection")).resolves.toEqual([])
+			expect(primary.search).toHaveBeenCalledOnce()
+			expect(bing.search).toHaveBeenCalledOnce()
+			expect(wikipedia.search).toHaveBeenCalledOnce()
+		})
+
+		it("tries configured Brave Search before free fallbacks when the primary is blocked", async () => {
+			const primary = makeMockProvider("DuckDuckGo", async () => {
+				throw new Error("DuckDuckGo HTTP 202 bot challenge")
+			})
+			const brave = makeMockProvider("Brave", async () => [
+				{
+					url: "https://postgresql.org/docs",
+					title: "PostgreSQL index bloat detection",
+					snippet: "Detect index bloat.",
+				},
+			])
+			const bing = makeMockProvider("Bing RSS")
+			SearchProviderRegistry.register("duckduckgo", primary)
+			SearchProviderRegistry.register("brave", brave)
+			SearchProviderRegistry.register("bing-rss", bing)
+
+			const results = await SearchProviderRouter.search("postgresql index bloat detection")
+
+			expect(results).toHaveLength(1)
+			expect(brave.search).toHaveBeenCalledOnce()
+			expect(bing.search).not.toHaveBeenCalled()
 		})
 
 		it("should throw when no provider is available at all", async () => {

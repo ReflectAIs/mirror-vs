@@ -24,5 +24,7 @@ export interface SkillMetadata {
  * Full skill content (loaded on activation)
  */
 export interface SkillContent extends SkillMetadata {
-	instructions: string // Full markdown body
+	instructions: string // Full markdown body (or summary/section when loaded partially)
+	/** Heading index returned by getSkillSummary, for on-demand section loading. */
+	sectionIndex?: string[]
 }

@@ -43,8 +43,13 @@ export const TerminalCallbackNudge = memo(({ text, onNavigateToMessage, messageT
 				}
 			}
 
-			// Clean output: strip out system "Instructions for Model:" and logs metadata
+			// Clean output: strip model-facing guidance (diagnosis, advice, and the
+			// "Instructions for Model:" block) plus logs metadata. These are written
+			// for the model, not the user, so they must not appear in the UI.
 			let cleanText = text.replace(/Instructions for Model:[\s\S]*$/, "").trim()
+			cleanText = cleanText.replace(/⚠️ DIAGNOSIS:[^\n]*\n?/g, "").trim()
+			cleanText = cleanText.replace(/Prompt detected in output:[^\n]*\n?/g, "").trim()
+			cleanText = cleanText.replace(/Advice:[^\n]*\n?/g, "").trim()
 			cleanText = cleanText.replace(/\]$/, "").trim()
 
 			const recentIdx = cleanText.indexOf("Recent output:\n")

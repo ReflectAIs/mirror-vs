@@ -25,6 +25,7 @@ import ChatWelcomeContent from "./ChatWelcomeContent"
 import FloatingChatHud from "./FloatingChatHud"
 import { StickyUserMessageHud } from "./StickyUserMessageHud"
 import { WorkGroupRow } from "./WorkGroupRow"
+import { needsTailGrowth, nextTailFooterHeight } from "./tailSpacer"
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -261,6 +262,14 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const prevUserFeedbackKeyRef = useRef<{ taskId?: string; ts?: number }>({})
 	const anchoredPromptIndexRef = useRef<number | null>(null)
 
+	// ── On-demand tail spacer ──
+	// Keeps the newest prompt reachable at the top of the viewport even when the
+	// turn is shorter than the viewport. Growth is user-triggered (wheel-down at
+	// the very end) so an idle transcript never shows a blank gap.
+	const manualTailExpansionRef = useRef(false)
+	const footerMinHeightRef = useRef(footerMinHeight)
+	footerMinHeightRef.current = footerMinHeight
+
 	useEffect(() => {
 		const activeKey = activeTabId || currentTaskId || currentTaskItem?.id
 		const prev = prevUserFeedbackKeyRef.current
@@ -270,6 +279,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		if (prev.taskId !== activeKey) {
 			pendingAnchorNewPromptRef.current = false
 			anchoredPromptIndexRef.current = null
+			manualTailExpansionRef.current = false
 			setFooterMinHeight(16)
 			return
 		}
@@ -282,8 +292,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		) {
 			pendingAnchorNewPromptRef.current = false
 			anchoredPromptIndexRef.current = latestUserFeedbackIndex
+			manualTailExpansionRef.current = false
 			const viewportHeight = scrollContainerRef.current?.clientHeight ?? 0
-			const nextFooterHeight = viewportHeight > 200 ? Math.max(16, viewportHeight - 140) : 16
+			// Cap the spacer at a quarter of the viewport (max 160px). Filling the
+			// whole viewport under a short prompt produced a large blank area.
+			const nextFooterHeight = viewportHeight > 200 ? Math.min(160, Math.round(viewportHeight * 0.25)) : 16
 			setFooterMinHeight(nextFooterHeight)
 
 			let raf2: number | null = null
@@ -312,13 +325,52 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		virtuosoRef,
 	])
 
+	// ── Grow the tail spacer when the user scrolls past the end ──
+	// Without this the newest prompt dead-ends mid-screen on turns shorter than
+	// the viewport: scrolling stops while the prompt still sits halfway down.
+	useEffect(() => {
+		const container = scrollContainerRef.current
+		if (!container || latestUserFeedbackIndex === undefined) return
+		const promptIdx = latestUserFeedbackIndex
+
+		const handleWheel = (event: WheelEvent) => {
+			if (event.deltaY <= 0) return
+			// Only react at the physical end of the transcript.
+			if (container.scrollTop + container.clientHeight < container.scrollHeight - 2) return
+
+			const promptEl = container.querySelector<HTMLElement>(`[data-index="${promptIdx}"]`)
+			if (!promptEl) return
+			const deficit = promptEl.getBoundingClientRect().top - container.getBoundingClientRect().top
+			if (!needsTailGrowth(deficit)) return
+
+			const nextHeight = nextTailFooterHeight({
+				deficit,
+				footerHeight: footerMinHeightRef.current,
+				viewportHeight: container.clientHeight,
+				deltaY: event.deltaY,
+			})
+			if (nextHeight <= footerMinHeightRef.current) return
+
+			manualTailExpansionRef.current = true
+			footerMinHeightRef.current = nextHeight
+			setFooterMinHeight(nextHeight)
+			// The wheel was a deliberate read attempt: stop auto-following so new
+			// output cannot yank the viewport back to the bottom.
+			enterUserBrowsingHistory2("tail-overflow")
+		}
+
+		container.addEventListener("wheel", handleWheel, { passive: true })
+		return () => container.removeEventListener("wheel", handleWheel)
+	}, [latestUserFeedbackIndex, scrollContainerRef])
+
 	// Collapse the bottom spacer once the model finishes working or when the new turn fills the viewport
 	useEffect(() => {
 		if (footerMinHeight <= 16) return
+		if (manualTailExpansionRef.current) return
 		if (!isStreaming && !isWaitingForCallback && !pendingAnchorNewPromptRef.current) {
 			// Give a brief moment for the final message to settle before collapsing if not streaming
 			const timer = setTimeout(() => {
-				if (!isStreaming && !isWaitingForCallback) {
+				if (!isStreaming && !isWaitingForCallback && !manualTailExpansionRef.current) {
 					anchoredPromptIndexRef.current = null
 					setFooterMinHeight(16)
 				}
@@ -337,12 +389,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		const lastEl = container.querySelector<HTMLElement>(`[data-index="${lastIdx}"]`)
 		if (!lastEl) return
 		const turnHeight = lastEl.getBoundingClientRect().bottom - promptTop
-		if (turnHeight >= containerRect.height - 60) {
+		const remainingSpacer = Math.max(16, Math.min(160, containerRect.height - 140 - turnHeight))
+		if (turnHeight >= containerRect.height - 60 || remainingSpacer <= 16) {
 			anchoredPromptIndexRef.current = null
 			setFooterMinHeight(16)
 			if (scrollPhaseRef2.current !== "USER_BROWSING_HISTORY") {
 				scrollToBottomAuto2()
 			}
+		} else if (Math.abs(remainingSpacer - footerMinHeight) > 8) {
+			setFooterMinHeight(remainingSpacer)
 		}
 	}, [
 		displayedMessages,
@@ -374,10 +429,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		[virtuosoComponents, footerMinHeight, hasEarlierMessages, hiddenEarlierCount, loadEarlierMessages],
 	)
 
-	const followOutputWithAnchor = useCallback(() => {
-		if (footerMinHeight > 16 || anchoredPromptIndexRef.current !== null) return false
-		return followOutputCallback2()
-	}, [footerMinHeight, followOutputCallback2])
+	// Always follow new output. The previous version disabled following while the
+	// prompt-anchor spacer was active, so when the turn ended the list stayed
+	// anchored at the earlier user message and the view jumped back to it.
+	const followOutputWithAnchor = useCallback(() => followOutputCallback2(), [followOutputCallback2])
 
 	// ── Row expansion → notify scroll lifecycle ──
 	const prevExpandedRef = useRef<Record<number, boolean>>({})
@@ -692,20 +747,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			/>
 			{!disableTabBar && <TabBar tabs={tabs} activeTabId={activeTabId} />}
 
-			{task ? (
+			{!task && <ChatWelcomeContent taskHistoryLength={taskHistory.length} />}
+
+			{task && (
 				<>
 					{checkpointWarning && (
 						<div className="px-3 shrink-0 mb-2">
 							<CheckpointWarning warning={checkpointWarning} />
 						</div>
 					)}
-				</>
-			) : (
-				<ChatWelcomeContent taskHistoryLength={taskHistory.length} />
-			)}
-
-			{task && (
-				<>
 					<div className="relative grow min-h-0 min-w-0 max-w-full">
 						<Virtuoso
 							ref={virtuosoRef as any}

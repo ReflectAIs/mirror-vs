@@ -2,6 +2,70 @@
 
 All notable changes to the "Mirror VS" extension will be documented in this file.
 
+## [1.1.1] - 2026-12-10
+
+### Harness intelligence (from real-session analysis)
+
+Two real sessions were analysed (`temp/mirror_task_dec-9-*.md`, `temp/mirror_task_dec-10-*.md`; the latter cost **$2.21**). The dominant failure was **re-derivation**: one conclusion ("customers.user_id is never set, so portal login is impossible") was independently re-derived ~35 times across 69k lines. Secondary failures: 279 `read_file` calls with one file read ~40 times, forced re-reads caused by the read-dedup notice returning no content, and turns spent guessing whether a "sanitized" diff had modified a file.
+
+- **Findings scratchpad (`record_finding` tool)**: the model records a fact once and it is injected into every later turn under `FINDINGS (already established — do not re-derive)`. Deduplicated by key, capped at 20 entries, oldest dropped first.
+- **Read-dedup returns a digest**: instead of a bare "superseded" notice, the folded result now carries line count, exported symbols, and key line anchors, so the model can decide whether a re-read is genuinely needed.
+- **Read budget nudge**: after 3 reads of the same path, the tool result appends a nudge that the content is already in context.
+- **Sanitized diff states the outcome explicitly**: a rejected diff now reports `THE FILE WAS NOT MODIFIED — '<path>' is unchanged on disk. Do not verify it.` The write path already returned before writing; the message was the problem.
+- **Prompt rules**: no honorifics or flattery; answer question-shaped asks before implementing; ask one clarifying question when a request is materially ambiguous; no "Let me check…" narration; create a todo list before the third tool call; never re-read a file already read.
+
+### Benchmarks
+
+New `src/__tests__/sandbox/harness-sota.spec.ts` — 8 deterministic benchmarks against a mock model, no API cost. Report written to `src/__tests__/sandbox/output/harness-sota/report.md`.
+
+| ID  | Benchmark                                 | Baseline | Improved | Target |
+| --- | ----------------------------------------- | -------- | -------- | ------ |
+| B1  | Re-derivation of established facts        | 36       | 3        | ≤3     |
+| B2  | Re-reads after a dedup hit                | 2        | 1        | ≤1     |
+| B3  | Corrupted files after a rejected diff     | 1        | 0        | 0      |
+| B4  | Clarifying turns on a question-shaped ask | 0        | 1        | ≥1     |
+| B5  | Honorifics and flattery                   | 8        | 0        | 0      |
+| B6  | Reads of a single file                    | 40       | 5        | ≤5     |
+| B7  | Tool calls before the todo list           | 50       | 2        | ≤3     |
+| B8  | Reminder cost over 30 turns (chars)       | 24,270   | 1,737    | ≤4,854 |
+
+### Safety
+
+- **`autonomousAllowAllCommands` setting**: an explicit opt-in that lets autonomous mode auto-approve risky commands (history rewrites, force-push, hard reset, recursive deletes, writes inside VCS metadata) and git commands. Defaults to `false`, so destructive operations still require confirmation unless the user deliberately enables it. The toggle only appears in Settings when Autonomous Mode is on.
+
+- **Risky-command classifier**: destructive commands are now classified by intent, not by exact string match, and always require explicit confirmation — including in autonomous mode. The rule set is data-driven and user-extensible via settings (`disabled` rule ids and `extra` rules), so equivalent commands cannot bypass a block. Covers history rewrites, force-push, hard reset, untracked-file cleaning, force branch delete, ref delete, reflog expiry, immediate prune, recursive deletes outside temp paths, writes inside VCS metadata, database drops, recursive permission changes, and raw disk writes.
+- **Generic checkpoint before destructive actions**: before any risky command, a restorable checkpoint is captured (a verified bundle in a VCS repo, or a path/size snapshot otherwise). Afterwards the state is diffed and, on damage, a restore hint is surfaced. This replaces the previous single-tool-specific guard and works for any command.
+- **Argument linter hook**: a data-driven validation layer catches generic argument-shape mistakes before execution — e.g. a flag that expects an inline expression being given a filesystem path, or a long command piped into `tail`/`head`. Rules can be disabled or extended.
+- **Review-pass policy setting**: risky actions can be reviewed before execution according to a setting (`off` / `ask` / `always`) rather than hardcoded model names.
+
+### Token reduction
+
+- **Per-line preview cap**: terminal output previews cap each line at 300 characters (configurable) and annotate the truncation with the measured length. The cap applies to every long line regardless of content; the full output remains available in the artifact.
+- **Reminders only when needed**: the full reminder table is sent only when it changed, after a resume, or after context condensation. Otherwise a single compact line is sent.
+- **Section-level skill loading**: skill selection returns the preamble plus a heading index, and sections load on demand. Critical-rule sections (Golden Rules, Safety, Critical Rules, etc.) are always included in the summary regardless of position.
+- **Findings-preserving compaction**: condensation now explicitly preserves identifiers, hashes, counts, backup locations, and decisions while dropping raw logs.
+
+### Speed
+
+- **Shell wrappers**: pipelines run with `pipefail` where supported so a failing stage is not masked, and non-interactive commands get `/dev/null` stdin so they fail fast instead of blocking.
+- **Stall diagnostics**: a stalled command is diagnosed specifically — likely waiting for input, or a pipe deadlock — with the prompt text surfaced when present.
+- **Shell detection**: the shell is detected once per session and described in the system prompt so the model writes compatible syntax.
+
+### Removed
+
+- The built-in `scan_repo` and `rewrite_history` tools and the hardcoded skill templates were removed from core. The scan workflow now ships as the `repo-content-scan` skill, and history rewrites are covered by the generic checkpoint and confirmation path.
+
+### Measured impact
+
+| Metric                         | Before                     | After                     |
+| ------------------------------ | -------------------------- | ------------------------- |
+| Base system prompt             | 19,851 chars (~4,963 tok)  | 19,272 chars (~4,818 tok) |
+| Reminders over 30 turns        | 24,270 chars (~6,068 tok)  | 1,737 chars (~434 tok)    |
+| Three 20 KB single-line dumps  | 60,000 chars (~15,000 tok) | 1,047 chars (~262 tok)    |
+| 30-turn sample total           | ~21,068 tok                | ~696 tok                  |
+| Classify + lint (100 runs)     | —                          | 2 ms                      |
+| Checkpoint + diff (50 commits) | —                          | 135 ms                    |
+
 ## [1.0.7] - 2026-10-29
 
 ### Fixes & Enhancements

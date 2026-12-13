@@ -3,6 +3,7 @@
 import type OpenAI from "openai"
 
 import { filterNativeToolsForMode } from "../filter-tools-for-mode"
+import { BROWSER_TOOL_NAMES } from "../../../../shared/tools"
 
 function makeTool(name: string): OpenAI.Chat.ChatCompletionTool {
 	return {
@@ -155,5 +156,56 @@ describe("filterNativeToolsForMode - disabledTools", () => {
 		expect(deviceNames).not.toContain("get_git_status")
 		expect(deviceNames).not.toContain("read_session_context")
 		expect(deviceNames).toContain("device_action")
+	})
+})
+
+describe("filterNativeToolsForMode - browser and device autonomous gating", () => {
+	const browserTools = BROWSER_TOOL_NAMES.map((name) => makeTool(name))
+	const deviceTools = [makeTool("device_action")]
+
+	const namesOf = (tools: OpenAI.Chat.ChatCompletionTool[]) => tools.map((t) => (t as any).function.name)
+
+	it("prunes every browser tool when the browser experiment is off", () => {
+		const result = filterNativeToolsForMode(browserTools, "code", undefined, { browser: false }, undefined, {
+			autonomousMode: false,
+		})
+
+		expect(namesOf(result)).toHaveLength(0)
+	})
+
+	it("prunes every browser tool in autonomous mode when browser auto-approve is off", () => {
+		const result = filterNativeToolsForMode(browserTools, "code", undefined, { browser: true }, undefined, {
+			autonomousMode: true,
+			alwaysAllowBrowser: false,
+		})
+
+		expect(namesOf(result)).toHaveLength(0)
+	})
+
+	it("keeps every browser tool in autonomous mode when browser auto-approve is on", () => {
+		const result = filterNativeToolsForMode(browserTools, "code", undefined, { browser: true }, undefined, {
+			autonomousMode: true,
+			alwaysAllowBrowser: true,
+		})
+
+		expect(new Set(namesOf(result))).toEqual(new Set(BROWSER_TOOL_NAMES))
+	})
+
+	it("prunes device control in autonomous mode when device auto-approve is off", () => {
+		const result = filterNativeToolsForMode(deviceTools, "device", undefined, undefined, undefined, {
+			autonomousMode: true,
+			alwaysAllowDevice: false,
+		})
+
+		expect(namesOf(result)).toHaveLength(0)
+	})
+
+	it("keeps device control in autonomous mode when device auto-approve is on", () => {
+		const result = filterNativeToolsForMode(deviceTools, "device", undefined, undefined, undefined, {
+			autonomousMode: true,
+			alwaysAllowDevice: true,
+		})
+
+		expect(namesOf(result)).toContain("device_action")
 	})
 })

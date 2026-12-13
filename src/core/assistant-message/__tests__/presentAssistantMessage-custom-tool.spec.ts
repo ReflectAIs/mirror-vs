@@ -1,7 +1,7 @@
 // npx vitest src/core/assistant-message/__tests__/presentAssistantMessage-custom-tool.spec.ts
 
 import { describe, it, expect, beforeEach, vi } from "vitest"
-import { presentAssistantMessage } from "../presentAssistantMessage"
+import { normalizeWriteTarget, presentAssistantMessage } from "../presentAssistantMessage"
 import { validateToolUse } from "../../tools/validateToolUse"
 
 // Mock dependencies
@@ -440,5 +440,14 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 				expect.stringContaining("[Stream truncated] The attempt_completion tool call was cut off"),
 			)
 		})
+	})
+})
+
+describe("normalizeWriteTarget", () => {
+	it("treats relative and absolute aliases of one file as the same write target", () => {
+		const relative = normalizeWriteTarget("/workspace/project", "src/../src/service.js")
+		const absolute = normalizeWriteTarget("/workspace/project", "/workspace/project/src/service.js")
+
+		expect(relative).toBe(absolute)
 	})
 })

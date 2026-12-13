@@ -35,6 +35,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 	alwaysAllowBrowser?: boolean
 	alwaysAllowDevice?: boolean
 	autonomousMode?: boolean
+	autonomousAllowAllCommands?: boolean
 	followupAutoApproveTimeoutMs?: number
 	allowedCommands?: string[]
 	allowedMaxRequests?: number | undefined
@@ -58,6 +59,7 @@ type AutoApproveSettingsProps = HTMLAttributes<HTMLDivElement> & {
 		| "alwaysAllowDevice"
 		| "alwaysAllowDevice"
 		| "autonomousMode"
+		| "autonomousAllowAllCommands"
 		| "followupAutoApproveTimeoutMs"
 		| "allowedCommands"
 		| "allowedMaxRequests"
@@ -83,6 +85,7 @@ export const AutoApproveSettings = ({
 	alwaysAllowBrowser,
 	alwaysAllowDevice,
 	autonomousMode,
+	autonomousAllowAllCommands = false,
 	followupAutoApproveTimeoutMs = 60000,
 	allowedCommands,
 	allowedMaxRequests,
@@ -183,6 +186,26 @@ export const AutoApproveSettings = ({
 							{t("settings:autoApprove.autonomousMode.description")}
 						</div>
 					</SearchableSetting>
+
+					{autonomousMode && (
+						<SearchableSetting
+							settingId="autonomous-allow-all-commands"
+							section="autoApprove"
+							label={t("settings:autoApprove.autonomousAllowAllCommands.label")}>
+							<VSCodeCheckbox
+								checked={autonomousAllowAllCommands}
+								onChange={(e: any) => {
+									setCachedStateField("autonomousAllowAllCommands", e.target.checked)
+								}}>
+								<span className="font-medium">
+									{t("settings:autoApprove.autonomousAllowAllCommands.label")}
+								</span>
+							</VSCodeCheckbox>
+							<div className="text-vscode-descriptionForeground text-sm mt-1">
+								{t("settings:autoApprove.autonomousAllowAllCommands.description")}
+							</div>
+						</SearchableSetting>
+					)}
 
 					<AutoApproveToggle
 						alwaysAllowReadOnly={alwaysAllowReadOnly}

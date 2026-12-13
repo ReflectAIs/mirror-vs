@@ -1,7 +1,23 @@
 import type { ToolName } from "@mirror-vs/types"
 
 import { Task } from "../task/Task"
+import { TerminalRegistry } from "../../integrations/terminal/TerminalRegistry"
 import type { ToolUse, HandleError, PushToolResult, AskApproval, NativeToolArgs } from "../../shared/tools"
+
+const FILE_MUTATION_TOOLS = new Set<ToolName>([
+	"write_to_file",
+	"apply_diff",
+	"edit",
+	"search_and_replace",
+	"edit_file",
+	"apply_patch",
+])
+
+function hasRunningCommand(task: Task): boolean {
+	const process = task.terminalProcess as any
+	if (process && !process.isCompleted) return true
+	return TerminalRegistry.getTerminals(true, task.taskId).length > 0
+}
 
 /**
  * Callbacks passed to tool execution
@@ -122,6 +138,19 @@ export abstract class BaseTool<TName extends ToolName> {
 					error instanceof Error ? error : new Error(String(error)),
 				)
 			}
+			return
+		}
+
+		// A background command may still be generating or rewriting files after
+		// execute_command has returned. Do not let any file-edit tool race it; the
+		// command callback will wake the task so the edit can be retried safely.
+		if (FILE_MUTATION_TOOLS.has(this.name) && hasRunningCommand(task)) {
+			await callbacks.handleError(
+				`waiting to edit with ${this.name}`,
+				new Error(
+					"File edit blocked because a terminal command is still running. Wait for its completion callback, inspect its result, then retry the edit.",
+				),
+			)
 			return
 		}
 

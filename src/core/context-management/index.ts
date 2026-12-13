@@ -17,6 +17,9 @@ import { MirrorIgnoreController } from "../ignore/MirrorIgnoreController"
  * Behavior and exports are preserved exactly from the previous sliding-window implementation.
  */
 
+/** Characters of the original tool result kept in the compaction stub. */
+export const STUB_SNIPPET_CHARS = 300
+
 /**
  * Options for micro-compacting stale tool results in older conversation turns.
  */
@@ -89,6 +92,27 @@ export function compactStaleToolResults(
 		}
 	}
 
+	// Keep a short head of the original content in the stub so the model retains the
+	// shape of the result and does not have to re-read the file/tool just to recall it.
+	const snippetFromToolResultContent = (content: any): string => {
+		if (typeof content === "string") {
+			return content.slice(0, STUB_SNIPPET_CHARS)
+		}
+
+		if (!Array.isArray(content)) {
+			return ""
+		}
+
+		const parts: string[] = []
+		for (const sub of content) {
+			if (sub?.type === "text" && typeof sub.text === "string") {
+				parts.push(sub.text)
+			}
+		}
+
+		return parts.join("\n").slice(0, STUB_SNIPPET_CHARS)
+	}
+
 	let compactedCount = 0
 	let charsSaved = 0
 
@@ -127,7 +151,10 @@ export function compactStaleToolResults(
 
 			const toolLabel = typeof block.tool_use_id === "string" ? toolUseMeta.get(block.tool_use_id) : undefined
 			const labelPart = toolLabel ? `${toolLabel}, ` : ""
-			const stub = `[Compacted tool result (${labelPart}${textLen} chars, ${lineCount} lines) — re-run tool if needed]`
+			const snippet = snippetFromToolResultContent(block.content)
+			const stub = snippet
+				? `[Compacted tool result (${labelPart}${textLen} chars, ${lineCount} lines). Beginning of the original output:\n${snippet}\n— re-run the tool only if the omitted tail is needed]`
+				: `[Compacted tool result (${labelPart}${textLen} chars, ${lineCount} lines) — re-run tool if needed]`
 			if (textLen <= stub.length) {
 				return block
 			}

@@ -174,6 +174,8 @@ export class StateManager {
 			alwaysAllowWriteProtected,
 			alwaysAllowExecute,
 			alwaysAllowGitCommit,
+			allowGitNoVerify,
+			allowGitForcePush,
 			allowedCommands,
 			deniedCommands,
 			alwaysAllowMcp,
@@ -216,6 +218,7 @@ export class StateManager {
 			enhancementApiConfigId,
 			autoApprovalEnabled,
 			autonomousMode,
+			autonomousAllowAllCommands,
 			customModes,
 			experiments,
 			maxOpenTabsContext,
@@ -338,7 +341,9 @@ export class StateManager {
 				title:
 					taskNames?.[task.taskId] ||
 					task.name ||
-					task.metadata.task ||
+					// Lightweight/restored stack entries may predate metadata; never fail a
+					// state post just because one tab has no metadata yet.
+					task.metadata?.task ||
 					`Task ${task.taskNumber > -1 ? `#${task.taskNumber}` : task.taskId.slice(0, 8)}`,
 				status,
 				hasPendingApproval,
@@ -366,6 +371,12 @@ export class StateManager {
 			alwaysAllowWriteProtected: alwaysAllowWriteProtected ?? false,
 			alwaysAllowExecute: alwaysAllowExecute ?? false,
 			alwaysAllowGitCommit: alwaysAllowGitCommit ?? false,
+			// Git guardrail opt-ins must round-trip through the webview state.
+			// Without them the settings UI always reads `undefined`, renders the
+			// checkboxes unchecked, and the next save writes `false` back over the
+			// user's persisted opt-in.
+			allowGitNoVerify: allowGitNoVerify ?? false,
+			allowGitForcePush: allowGitForcePush ?? false,
 			alwaysAllowMcp: alwaysAllowMcp ?? false,
 			alwaysAllowModeSwitch: alwaysAllowModeSwitch ?? false,
 			alwaysAllowSubtasks: alwaysAllowSubtasks ?? false,
@@ -442,6 +453,7 @@ export class StateManager {
 			alwaysAllowDevice: alwaysAllowDevice ?? false,
 			autoApprovalEnabled: autoApprovalEnabled ?? false,
 			autonomousMode: autonomousMode ?? false,
+			autonomousAllowAllCommands: autonomousAllowAllCommands ?? false,
 			customModes,
 			experiments: experiments ?? experimentDefault,
 			mcpServers: this.provider.getMcpHub()?.getAllServers() ?? [],
@@ -590,6 +602,8 @@ export class StateManager {
 			alwaysAllowWriteProtected: stateValues.alwaysAllowWriteProtected ?? false,
 			alwaysAllowExecute: stateValues.alwaysAllowExecute ?? false,
 			alwaysAllowGitCommit: stateValues.alwaysAllowGitCommit ?? false,
+			allowGitNoVerify: stateValues.allowGitNoVerify ?? false,
+			allowGitForcePush: stateValues.allowGitForcePush ?? false,
 			alwaysAllowMcp: stateValues.alwaysAllowMcp ?? false,
 			alwaysAllowModeSwitch: stateValues.alwaysAllowModeSwitch ?? false,
 			alwaysAllowSubtasks: stateValues.alwaysAllowSubtasks ?? false,
@@ -640,6 +654,7 @@ export class StateManager {
 			alwaysAllowBrowser: stateValues.alwaysAllowBrowser ?? false,
 			alwaysAllowDevice: stateValues.alwaysAllowDevice ?? false,
 			autonomousMode: stateValues.autonomousMode ?? false,
+			autonomousAllowAllCommands: stateValues.autonomousAllowAllCommands ?? false,
 			customModes,
 			maxOpenTabsContext: stateValues.maxOpenTabsContext ?? 20,
 			maxWorkspaceFiles: stateValues.maxWorkspaceFiles ?? 200,

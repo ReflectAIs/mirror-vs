@@ -98,6 +98,7 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 	async execute(params: ReadCommandOutputParams, task: Task, callbacks: ToolCallbacks): Promise<void> {
 		const { pushToolResult } = callbacks
 		const { artifact_id, search, offset = 0, limit = DEFAULT_LIMIT } = params
+		let resolvedArtifactId = artifact_id
 
 		// Validate required parameters
 		if (!artifact_id) {
@@ -105,17 +106,6 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 			task.recordToolError("read_command_output")
 			task.didToolFailInCurrentTurn = true
 			const errorMsg = await task.sayAndCreateMissingParamError("read_command_output", "artifact_id")
-			pushToolResult(`Error: ${errorMsg}`)
-			return
-		}
-
-		// Validate artifact_id format to prevent path traversal
-		if (!this.isValidArtifactId(artifact_id)) {
-			task.consecutiveMistakeCount++
-			task.recordToolError("read_command_output")
-			task.didToolFailInCurrentTurn = true
-			const errorMsg = `Invalid artifact_id format: "${artifact_id}". Expected format: cmd-{timestamp}.txt (e.g., "cmd-1706119234567.txt")`
-			await task.say("error", errorMsg)
 			pushToolResult(`Error: ${errorMsg}`)
 			return
 		}
@@ -133,13 +123,41 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 			}
 
 			const taskDir = await getTaskDirectoryPath(globalStoragePath, task.taskId)
-			const artifactPath = path.join(taskDir, "command-output", artifact_id)
+			const commandOutputDir = path.join(taskDir, "command-output")
+
+			// Models sometimes invent an ID from the command name (for example,
+			// `cmd-api-tests.txt`). Recover only safe `cmd-*.txt` aliases, and only
+			// when an actual timestamped artifact is referenced in this task history.
+			if (!this.isValidArtifactId(resolvedArtifactId)) {
+				if (!/^cmd-[A-Za-z0-9_-]+\.txt$/.test(resolvedArtifactId)) {
+					return this.reportInvalidArtifactId(resolvedArtifactId, task, callbacks)
+				}
+
+				const candidates = this.getReferencedArtifactIds(task)
+				let recoveredArtifactId: string | undefined
+				for (const candidate of candidates) {
+					try {
+						await fs.access(path.join(commandOutputDir, candidate))
+						recoveredArtifactId = candidate
+						break
+					} catch {
+						// Ignore stale references and keep looking for a persisted artifact.
+					}
+				}
+
+				if (!recoveredArtifactId) {
+					return this.reportInvalidArtifactId(resolvedArtifactId, task, callbacks)
+				}
+				resolvedArtifactId = recoveredArtifactId
+			}
+
+			const artifactPath = path.join(commandOutputDir, resolvedArtifactId)
 
 			// Check if artifact exists
 			try {
 				await fs.access(artifactPath)
 			} catch {
-				const errorMsg = `Artifact not found: "${artifact_id}". Please verify the artifact_id from the command output message. Available artifacts are created when command output exceeds the preview size.`
+				const errorMsg = `Artifact not found: "${resolvedArtifactId}". Copy the exact numeric artifact ID shown in the command output. Available artifacts are created when command output exceeds the preview size.`
 				await task.say("error", errorMsg)
 				task.didToolFailInCurrentTurn = true
 				pushToolResult(`Error: ${errorMsg}`)
@@ -152,7 +170,9 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 
 			// Handle empty log file cleanly
 			if (totalSize === 0) {
-				pushToolResult(`Artifact "${artifact_id}" contains 0 bytes (command produced no stdout/stderr output).`)
+				pushToolResult(
+					`Artifact "${resolvedArtifactId}" contains 0 bytes (command produced no stdout/stderr output).`,
+				)
 				return
 			}
 
@@ -198,11 +218,14 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 			)
 
 			// Track consecutive reads to prevent infinite polling loops
-			const readKey = `${task.taskId}:${artifact_id}`
+			const readKey = `${task.taskId}:${resolvedArtifactId}`
 			const currentCount = (this.consecutiveReadCount.get(readKey) || 0) + 1
 			this.consecutiveReadCount.set(readKey, currentCount)
 
-			let finalResult = result
+			let finalResult =
+				resolvedArtifactId !== artifact_id
+					? `Recovered "${artifact_id}" as the latest actual artifact referenced in this task: "${resolvedArtifactId}".\n\n${result}`
+					: result
 			if (currentCount >= 2 && task.terminalProcess) {
 				finalResult +=
 					"\n\n[System Notice: The background command is still running. You do NOT need to poll with read_command_output. Stop calling tools and END YOUR TURN now. The terminal callback will wake you up automatically when it completes.]"
@@ -236,6 +259,28 @@ export class ReadCommandOutputTool extends BaseTool<"read_command_output"> {
 		// Must match pattern cmd-{digits}.txt
 		const validPattern = /^cmd-\d+\.txt$/
 		return validPattern.test(artifactId)
+	}
+
+	private getReferencedArtifactIds(task: Task): string[] {
+		const history = task.apiConversationHistory ?? []
+		const candidates: string[] = []
+		for (let messageIndex = history.length - 1; messageIndex >= 0; messageIndex--) {
+			const serialized = JSON.stringify(history[messageIndex])
+			const matches = serialized.match(/cmd-\d+\.txt/g) ?? []
+			for (let matchIndex = matches.length - 1; matchIndex >= 0; matchIndex--) {
+				candidates.push(matches[matchIndex])
+			}
+		}
+		return candidates
+	}
+
+	private async reportInvalidArtifactId(artifactId: string, task: Task, callbacks: ToolCallbacks): Promise<void> {
+		task.consecutiveMistakeCount++
+		task.recordToolError("read_command_output")
+		task.didToolFailInCurrentTurn = true
+		const errorMsg = `Invalid artifact_id format: "${artifactId}". Copy the exact numeric ID shown in the command output (for example, "cmd-1706119234567.txt"); do not create one from the command or test name.`
+		await task.say("error", errorMsg)
+		callbacks.pushToolResult(`Error: ${errorMsg}`)
 	}
 
 	/**

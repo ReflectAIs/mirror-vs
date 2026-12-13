@@ -773,6 +773,25 @@ describe("MirrorProvider", () => {
 		expect(state).toHaveProperty("writeDelayMs")
 	})
 
+	test("git guardrail opt-ins are exposed in state so they survive restarts", async () => {
+		await provider.setValue("allowGitNoVerify", true)
+		await provider.setValue("allowGitForcePush", true)
+
+		const state = await provider.getState()
+		expect(state.allowGitNoVerify).toBe(true)
+		expect(state.allowGitForcePush).toBe(true)
+
+		const posted = await provider.getStateToPostToWebview()
+		expect(posted.allowGitNoVerify).toBe(true)
+		expect(posted.allowGitForcePush).toBe(true)
+	})
+
+	test("git guardrail opt-ins default to false when the user never opted in", async () => {
+		const state = await provider.getState()
+		expect(state.allowGitNoVerify).toBe(false)
+		expect(state.allowGitForcePush).toBe(false)
+	})
+
 	test("language is set to VSCode language", async () => {
 		// Mock VSCode language as Spanish
 		;(vscode.env as any).language = "pt-BR"
@@ -3023,17 +3042,19 @@ describe("MirrorProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 				const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-				// Try to edit a message that doesn't exist (timestamp 5000)
+				// Try to edit a message that doesn't exist. The timestamp must be far
+				// enough from the only user_feedback message (~15s tolerance) that the
+				// optimistic-timestamp fallback cannot resolve it.
 				await messageHandler({
 					type: "submitEditedMessage",
-					value: 5000,
+					value: 100000,
 					editedMessageContent: "Edited non-existent message",
 				})
 
 				// Should show edit dialog
 				expect(mockPostMessage).toHaveBeenCalledWith({
 					type: "showEditMessageDialog",
-					messageTs: 5000,
+					messageTs: 100000,
 					text: "Edited non-existent message",
 					hasCheckpoint: false,
 					images: undefined,
@@ -3042,7 +3063,7 @@ describe("MirrorProvider - Comprehensive Edit/Delete Edge Cases", () => {
 				// Simulate user confirming the edit
 				await messageHandler({
 					type: "editMessageConfirm",
-					messageTs: 5000,
+					messageTs: 100000,
 					text: "Edited non-existent message",
 				})
 
@@ -3067,21 +3088,23 @@ describe("MirrorProvider - Comprehensive Edit/Delete Edge Cases", () => {
 
 				const messageHandler = (mockWebviewView.webview.onDidReceiveMessage as any).mock.calls[0][0]
 
-				// Try to delete a message that doesn't exist (timestamp 5000)
+				// Try to delete a message that doesn't exist. The timestamp must be far
+				// enough from the only user_feedback message (~15s tolerance) that the
+				// optimistic-timestamp fallback cannot resolve it.
 				await messageHandler({
 					type: "deleteMessage",
-					value: 5000,
+					value: 100000,
 				})
 
 				// Should show delete dialog
 				expect(mockPostMessage).toHaveBeenCalledWith({
 					type: "showDeleteMessageDialog",
-					messageTs: 5000,
+					messageTs: 100000,
 					hasCheckpoint: false,
 				})
 
 				// Simulate user confirming the delete
-				await messageHandler({ type: "deleteMessageConfirm", messageTs: 5000 })
+				await messageHandler({ type: "deleteMessageConfirm", messageTs: 100000 })
 
 				// Should not perform any operations since message doesn't exist
 				expect(mockMirror.overwriteMirrorMessages).not.toHaveBeenCalled()

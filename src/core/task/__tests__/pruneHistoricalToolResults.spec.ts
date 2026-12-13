@@ -320,7 +320,9 @@ describe("pruneHistoricalToolResults", () => {
 		})
 
 		const turn2ToolResult = (result[2].content as any[])[0]
-		expect(turn2ToolResult.content).toContain("superseded by subsequent edit or re-read")
+		expect(turn2ToolResult.content).toContain("superseded by a later edit or re-read")
 		expect(turn2ToolResult.content).toContain("src/calc.ts")
+		// The digest must carry real content, not just a notice.
+		expect(turn2ToolResult.content).toContain("Digest below")
 	})
 })

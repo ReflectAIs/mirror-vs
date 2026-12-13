@@ -446,10 +446,11 @@ describe("OutputInterceptor", () => {
 				previewSize: "small", // 5KB = 5120, head=2560, tail=2560
 			})
 
-			// Create identifiable head and tail content
-			const headContent = "HEAD".repeat(750) // 3000 bytes
-			const middleContent = "M".repeat(6000) // 6000 bytes (will be omitted)
-			const tailContent = "TAIL".repeat(750) // 3000 bytes
+			// Create identifiable head and tail content as multiple short lines so
+			// the per-line preview cap does not alter head/tail semantics.
+			const headContent = Array.from({ length: 75 }, () => "HEAD".repeat(10)).join("\n") // ~3000 bytes
+			const middleContent = Array.from({ length: 150 }, () => "M".repeat(40)).join("\n") // ~6000 bytes
+			const tailContent = Array.from({ length: 75 }, () => "TAIL".repeat(10)).join("\n") // ~3000 bytes
 
 			interceptor.write(headContent)
 			interceptor.write(middleContent)
@@ -494,8 +495,9 @@ describe("OutputInterceptor", () => {
 				previewSize: "small", // 5KB = 5120, head=2560
 			})
 
-			// Write exactly 2560 bytes (head budget)
-			const exactHeadContent = "x".repeat(2560)
+			// Write exactly 2560 bytes (head budget) as multiple short lines so the
+			// per-line preview cap does not alter the content.
+			const exactHeadContent = Array.from({ length: 64 }, () => "x".repeat(39)).join("\n")
 			interceptor.write(exactHeadContent)
 
 			const result = await interceptor.finalize()
@@ -514,9 +516,12 @@ describe("OutputInterceptor", () => {
 				previewSize: "small", // 5KB = 5120, head=2560, tail=2560
 			})
 
-			// Write a single chunk larger than preview budget
-			// First 2560 chars go to head, last 2560 chars go to tail
-			const content = "A".repeat(2560) + "B".repeat(4000) + "C".repeat(2560)
+			// Write a single chunk larger than preview budget, as multiple short
+			// lines so the per-line preview cap does not alter head/tail semantics.
+			const headBlock = Array.from({ length: 64 }, () => "A".repeat(39)).join("\n")
+			const middleBlock = Array.from({ length: 100 }, () => "B".repeat(39)).join("\n")
+			const tailBlock = Array.from({ length: 64 }, () => "C".repeat(39)).join("\n")
+			const content = headBlock + "\n" + middleBlock + "\n" + tailBlock
 			interceptor.write(content)
 
 			const result = await interceptor.finalize()

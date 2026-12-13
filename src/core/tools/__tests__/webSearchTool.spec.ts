@@ -30,19 +30,19 @@ describe("webSearchTool", () => {
   <h2 class="result__title">
     <a class="result__a" href="https://example.com/result1">Example Result 1</a>
   </h2>
-  <a class="result__snippet" href="https://example.com/result1">This is a snippet for the first example result used in testing.</a>
+  <a class="result__snippet" href="https://example.com/result1">This test search has a snippet for the first example result.</a>
 </div>
 <div class="result results_links results_links_deep web-result">
   <h2 class="result__title">
     <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Ftest&rut=abc">GitHub Test Result</a>
   </h2>
-  <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Ftest&rut=abc">GitHub snippet text here for testing purposes.</a>
+  <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fgithub.com%2Ftest&rut=abc">GitHub test search snippet text here.</a>
 </div>
 <div class="result results_links results_links_deep web-result">
   <h2 class="result__title">
     <a class="result__a" href="https://example.com/result3">Example Result 3</a>
   </h2>
-  <a class="result__snippet" href="https://example.com/result3">Third result snippet text here.</a>
+  <a class="result__snippet" href="https://example.com/result3">Third test search result snippet text here.</a>
 </div>
 </div>
 </body>
@@ -128,8 +128,58 @@ describe("webSearchTool", () => {
 		const result = mockCallbacks.pushToolResult.mock.calls[0][0] as string
 		// New format uses markdown bold headings
 		expect(result).toContain("**URL:** https://example.com/result1")
-		expect(result).toContain("**Snippet:** This is a snippet for the first example result used in testing.")
+		expect(result).toContain("**Snippet:** This test search has a snippet for the first example result.")
 		expect(result).toContain("---")
+	})
+
+	it("uses connected Agent Reach MCP before the configured provider", async () => {
+		const callTool = vi.fn().mockResolvedValue({
+			content: [
+				{
+					type: "text",
+					text: JSON.stringify({
+						ok: true,
+						items: [
+							{
+								title: "TypeScript 5.7 release notes",
+								url: "https://typescriptlang.org/docs/5.7",
+								text: "TypeScript 5.7 release notes",
+							},
+						],
+					}),
+				},
+			],
+		})
+		const server = {
+			name: "agent-reach",
+			status: "connected",
+			tools: [
+				{
+					name: "web_search",
+					description: "Search the web",
+					inputSchema: { properties: { query: { type: "string" } } },
+				},
+			],
+		}
+		mockTask.providerRef = { deref: () => ({ getMcpHub: () => ({ getServers: () => [server], callTool }) }) }
+		const block: ToolUse<"web_search"> = {
+			type: "tool_use",
+			name: "web_search",
+			params: { query: "TypeScript 5.7 release notes" },
+			partial: false,
+			nativeArgs: { query: "TypeScript 5.7 release notes" },
+		}
+
+		await webSearchTool.handle(mockTask as Task, block, mockCallbacks)
+
+		expect(callTool).toHaveBeenCalledWith("agent-reach", "web_search", { query: "TypeScript 5.7 release notes" })
+		expect(global.fetch).not.toHaveBeenCalled()
+		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
+			expect.stringContaining("Search source: Agent Reach MCP."),
+		)
+		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
+			expect.stringContaining("https://typescriptlang.org/docs/5.7"),
+		)
 	})
 
 	it("should decode DuckDuckGo redirect URLs", async () => {
@@ -153,7 +203,7 @@ describe("webSearchTool", () => {
 
 		const result = mockCallbacks.pushToolResult.mock.calls[0][0] as string
 		expect(result).toContain("**URL:** https://github.com/test")
-		expect(result).toContain("**Snippet:** GitHub snippet text here for testing purposes.")
+		expect(result).toContain("**Snippet:** GitHub test search snippet text here.")
 	})
 
 	it("should handle no results found", async () => {
@@ -176,11 +226,11 @@ describe("webSearchTool", () => {
 		await webSearchTool.handle(mockTask as Task, block, mockCallbacks)
 
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
-			`No web search results found for: "xyznonexistent123"`,
+			expect.stringContaining('No relevant web search results were returned for: "xyznonexistent123".'),
 		)
 	})
 
-	it("should handle HTTP errors", async () => {
+	it("should handle provider HTTP errors without returning a tool error", async () => {
 		;(global.fetch as any).mockResolvedValue({
 			ok: false,
 			status: 503,
@@ -199,12 +249,13 @@ describe("webSearchTool", () => {
 
 		await webSearchTool.handle(mockTask as Task, block, mockCallbacks)
 
+		expect(mockCallbacks.handleError).not.toHaveBeenCalled()
 		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
-			expect.stringContaining("HTTP 503 Service Unavailable"),
+			expect.stringContaining("No relevant web search results were returned"),
 		)
 	})
 
-	it("should handle fetch exceptions", async () => {
+	it("should handle provider network errors without making the model retry the same query", async () => {
 		;(global.fetch as any).mockRejectedValue(new Error("Network error"))
 
 		const block: ToolUse<"web_search"> = {
@@ -219,13 +270,10 @@ describe("webSearchTool", () => {
 
 		await webSearchTool.handle(mockTask as Task, block, mockCallbacks)
 
-		expect(mockCallbacks.handleError).toHaveBeenCalledWith(
-			"web_search",
-			expect.objectContaining({
-				message: expect.stringContaining("Network error"),
-			}),
+		expect(mockCallbacks.handleError).not.toHaveBeenCalled()
+		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(
+			expect.stringContaining("No relevant web search results were returned"),
 		)
-		expect(mockCallbacks.pushToolResult).toHaveBeenCalledWith(expect.stringContaining("Network error"))
 	})
 
 	it("should return up to 8 results", async () => {
@@ -235,7 +283,7 @@ describe("webSearchTool", () => {
 			(_, i) => `
 <div class="result results_links results_links_deep web-result">
   <h2><a class="result__a" href="https://example.com/${i}">Result ${i} Title</a></h2>
-  <a class="result__snippet" href="https://example.com/${i}">Snippet for result ${i} with enough text here.</a>
+  <a class="result__snippet" href="https://example.com/${i}">Test snippet for result ${i} with enough text here.</a>
 </div>`,
 		).join("\n")}</body></html>`
 
@@ -275,15 +323,15 @@ describe("webSearchTool", () => {
 		const block: ToolUse<"web_search"> = {
 			type: "tool_use" as const,
 			name: "web_search" as const,
-			params: { query: "my query" },
+			params: { query: "test search" },
 			partial: false,
-			nativeArgs: { query: "my query" },
+			nativeArgs: { query: "test search" },
 		}
 
 		await webSearchTool.handle(mockTask as Task, block, mockCallbacks)
 
 		const result = mockCallbacks.pushToolResult.mock.calls[0][0] as string
-		expect(result).toContain('Web search results for: "my query"')
+		expect(result).toContain('Web search results for: "test search"')
 		expect(result).toContain("Found 3 results.")
 		expect(result).toContain("## Result 1")
 	})

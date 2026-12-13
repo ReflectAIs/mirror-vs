@@ -69,6 +69,9 @@ interface FileResult {
 
 // ─── Tool Implementation ──────────────────────────────────────────────────────
 
+/** Number of reads of the same path before a budget nudge is appended. */
+const READ_BUDGET_NUDGE_AT = 3
+
 export class ReadFileTool extends BaseTool<"read_file"> {
 	readonly name = "read_file" as const
 
@@ -602,11 +605,42 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 	/**
 	 * Build and push the final result to the tool output.
 	 */
+	/**
+	 * Track how many times each path has been read in this task and return a nudge
+	 * once the budget is exceeded. The baseline session read one file ~40 times.
+	 */
+	private buildReadBudgetNudge(task: Task, fileResults: FileResult[]): string {
+		const counts = ((task as any).readCounts as Map<string, number> | undefined) ?? new Map<string, number>()
+		;(task as any).readCounts = counts
+
+		const nudges: string[] = []
+		for (const r of fileResults) {
+			const path = (r as any).path as string | undefined
+			if (!path) continue
+			const next = (counts.get(path) ?? 0) + 1
+			counts.set(path, next)
+			if (next === READ_BUDGET_NUDGE_AT) {
+				nudges.push(
+					`[Read budget: you have read '${path}' ${next} times in this task. Its content is already in context — ` +
+						`use the earlier result or a targeted offset/limit read instead of re-reading the whole file.]`,
+				)
+			} else if (next > READ_BUDGET_NUDGE_AT && next % READ_BUDGET_NUDGE_AT === 0) {
+				nudges.push(
+					`[Read budget: '${path}' has now been read ${next} times. Stop re-reading it; record what you need with record_finding.]`,
+				)
+			}
+		}
+		return nudges.join("\n")
+	}
+
 	private buildAndPushResult(task: Task, fileResults: FileResult[], pushToolResult: PushToolResult): void {
 		const finalResult = fileResults
 			.filter((r) => r.nativeContent)
 			.map((r) => r.nativeContent)
 			.join("\n\n---\n\n")
+
+		const readBudgetNudge = this.buildReadBudgetNudge(task, fileResults)
+		const withNudge = (text: string) => (readBudgetNudge ? `${text}\n\n${readBudgetNudge}` : text)
 
 		const fileImageUrls = fileResults.filter((r) => r.imageDataUrl).map((r) => r.imageDataUrl as string)
 
@@ -639,17 +673,17 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			)
 
 			if (typeof result === "string") {
-				pushToolResult(statusMessage ? `${result}\n${finalResult}` : result)
+				pushToolResult(withNudge(statusMessage ? `${result}\n${finalResult}` : result))
 			} else {
 				if (statusMessage) {
-					const textBlock = { type: "text" as const, text: finalResult }
+					const textBlock = { type: "text" as const, text: withNudge(finalResult) }
 					pushToolResult([...result, textBlock] as any)
 				} else {
 					pushToolResult(result as any)
 				}
 			}
 		} else {
-			pushToolResult(finalResult)
+			pushToolResult(withNudge(finalResult))
 		}
 	}
 

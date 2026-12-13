@@ -47,9 +47,9 @@ export class BraveSearchProvider implements SearchProvider {
 
 	async search(query: string, options?: SearchOptions): Promise<SearchResult[]> {
 		const maxResults = options?.maxResults ?? 5
-		const encoded = encodeURIComponent(query)
-
-		const params = new URLSearchParams({ q: encoded, count: String(maxResults) })
+		// URLSearchParams performs the encoding. Pre-encoding here turns spaces
+		// into %2520 on the wire, so Brave searches for literal percent escapes.
+		const params = new URLSearchParams({ q: query, count: String(maxResults) })
 
 		if (options?.locale) {
 			params.set("country", options.locale)

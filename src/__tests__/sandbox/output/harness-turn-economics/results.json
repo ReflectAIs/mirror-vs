@@ -1,0 +1,156 @@
+[
+	{
+		"id": "B9",
+		"name": "Repeated identical failure",
+		"metric": "turns before the model changes approach",
+		"baseline": 6,
+		"improved": 2,
+		"target": 3,
+		"unit": " turns",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B10a",
+		"name": "Fixed prompt prefix (tokens)",
+		"metric": "tokens paid on every turn",
+		"baseline": 5006,
+		"improved": 3251,
+		"target": 3300,
+		"unit": " tokens",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B10b",
+		"name": "Fixed prompt prefix (chars)",
+		"metric": "characters paid on every turn",
+		"baseline": 20022,
+		"improved": 13002,
+		"target": 13200,
+		"unit": " chars",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B11",
+		"name": "Auto-derived findings",
+		"metric": "durable facts the model can reuse",
+		"baseline": 0,
+		"improved": 2,
+		"target": 2,
+		"unit": " facts",
+		"better": "higher",
+		"pass": true
+	},
+	{
+		"id": "B12",
+		"name": "Findings persistence",
+		"metric": "facts restored after a restart",
+		"baseline": 0,
+		"improved": 2,
+		"target": 2,
+		"unit": " facts",
+		"better": "higher",
+		"pass": true
+	},
+	{
+		"id": "B13",
+		"name": "Browser guidance gating",
+		"metric": "prompt characters when browser tools are absent",
+		"baseline": 13002,
+		"improved": 12771,
+		"target": 12802,
+		"unit": " chars",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B14",
+		"name": "Plan gate",
+		"metric": "tool calls before a todo list exists",
+		"baseline": 8,
+		"improved": 3,
+		"target": 4,
+		"unit": " calls",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B15",
+		"name": "Task-bias guardrail",
+		"metric": "task-specific strings left in prompt sections",
+		"baseline": 8,
+		"improved": 0,
+		"target": 0,
+		"unit": " matches",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B16",
+		"name": "Conditional reminders",
+		"metric": "reminder characters on a clean task",
+		"baseline": 600,
+		"improved": 0,
+		"target": 0,
+		"unit": " chars",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B17",
+		"name": "Shell inspection false positives",
+		"metric": "valid inspection commands blocked by the linter",
+		"baseline": 7,
+		"improved": 0,
+		"target": 0,
+		"unit": " commands",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B18",
+		"name": "Sticky finding stays bounded",
+		"metric": "finding characters injected over a 40-turn task",
+		"baseline": 80000,
+		"improved": 26280,
+		"target": 28000,
+		"unit": " chars",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B19",
+		"name": "Findings block is capped",
+		"metric": "characters injected for 30 accumulated findings",
+		"baseline": 9230,
+		"improved": 570,
+		"target": 700,
+		"unit": " chars",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B20",
+		"name": "Stub keeps a snippet",
+		"metric": "characters needed to recall a 6k result",
+		"baseline": 6034,
+		"improved": 434,
+		"target": 700,
+		"unit": " chars",
+		"better": "lower",
+		"pass": true
+	},
+	{
+		"id": "B21",
+		"name": "Sleep guidance contradictions",
+		"metric": "contradictory wait instructions across prompt surfaces",
+		"baseline": 2,
+		"improved": 0,
+		"target": 0,
+		"unit": " contradictions",
+		"better": "lower",
+		"pass": true
+	}
+]

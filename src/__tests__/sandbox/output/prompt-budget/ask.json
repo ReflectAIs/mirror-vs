@@ -1,0 +1,41 @@
+{
+	"mode": "ask",
+	"total": {
+		"chars": 13002,
+		"tokens": 3251
+	},
+	"sections": {
+		"markdownFormatting": {
+			"chars": 325,
+			"tokens": 82
+		},
+		"toolUse": {
+			"chars": 363,
+			"tokens": 91
+		},
+		"toolUseGuidelines": {
+			"chars": 2223,
+			"tokens": 556
+		},
+		"capabilities": {
+			"chars": 688,
+			"tokens": 172
+		},
+		"modes": {
+			"chars": 1975,
+			"tokens": 494
+		},
+		"rules": {
+			"chars": 6364,
+			"tokens": 1591
+		},
+		"objective": {
+			"chars": 371,
+			"tokens": 93
+		},
+		"systemInfo": {
+			"chars": 693,
+			"tokens": 174
+		}
+	}
+}

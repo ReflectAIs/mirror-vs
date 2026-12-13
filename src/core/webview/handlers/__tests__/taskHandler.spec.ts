@@ -70,9 +70,10 @@ describe("handleAskResponse", () => {
 			isLoopActive: true,
 			isWaitingOnAsk: true,
 			taskAsk: undefined,
+			mirrorMessages: [{ type: "ask", ask: "followup", text: "What should I do?", isAnswered: false }],
 			handleWebviewAskResponse: handleWebviewAskResponseMock,
 			initiateTaskLoop: initiateTaskLoopMock,
-			say: vi.fn(),
+			say: vi.fn().mockResolvedValue(undefined),
 		}
 		mockProvider.getCurrentTask.mockReturnValue(mockTask)
 
@@ -86,7 +87,110 @@ describe("handleAskResponse", () => {
 		await handleAskResponse(mockProvider as unknown as MirrorProvider, message)
 
 		expect(handleWebviewAskResponseMock).toHaveBeenCalledWith("messageResponse", "User response to ask", [])
+		// AskFollowupQuestionTool records the response after ask() resolves.
+		// Recording it here too would create two transcript entries.
+		expect(mockTask.say).not.toHaveBeenCalled()
 		expect(initiateTaskLoopMock).not.toHaveBeenCalled()
+	})
+
+	it("resumes the task with a custom message when an ask is stale and no longer waiting", async () => {
+		const lastAsk = { type: "ask", ask: "followup", text: "What should I do?", isAnswered: false }
+		const sayMock = vi.fn().mockResolvedValue(undefined)
+		const initiateTaskLoopMock = vi.fn().mockResolvedValue(undefined)
+		const handleWebviewAskResponseMock = vi.fn()
+		const mockTask = {
+			taskId: "task-stale-ask",
+			_started: true,
+			isLoopActive: false,
+			isWaitingOnAsk: false,
+			taskAsk: lastAsk,
+			idleAsk: lastAsk,
+			mirrorMessages: [lastAsk],
+			handleWebviewAskResponse: handleWebviewAskResponseMock,
+			initiateTaskLoop: initiateTaskLoopMock,
+			say: sayMock,
+		}
+		mockProvider.getCurrentTask.mockReturnValue(mockTask)
+
+		await handleAskResponse(mockProvider as unknown as MirrorProvider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text: "Use the fallback approach and continue.",
+			images: [],
+		})
+
+		expect(lastAsk.isAnswered).toBe(true)
+		expect(mockTask.idleAsk).toBeUndefined()
+		expect(sayMock).toHaveBeenCalledTimes(1)
+		expect(sayMock).toHaveBeenCalledWith("user_feedback", "Use the fallback approach and continue.", [])
+		expect(handleWebviewAskResponseMock).not.toHaveBeenCalled()
+		expect(initiateTaskLoopMock).toHaveBeenCalledWith([
+			{
+				type: "text",
+				text: "<user_message>\nUse the fallback approach and continue.\n</user_message>",
+			},
+		])
+	})
+
+	it("starts a fresh turn instead of answering a stale ask flag after the ask was already answered", async () => {
+		const sayMock = vi.fn().mockResolvedValue(undefined)
+		const initiateTaskLoopMock = vi.fn().mockResolvedValue(undefined)
+		const handleWebviewAskResponseMock = vi.fn()
+		const lastAsk = { type: "ask", ask: "followup", text: "What should I do?", isAnswered: true }
+		const mockTask = {
+			taskId: "task-stale-answered-ask",
+			_started: true,
+			isLoopActive: false,
+			isWaitingOnAsk: false,
+			taskAsk: lastAsk,
+			idleAsk: lastAsk,
+			mirrorMessages: [lastAsk],
+			handleWebviewAskResponse: handleWebviewAskResponseMock,
+			initiateTaskLoop: initiateTaskLoopMock,
+			say: sayMock,
+		}
+		mockProvider.getCurrentTask.mockReturnValue(mockTask)
+
+		await handleAskResponse(mockProvider as unknown as MirrorProvider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text: "Continue with the other option.",
+			images: [],
+		})
+
+		expect(sayMock).toHaveBeenCalledTimes(1)
+		expect(handleWebviewAskResponseMock).not.toHaveBeenCalled()
+		expect(initiateTaskLoopMock).toHaveBeenCalledTimes(1)
+	})
+
+	it("persists a custom response to a live command-output ask exactly once", async () => {
+		const sayMock = vi.fn().mockResolvedValue(undefined)
+		const handleWebviewAskResponseMock = vi.fn()
+		const mockTask = {
+			taskId: "task-command-output",
+			_started: true,
+			isLoopActive: true,
+			isWaitingOnAsk: true,
+			taskAsk: { type: "ask", ask: "command_output", text: "" },
+			mirrorMessages: [{ type: "ask", ask: "command_output", text: "" }],
+			handleWebviewAskResponse: handleWebviewAskResponseMock,
+			say: sayMock,
+		}
+		mockProvider.getCurrentTask.mockReturnValue(mockTask)
+
+		await handleAskResponse(mockProvider as unknown as MirrorProvider, {
+			type: "askResponse",
+			askResponse: "messageResponse",
+			text: "Stop the process if it is still blocked.",
+			images: [],
+		})
+
+		expect(sayMock).toHaveBeenCalledTimes(1)
+		expect(handleWebviewAskResponseMock).toHaveBeenCalledWith(
+			"messageResponse",
+			"Stop the process if it is still blocked.",
+			[],
+		)
 	})
 
 	it("routes to handleWebviewAskResponse on button response (yesButtonClicked)", async () => {

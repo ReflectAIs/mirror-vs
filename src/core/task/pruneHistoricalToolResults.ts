@@ -103,6 +103,43 @@ function capRecentScreenshots(
 	return result
 }
 
+/**
+ * Build a compact digest of a previously-read file so the model can decide whether
+ * it needs to re-read. Keeps the file's shape (line count, exports, key anchors)
+ * without the full body.
+ */
+export function buildReadDigest(content: string, maxAnchors = 12): string {
+	if (!content) return "(empty)"
+	const lines = content.split("\n")
+	const total = lines.length
+
+	// Collect exported/declared symbols — the most useful orientation signal.
+	const symbols: string[] = []
+	const symbolRe =
+		/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|const|let|var|interface|type|enum)\s+([A-Za-z_$][\w$]*)/
+	for (const line of lines) {
+		const m = line.match(symbolRe)
+		if (m && !symbols.includes(m[1])) symbols.push(m[1])
+		if (symbols.length >= maxAnchors) break
+	}
+
+	// Collect top-level section anchors (JSX components, route handlers, comments).
+	const anchors: string[] = []
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i]
+		if (/^\s*(?:\/\/|#)\s*(?:={2,}|-{2,})/.test(line)) continue
+		if (/^\s*(?:export\s+)?(?:function|const)\s+[A-Z][\w$]*\s*[=(]/.test(line)) {
+			anchors.push(`L${i + 1}: ${line.trim().slice(0, 80)}`)
+		}
+		if (anchors.length >= maxAnchors) break
+	}
+
+	const parts = [`${total} lines.`]
+	if (symbols.length > 0) parts.push(`Symbols: ${symbols.join(", ")}.`)
+	if (anchors.length > 0) parts.push(`Anchors:\n${anchors.map((a) => `  ${a}`).join("\n")}`)
+	return parts.join("\n")
+}
+
 export function pruneHistoricalToolResults(
 	messages: ApiMessage[],
 	options: PruneHistoricalToolResultsOptions = {},
@@ -342,7 +379,12 @@ export function pruneHistoricalToolResults(
 			if (isSuperseded) {
 				const toolMeta = toolUseMap.get(toolResult.tool_use_id)
 				const pathDisplay = toolMeta?.path ? ` for '${toolMeta.path}'` : ""
-				const foldedContent = `[File content${pathDisplay} read previously; superseded by subsequent edit or re-read in conversation]`
+				// Return a compact DIGEST rather than a bare "superseded" notice.
+				// A bare notice gives the model no content, so it re-reads the file and
+				// pays twice. The digest keeps the shape of the file (line count, exports,
+				// key line anchors) so the model can decide whether it truly needs a re-read.
+				const digest = buildReadDigest(textContent)
+				const foldedContent = `[File content${pathDisplay} read previously; superseded by a later edit or re-read. Digest below — re-read with offset/limit only if you need exact text.]\n${digest}`
 				return {
 					...toolResult,
 					content: foldedContent,

@@ -11,7 +11,10 @@ import {
 	readTaskFileEdits,
 	saveTaskFileEdits,
 	taskMetadata,
+	readFindings,
+	saveFindings as writeFindings,
 } from "../task-persistence"
+import type { Finding } from "../environment/findings"
 import { restoreTodoListForTask } from "../tools/UpdateTodoListTool"
 
 import type { Task } from "./Task"
@@ -126,7 +129,36 @@ export class TaskMirrorMessages {
 	async overwriteMirrorMessages(newMessages: MirrorMessage[]) {
 		this.mirrorMessages = newMessages
 		restoreTodoListForTask(this.task)
+		await this.restoreFindings()
 		await this.saveMirrorMessages()
+	}
+
+	/**
+	 * Restore the persisted findings scratchpad. On resume this is what stops the
+	 * model from re-deriving facts it already established before the restart.
+	 */
+	async restoreFindings(): Promise<void> {
+		try {
+			const saved = await readFindings({ taskId: this.taskId, globalStoragePath: this.globalStoragePath })
+			if (saved.length > 0) {
+				;(this.task as any).findings = saved
+			}
+		} catch (error) {
+			console.warn("[TaskMirrorMessages] Failed to restore findings:", error)
+		}
+	}
+
+	/** Persist the findings scratchpad. Best-effort so it never breaks a tool result. */
+	async saveFindings(): Promise<void> {
+		try {
+			const findings = ((this.task as any).findings as Finding[] | undefined) ?? []
+			if (findings.length === 0) {
+				return
+			}
+			await writeFindings({ findings, taskId: this.taskId, globalStoragePath: this.globalStoragePath })
+		} catch (error) {
+			console.warn("[TaskMirrorMessages] Failed to save findings:", error)
+		}
 	}
 
 	private lastPartialEmitTime = 0

@@ -25,7 +25,9 @@ describe("getToolUseGuidelinesSection", () => {
 
 		expect(guidelines).toContain("## Batching Rules")
 		expect(guidelines).toContain("should be batched in parallel")
-		expect(guidelines).toContain("writes must be sequential")
+		expect(guidelines).toContain("wait for background command callbacks before editing")
+		expect(guidelines).toContain("verification scripts in a unique temporary path")
+		expect(guidelines).toContain("preserve pre-existing user changes")
 	})
 
 	it("should include non-interactive execution guidance", () => {
@@ -33,6 +35,21 @@ describe("getToolUseGuidelinesSection", () => {
 
 		expect(guidelines).toContain("Non-interactive execution")
 		expect(guidelines).toContain("--progress=plain")
+	})
+
+	it("omits the browser bullet when the mode has no browser tools", () => {
+		const guidelines = getToolUseGuidelinesSection({ hasBrowserTool: false })
+
+		expect(guidelines).not.toContain("browser_snapshot")
+		expect(guidelines).not.toContain("browser_actions")
+		expect(guidelines).toContain("## Batching Rules")
+	})
+
+	it("includes the browser bullet when the mode has browser tools", () => {
+		const guidelines = getToolUseGuidelinesSection({ hasBrowserTool: true })
+
+		expect(guidelines).toContain("browser_snapshot")
+		expect(guidelines).toContain("reserve `browser_screenshot` for visual layout checks")
 	})
 
 	it("should not reference placeholder tool names or per-tool confirmation guidelines", () => {

@@ -125,6 +125,12 @@ export class MirrorProvider
 		return undefined
 	}
 
+	/** True when the provider's panel/view is currently visible. */
+	public get isViewVisible(): boolean {
+		const view = this.view as unknown as { visible?: boolean } | undefined
+		return view?.visible === true
+	}
+
 	/**
 	 * Focus the provider's panel/view (sidebar or tab) without losing webview state.
 	 */

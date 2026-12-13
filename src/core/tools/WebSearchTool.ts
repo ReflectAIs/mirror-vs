@@ -4,6 +4,7 @@ import { SearchProviderRouter } from "../../api/search/router"
 import { UrlFetcher } from "../../services/research/fetcher"
 import { PageParser } from "../../services/research/parser"
 import type { SearchResult } from "../../api/search/types"
+import { searchWithAgentReachMcp } from "../../services/search/agent-reach-mcp"
 
 import { BaseTool, ToolCallbacks } from "./BaseTool"
 
@@ -51,10 +52,17 @@ export class WebSearchTool extends BaseTool<"web_search"> {
 		}
 
 		try {
-			const results = await SearchProviderRouter.search(params.query, { maxResults: 8 })
+			const mcpHub = task.providerRef?.deref()?.getMcpHub()
+			const agentReachResults = await searchWithAgentReachMcp(mcpHub, params.query)
+			const usedAgentReach = Boolean(agentReachResults?.length)
+			const results = agentReachResults?.length
+				? agentReachResults
+				: await SearchProviderRouter.search(params.query, { maxResults: 8 })
 
 			if (!results || results.length === 0) {
-				pushToolResult(`No web search results found for: "${params.query}"`)
+				pushToolResult(
+					`No relevant web search results were returned for: "${params.query}". Search providers may be blocked or may not cover this query. Do not retry the same query unchanged; use another configured search tool or connect Agent Reach MCP.`,
+				)
 				return
 			}
 
@@ -66,7 +74,7 @@ export class WebSearchTool extends BaseTool<"web_search"> {
 				enrichedResults = await this.enrichTopResults(results)
 			}
 
-			const output = this.formatResults(params.query, enrichedResults)
+			const output = `${usedAgentReach ? "Search source: Agent Reach MCP." : "Search source: configured web search fallback (Agent Reach MCP unavailable or returned no relevant results)."}\n\n${this.formatResults(params.query, enrichedResults)}`
 			pushToolResult(output)
 		} catch (e) {
 			const message = e instanceof Error ? e.message : String(e)

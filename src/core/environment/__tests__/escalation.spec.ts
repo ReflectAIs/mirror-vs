@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest"
+
+import {
+	buildEscalationReminder,
+	EMPTY_TOOL_CALL_TRACKER,
+	ESCALATION_THRESHOLD,
+	labelForToolCall,
+	PLAN_GATE_TOOL_CALLS,
+	signatureForToolCall,
+	trackToolCall,
+} from "../escalation"
+
+const FAIL_OUTPUT = "sh: pnpm: command not found"
+const OK_OUTPUT = "done"
+
+describe("signatureForToolCall", () => {
+	it("is order-independent for argument keys", () => {
+		expect(signatureForToolCall("read_file", { path: "a.ts", start_line: 1 })).toBe(
+			signatureForToolCall("read_file", { start_line: 1, path: "a.ts" }),
+		)
+	})
+
+	it("changes when an argument value changes", () => {
+		expect(signatureForToolCall("read_file", { path: "a.ts" })).not.toBe(
+			signatureForToolCall("read_file", { path: "b.ts" }),
+		)
+	})
+
+	it("survives circular values without throwing", () => {
+		const circular: Record<string, unknown> = {}
+		circular.self = circular
+		expect(() => signatureForToolCall("x", circular)).not.toThrow()
+	})
+})
+
+describe("labelForToolCall", () => {
+	it("prefers the command and bounds its length", () => {
+		const label = labelForToolCall("execute_command", { command: "x".repeat(500) })
+		expect(label.startsWith("execute_command (")).toBe(true)
+		expect(label.length).toBeLessThanOrEqual("execute_command (".length + 120 + 1)
+	})
+
+	it("falls back to the tool name alone", () => {
+		expect(labelForToolCall("list_files", {})).toBe("list_files")
+	})
+})
+
+describe("trackToolCall", () => {
+	it("counts real work calls and ignores bookkeeping tools", () => {
+		let tracker = trackToolCall(undefined, "read_file", { path: "a.ts" }, OK_OUTPUT)
+		expect(tracker.total).toBe(1)
+		tracker = trackToolCall(tracker, "record_finding", { key: "k", text: "t" }, OK_OUTPUT)
+		expect(tracker.total).toBe(1)
+		tracker = trackToolCall(tracker, "update_todo_list", { todos: "[ ] a" }, OK_OUTPUT)
+		expect(tracker.total).toBe(1)
+	})
+
+	it("counts identical failures in a row", () => {
+		const call = { command: "pnpm test" }
+		let tracker = trackToolCall(undefined, "execute_command", call, FAIL_OUTPUT)
+		expect(tracker.identicalFailures).toBe(1)
+		tracker = trackToolCall(tracker, "execute_command", call, FAIL_OUTPUT)
+		expect(tracker.identicalFailures).toBe(2)
+		expect(tracker.total).toBe(2)
+	})
+
+	it("resets the streak when the call changes", () => {
+		const tracker = trackToolCall(undefined, "execute_command", { command: "pnpm test" }, FAIL_OUTPUT)
+		const next = trackToolCall(tracker, "execute_command", { command: "pnpm build" }, FAIL_OUTPUT)
+		expect(next.identicalFailures).toBe(1)
+	})
+
+	it("resets the streak on success", () => {
+		const call = { command: "pnpm test" }
+		let tracker = trackToolCall(undefined, "execute_command", call, FAIL_OUTPUT)
+		tracker = trackToolCall(tracker, "execute_command", call, OK_OUTPUT)
+		expect(tracker.identicalFailures).toBe(0)
+		expect(tracker.total).toBe(2)
+	})
+})
+
+describe("buildEscalationReminder", () => {
+	it("is empty for a fresh tracker with a todo list", () => {
+		expect(buildEscalationReminder(EMPTY_TOOL_CALL_TRACKER, { hasTodoList: true })).toBe("")
+	})
+
+	it("is empty when no tracker exists", () => {
+		expect(buildEscalationReminder(undefined, { hasTodoList: false })).toBe("")
+	})
+
+	it("stays quiet on a single failure", () => {
+		const tracker = trackToolCall(undefined, "execute_command", { command: "pnpm test" }, FAIL_OUTPUT)
+		expect(tracker.identicalFailures).toBeLessThan(ESCALATION_THRESHOLD)
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toBe("")
+	})
+
+	it("escalates a repeated identical failure", () => {
+		const call = { command: "pnpm test" }
+		let tracker = trackToolCall(undefined, "execute_command", call, FAIL_OUTPUT)
+		tracker = trackToolCall(tracker, "execute_command", call, FAIL_OUTPUT)
+		const reminder = buildEscalationReminder(tracker, { hasTodoList: true })
+		expect(reminder).toContain("REPEATED FAILURE")
+		expect(reminder).toContain("pnpm test")
+		expect(reminder).toContain("ask_followup_question")
+		expect(reminder).not.toContain("PLAN GATE")
+	})
+
+	it("asks for a todo list after the plan gate without one", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		for (let i = 0; i < PLAN_GATE_TOOL_CALLS; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
+		}
+		const reminder = buildEscalationReminder(tracker, { hasTodoList: false })
+		expect(reminder).toContain("PLAN GATE")
+		expect(reminder).toContain("update_todo_list")
+	})
+
+	it("stays quiet once a todo list exists", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		for (let i = 0; i < PLAN_GATE_TOOL_CALLS + 2; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
+		}
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toBe("")
+	})
+})

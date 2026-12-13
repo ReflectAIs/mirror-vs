@@ -212,6 +212,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 		alwaysAllowWriteOutsideWorkspace,
 		alwaysAllowWriteProtected,
 		autonomousMode,
+		autonomousAllowAllCommands,
 		autoCondenseContext,
 		autoCondenseContextPercent,
 		condenseProvider,
@@ -480,6 +481,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 				updatedSettings: {
 					language,
 					autonomousMode: autonomousMode ?? undefined,
+					autonomousAllowAllCommands: autonomousAllowAllCommands ?? undefined,
 					alwaysAllowReadOnly: alwaysAllowReadOnly ?? undefined,
 					alwaysAllowReadOnlyOutsideWorkspace: alwaysAllowReadOnlyOutsideWorkspace ?? undefined,
 					alwaysAllowWrite: alwaysAllowWrite ?? undefined,
@@ -1090,6 +1092,7 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 										allowGitForcePush={allowGitForcePush}
 										alwaysAllowFollowupQuestions={alwaysAllowFollowupQuestions}
 										autonomousMode={autonomousMode}
+										autonomousAllowAllCommands={autonomousAllowAllCommands}
 										followupAutoApproveTimeoutMs={followupAutoApproveTimeoutMs}
 										allowedCommands={allowedCommands}
 										allowedMaxRequests={allowedMaxRequests ?? undefined}

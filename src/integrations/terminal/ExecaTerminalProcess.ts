@@ -6,6 +6,7 @@ import type { MirrorTerminal } from "./types"
 import { BaseTerminal } from "./BaseTerminal"
 import { BaseTerminalProcess } from "./BaseTerminalProcess"
 import { isPidAlive } from "./processTreeKiller"
+import { wrapCommand } from "./shellWrapper"
 
 export class ExecaTerminalProcess extends BaseTerminalProcess {
 	private terminalRef: WeakRef<MirrorTerminal>
@@ -43,6 +44,11 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		try {
 			this.isHot = true
 
+			// Apply generic shell wrappers: pipefail so a pipeline reports the first
+			// failing stage, and /dev/null stdin for non-interactive commands so they
+			// fail fast instead of blocking forever.
+			const wrappedCommand = wrapCommand(command)
+
 			this.subprocess = execa({
 				shell: BaseTerminal.getExecaShellPath() || true,
 				cwd: this.terminal.getCurrentWorkingDirectory(),
@@ -59,7 +65,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 					// Ensure Python flushes stdout immediately so terminal streams are not delayed
 					PYTHONUNBUFFERED: "1",
 				},
-			})`${command}`
+			})`${wrappedCommand}`
 
 			this.pid = this.subprocess.pid
 

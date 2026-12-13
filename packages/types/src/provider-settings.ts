@@ -433,6 +433,8 @@ const basetenSchema = apiModelIdProviderModelSchema.extend({
 
 const freeRouterSchema = apiModelIdProviderModelSchema.extend({
 	freeRouterApiKey: z.string().optional(),
+	omniRouteApiKey: z.string().optional(),
+	omniRouteBaseUrl: z.string().optional(),
 	freeRouterModels: z.array(z.string()).optional(),
 	freeRouterCooldownMinutes: z.number().optional(),
 })

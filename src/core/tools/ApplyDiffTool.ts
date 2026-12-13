@@ -115,8 +115,9 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 				const sepMatches = (diffContent.match(/=======/g) || []).length
 				const hasDegenerateLines = /(?:^|\n)(.+)\n(?:\1\n){3,}/.test(diffContent)
 				const hasStemLoop = /([a-zA-Z0-9_$]{2,30})\1{5,}/.test(diffContent)
+				const wasSanitized = sepMatches > 2 || hasDegenerateLines || hasStemLoop
 
-				if (sepMatches > 2 || hasDegenerateLines || hasStemLoop) {
+				if (wasSanitized) {
 					const lastMsg = task.apiConversationHistory[task.apiConversationHistory.length - 1]
 					if (lastMsg && lastMsg.role === "assistant" && Array.isArray(lastMsg.content)) {
 						for (const block of lastMsg.content) {
@@ -131,9 +132,17 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 					}
 				}
 
-				task.recordToolError("apply_diff", formattedError)
+				// State the outcome unambiguously. The baseline session spent turns
+				// guessing whether a "sanitized" diff had modified the file. It never
+				// does: this branch returns before any write.
+				const outcomeNote = wasSanitized
+					? `\n\n<outcome>The diff was rejected because it contained repetitive or degenerate content. THE FILE WAS NOT MODIFIED — '${relPath}' is unchanged on disk. Do not verify it; rewrite the change with a single clean SEARCH/REPLACE block or use write_to_file.</outcome>`
+					: `\n\n<outcome>The diff did not apply. THE FILE WAS NOT MODIFIED — '${relPath}' is unchanged on disk.</outcome>`
 
-				pushToolResult(formattedError)
+				const finalError = formattedError + outcomeNote
+				task.recordToolError("apply_diff", finalError)
+
+				pushToolResult(finalError)
 				return
 			}
 

@@ -1,7 +1,7 @@
 import type OpenAI from "openai"
 import type { ModeConfig, ToolName, ToolGroup, ModelInfo } from "@mirror-vs/types"
 import { getModeBySlug, getToolsForMode } from "../../../shared/modes"
-import { TOOL_GROUPS, ALWAYS_AVAILABLE_TOOLS, TOOL_ALIASES } from "../../../shared/tools"
+import { TOOL_GROUPS, ALWAYS_AVAILABLE_TOOLS, TOOL_ALIASES, BROWSER_TOOL_NAMES } from "../../../shared/tools"
 import { defaultModeSlug } from "../../../shared/modes"
 import type { CodeIndexManager } from "../../../services/code-index/manager"
 import type { McpHub } from "../../../services/mcp/McpHub"
@@ -305,21 +305,18 @@ export function filterNativeToolsForMode(
 		allowedToolNames.delete("run_slash_command")
 	}
 
-	// Conditionally exclude browser tools if the browser experiment is not enabled
-	const browserTools: ToolName[] = [
-		"browser_navigate",
-		"browser_click",
-		"browser_type",
-		"browser_screenshot",
-		"browser_scroll",
-		"browser_select",
-		"browser_evaluate_script",
-		"render_preview",
-	]
-	if (!experiments?.browser) {
-		for (const tool of browserTools) {
+	// Conditionally exclude browser tools when the browser experiment is off, or when
+	// autonomous mode is on but the user has not allowed browser tools. In autonomous
+	// mode an approval prompt has nobody to answer it, so the tool must not be offered.
+	if (!experiments?.browser || (settings?.autonomousMode === true && settings?.alwaysAllowBrowser !== true)) {
+		for (const tool of BROWSER_TOOL_NAMES) {
 			allowedToolNames.delete(tool)
 		}
+	}
+
+	// Same reasoning for device control: never offer it in autonomous mode unless allowed.
+	if (settings?.autonomousMode === true && settings?.alwaysAllowDevice !== true) {
+		allowedToolNames.delete("device_action")
 	}
 
 	// Remove tools that are explicitly disabled via the disabledTools setting
@@ -446,17 +443,7 @@ export function isToolAllowedInMode(
 	}
 
 	// Check if the tool is a browser tool — requires the browser experiment
-	const browserTools: ToolName[] = [
-		"browser_navigate",
-		"browser_click",
-		"browser_type",
-		"browser_screenshot",
-		"browser_scroll",
-		"browser_select",
-		"browser_evaluate_script",
-		"render_preview",
-	]
-	if ((browserTools as readonly ToolName[]).includes(toolName)) {
+	if ((BROWSER_TOOL_NAMES as readonly ToolName[]).includes(toolName)) {
 		return experiments?.browser === true
 	}
 

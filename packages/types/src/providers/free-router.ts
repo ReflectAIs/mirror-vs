@@ -3,6 +3,7 @@ import type { ProviderSettings } from "../provider-settings.js"
 
 export type FreeRouterProviderName =
 	| "openrouter"
+	| "omniroute"
 	| "groq"
 	| "cerebras"
 	| "nvidia"
@@ -23,6 +24,8 @@ export interface FreeRouterModelEntry {
 }
 
 export const freeRouterDefaultModelId = "google/gemma-4-31b-it:free"
+export const freeRouterOmniRouteModelId = "omniroute/auto/best-free"
+export const freeRouterOmniRouteDefaultBaseUrl = "http://127.0.0.1:20128/v1"
 
 export const freeRouterDefaultModelInfo: ModelInfo = {
 	maxTokens: 32_768,
@@ -37,6 +40,17 @@ export const freeRouterDefaultModelInfo: ModelInfo = {
 }
 
 export const freeRouterModels: Record<string, ModelInfo> = {
+	[freeRouterOmniRouteModelId]: {
+		maxTokens: 8_192,
+		contextWindow: 32_768,
+		supportsImages: false,
+		supportsPromptCache: true,
+		inputPrice: 0,
+		outputPrice: 0,
+		cacheWritesPrice: 0,
+		cacheReadsPrice: 0,
+		description: "OmniRoute best-free model routing through your local OmniRoute gateway.",
+	},
 	"google/gemma-4-31b-it:free": {
 		maxTokens: 32_768,
 		contextWindow: 262_144,
@@ -294,6 +308,16 @@ export const freeRouterModels: Record<string, ModelInfo> = {
 
 export const DEFAULT_FREE_ROUTER_MODELS: FreeRouterModelEntry[] = [
 	{
+		id: freeRouterOmniRouteModelId,
+		name: "OmniRoute: Best Free Model",
+		provider: "omniroute",
+		upstreamModelId: "auto/best-free",
+		contextWindow: 32_768,
+		maxTokens: 8_192,
+		enabled: true,
+		description: "Automatically routes to an available free model via your OmniRoute gateway",
+	},
+	{
 		id: "google/gemma-4-31b-it:free",
 		name: "Google Gemma 4 31B (OpenRouter Free)",
 		provider: "openrouter",
@@ -535,6 +559,8 @@ export function isFreeProviderKeyConfigured(
 				(settings.openRouterApiKey && settings.openRouterApiKey.trim()) ||
 					(settings.freeRouterApiKey && settings.freeRouterApiKey.trim()),
 			)
+		case "omniroute":
+			return Boolean(settings.omniRouteApiKey && settings.omniRouteApiKey.trim())
 		case "ollama":
 			return true
 		case "custom":
@@ -557,7 +583,8 @@ export function getAvailableFreeRouterModels(settings?: Partial<ProviderSettings
 			settings.sambaNovaApiKey?.trim() ||
 			settings.geminiApiKey?.trim() ||
 			settings.openRouterApiKey?.trim() ||
-			settings.freeRouterApiKey?.trim(),
+			settings.freeRouterApiKey?.trim() ||
+			settings.omniRouteApiKey?.trim(),
 	)
 
 	if (!hasConfiguredKeys) {

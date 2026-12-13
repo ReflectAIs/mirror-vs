@@ -1,3 +1,4 @@
+import path from "path"
 import { serializeError } from "serialize-error"
 import { Anthropic } from "@anthropic-ai/sdk"
 
@@ -13,6 +14,8 @@ import { RECOVERY_STRATEGIES } from "../task/TaskMainLoop"
 
 import { AskIgnoredError } from "../task/AskIgnoredError"
 import { Task } from "../task/Task"
+import { deriveFindingFromToolResult, type Finding } from "../environment/findings"
+import { trackToolCall } from "../environment/escalation"
 
 import { listFilesTool } from "../tools/ListFilesTool"
 import { readFileTool } from "../tools/ReadFileTool"
@@ -32,6 +35,7 @@ import { switchModeTool } from "../tools/SwitchModeTool"
 import { attemptCompletionTool, AttemptCompletionCallbacks } from "../tools/AttemptCompletionTool"
 import { newTaskTool } from "../tools/NewTaskTool"
 import { updateTodoListTool } from "../tools/UpdateTodoListTool"
+import { recordFindingTool } from "../tools/RecordFindingTool"
 import { runSlashCommandTool } from "../tools/RunSlashCommandTool"
 import { skillTool } from "../tools/SkillTool"
 import { generateImageTool } from "../tools/GenerateImageTool"
@@ -147,6 +151,12 @@ const WRITE_TOOL_MAP: Record<string, { handle: (task: Task, block: any, callback
 	search_and_replace: editTool,
 	edit_file: editFileTool,
 	apply_patch: applyPatchTool,
+}
+
+/** Resolve target aliases before batching writes so relative/absolute spellings
+ * of the same file cannot run concurrently. */
+export function normalizeWriteTarget(cwd: string, rawPath: string): string {
+	return path.normalize(path.resolve(cwd, rawPath.trim()))
 }
 
 /**
@@ -644,6 +654,33 @@ export async function presentAssistantMessage(mirror: Task) {
 					}
 				}
 
+				// Auto-capture durable facts (failed commands, last test summary) so a model that
+				// never calls record_finding still avoids re-deriving them on later turns.
+				try {
+					const previousFindings = ((mirror as any).findings as Finding[] | undefined) ?? []
+					const nextFindings = deriveFindingFromToolResult(
+						previousFindings,
+						(block as any).name,
+						(block as any).params,
+						resultContent,
+					)
+					if (nextFindings !== previousFindings) {
+						;(mirror as any).findings = nextFindings
+						// Persist so a resumed task or a subtask does not re-derive these facts.
+						void (mirror as any).mirrorMessagesManager?.saveFindings?.()
+					}
+					// Track the call so the harness can escalate a repeated identical failure
+					// and ask for a todo list without relying on prompt obedience.
+					;(mirror as any).toolCallTracker = trackToolCall(
+						(mirror as any).toolCallTracker,
+						(block as any).name,
+						(block as any).params,
+						resultContent,
+					)
+				} catch {
+					// Bookkeeping must never break a tool result.
+				}
+
 				mirror.pushToolResultToUserContent({
 					type: "tool_result",
 					tool_use_id: sanitizeToolUseId(toolCallId),
@@ -929,6 +966,13 @@ export async function presentAssistantMessage(mirror: Task) {
 					break
 				case "update_todo_list":
 					await updateTodoListTool.handle(mirror, block as ToolUse<"update_todo_list">, {
+						askApproval,
+						handleError,
+						pushToolResult,
+					})
+					break
+				case "record_finding":
+					await recordFindingTool.handle(mirror, block as ToolUse<"record_finding">, {
 						askApproval,
 						handleError,
 						pushToolResult,
@@ -1690,7 +1734,7 @@ async function executeConcurrentWriteBatch(
 	const content = mirror.assistantMessageContent
 
 	// Collect consecutive non-partial write blocks with disjoint file paths
-	const writeBlocks: Array<{ block: any; toolCallId: string; filePath: string }> = []
+	const writeBlocks: Array<{ block: any; toolCallId: string }> = []
 	const seenPaths = new Set<string>()
 
 	for (let i = startIndex; i < content.length; i++) {
@@ -1701,8 +1745,8 @@ async function executeConcurrentWriteBatch(
 		const rawPath = (b.params as any)?.path ?? (b.params as any)?.file_path
 		if (!rawPath || typeof rawPath !== "string") break
 
-		const normPath = rawPath.trim()
-		if (seenPaths.has(normPath)) {
+		const normalizedTarget = normalizeWriteTarget(mirror.cwd, rawPath)
+		if (seenPaths.has(normalizedTarget)) {
 			// Duplicate path detected: break batch so conflicting edits on the same file run sequentially
 			break
 		}
@@ -1714,8 +1758,8 @@ async function executeConcurrentWriteBatch(
 			}
 		}
 
-		seenPaths.add(normPath)
-		writeBlocks.push({ block: b, toolCallId: (b as any).id as string, filePath: normPath })
+		seenPaths.add(normalizedTarget)
+		writeBlocks.push({ block: b, toolCallId: (b as any).id as string })
 	}
 
 	// If only 1 block, let normal sequential switch/case handle it

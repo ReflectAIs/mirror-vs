@@ -7,6 +7,7 @@ import type { GlobalState, ProviderSettings } from "@mirror-vs/types"
 import { Task } from "../Task"
 import { MirrorProvider } from "../../webview/MirrorProvider"
 import { ContextProxy } from "../../config/ContextProxy"
+import { TerminalRegistry } from "../../../integrations/terminal/TerminalRegistry"
 
 describe("Queued message processing in initiateTaskLoop", () => {
 	function createProvider(): any {
@@ -111,6 +112,18 @@ describe("Queued message processing in initiateTaskLoop", () => {
 		expect(taskA.messageQueueService.dequeueMessage()?.text).toBe("A message")
 		expect(taskA.messageQueueService.isEmpty()).toBe(true)
 		expect(taskB.messageQueueService.isEmpty()).toBe(false)
+	})
+
+	it("clears callback waiting when its terminal source is gone", () => {
+		const provider = createProvider()
+		const task = new Task({ provider, apiConfiguration: apiConfig, task: "initial task", startTask: false })
+		vi.spyOn(TerminalRegistry, "getTerminals").mockReturnValue([])
+		task._isWaitingForCallback = true
+		task._waitingForCallbackCommand = "long-running command"
+
+		expect(task.isWaitingForCallback).toBe(false)
+		expect(task._isWaitingForCallback).toBe(false)
+		expect(task.waitingForCallbackCommand).toBeUndefined()
 	})
 })
 

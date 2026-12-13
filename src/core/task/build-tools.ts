@@ -108,11 +108,18 @@ export async function buildNativeToolsArrayWithRestrictions(options: BuildToolsO
 		: undefined
 
 	// Build settings object for tool filtering.
+	// Autonomous-mode flags come from extension state so the filter can drop tools whose
+	// approval prompt would have nobody to answer it (browser / device control).
+	const providerState =
+		typeof (provider as any).getState === "function" ? await (provider as any).getState() : undefined
 	const filterSettings = {
 		todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
 		disabledTools,
 		modelInfo,
 		hasSessionContext,
+		autonomousMode: providerState?.autonomousMode ?? false,
+		alwaysAllowBrowser: providerState?.alwaysAllowBrowser ?? false,
+		alwaysAllowDevice: providerState?.alwaysAllowDevice ?? false,
 	}
 
 	// Check if the model supports images for read_file tool description.

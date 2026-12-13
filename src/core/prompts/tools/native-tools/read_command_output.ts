@@ -10,7 +10,7 @@ import type OpenAI from "openai"
  */
 
 const READ_COMMAND_OUTPUT_DESCRIPTION = `Retrieve the full output from a command that was truncated in execute_command. Use this tool when:
-1. The execute_command result shows "[OUTPUT TRUNCATED - Full output saved to artifact: cmd-XXXX.txt]"
+1. The execute_command result shows a real artifact filename. Copy that exact filename; never invent one from the command or test name.
 2. You need to see more of the command output beyond the preview
 3. You want to search for specific content in large command output
 
@@ -19,7 +19,7 @@ The tool supports two modes:
 - **Search mode**: Filter lines matching a regex or literal pattern (like grep)
 
 Parameters:
-- artifact_id: (required) The artifact filename from the truncated output message (e.g., "cmd-1706119234567.txt")
+- artifact_id: (required) Copy the exact numeric artifact filename shown in command output (e.g., "cmd-1706119234567.txt"). Do not send a placeholder such as "cmd-XXXX.txt".
 - search: (optional) Pattern to filter lines. Supports regex or literal strings. Case-insensitive. **Omit this parameter entirely if you don't need to filter - do not pass null or empty string.**
 - offset: (optional) Byte offset to start reading from. Default: 0. Use for pagination.
 - limit: (optional) Maximum bytes to return. Default: 40KB.
@@ -36,7 +36,7 @@ Example: Searching for errors in build output
 Example: Finding specific test failures
 { "artifact_id": "cmd-1706119234567.txt", "search": "FAIL" }`
 
-const ARTIFACT_ID_DESCRIPTION = `The artifact filename from the truncated command output (e.g., "cmd-1706119234567.txt")`
+const ARTIFACT_ID_DESCRIPTION = `Copy the exact numeric artifact filename shown in command output (e.g., "cmd-1706119234567.txt"). Never invent an ID from a command or test name.`
 
 const SEARCH_DESCRIPTION = `Optional regex or literal pattern to filter lines (case-insensitive, like grep). Omit this parameter if not searching - do not pass null or empty string.`
 

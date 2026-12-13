@@ -16,7 +16,8 @@ export async function resolveSkillContentForMode(
 	return skillsManager.getSkillContent(skillName, currentMode)
 }
 
-type SkillContentForFormatting = Pick<SkillContent, "source" | "description" | "instructions">
+type SkillContentForFormatting = Pick<SkillContent, "source" | "description" | "instructions"> &
+	Partial<Pick<SkillContent, "path">>
 
 export function buildSkillApprovalMessage(
 	skillName: string,
@@ -48,6 +49,11 @@ export function buildSkillResult(
 	}
 
 	result += `\nSource: ${skillContent.source}`
+	if (skillContent.path) {
+		result += `\nSkill file: ${skillContent.path}`
+		result += `\nSkill directory: ${skillContent.path.replace(/[\\/][^\\/]+$/, "")}`
+		result += `\nFor shell examples, set SKILL_DIR to this directory or replace $SKILL_DIR with this path.`
+	}
 	result += `\n\n--- Skill Instructions ---\n\n${skillContent.instructions}`
 
 	return result

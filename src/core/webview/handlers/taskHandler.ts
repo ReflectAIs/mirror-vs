@@ -323,7 +323,9 @@ export async function handleAskResponse(provider: MirrorProvider, message: Webvi
 	const currentTask = provider.getLiveTask ? provider.getLiveTask(message.taskId) : provider.getCurrentTask?.()
 	if (currentTask) {
 		const lastMsg = currentTask.mirrorMessages?.at(-1)
-		const isWaitingOnAsk = Boolean(currentTask.isWaitingOnAsk || currentTask.taskAsk !== undefined)
+		// taskAsk may remain set briefly for UI state after the ask() promise has
+		// stopped waiting. Only the live waiter flag proves a response can be consumed.
+		const isWaitingOnAsk = Boolean(currentTask.isWaitingOnAsk)
 		const isButtonResponse = message.askResponse === "yesButtonClicked" || message.askResponse === "noButtonClicked"
 		const hasPendingAsk =
 			currentTask.idleAsk !== undefined ||
@@ -340,32 +342,38 @@ export async function handleAskResponse(provider: MirrorProvider, message: Webvi
 		const hasExistingHistory =
 			(currentTask.mirrorMessages?.length ?? 0) > 0 || Boolean((currentTask as any).historyItem)
 		const isInterruptedAsk =
-			isButtonResponse &&
 			!isWaitingOnAsk &&
-			!hasPendingAsk &&
 			!currentTask.isLoopActive &&
-			lastAsk !== undefined &&
-			!lastAsk.isAnswered
+			((isButtonResponse && lastAsk !== undefined && !lastAsk.isAnswered) ||
+				(message.askResponse === "messageResponse" &&
+					(hasPendingAsk || (lastAsk !== undefined && !lastAsk.isAnswered))))
 
 		if (isInterruptedAsk) {
 			// Task was interrupted/restored from history with a pending ask (e.g. Run/Deny on command),
 			// but no live ask() promise is awaiting. Resume the loop directly with the user's decision.
-			lastAsk.isAnswered = true
+			if (lastAsk) {
+				lastAsk.isAnswered = true
+			}
 			const pendingCmd =
-				lastAsk.ask === "command" && lastAsk.text ? lastAsk.text.split("\n")[0]?.trim() : undefined
+				lastAsk?.ask === "command" && lastAsk.text ? lastAsk.text.split("\n")[0]?.trim() : undefined
 			const resumePrompt =
-				resolved.text?.trim() ||
-				(message.askResponse === "yesButtonClicked"
-					? pendingCmd
-						? `Approved. Please execute the pending command (\`${pendingCmd}\`) and continue the task.`
-						: "Approved. Please continue the task."
-					: "The user denied the pending action. Adjust your approach or ask how to proceed.")
+				message.askResponse === "messageResponse"
+					? (resolved.text ?? "")
+					: resolved.text?.trim() ||
+						(message.askResponse === "yesButtonClicked"
+							? pendingCmd
+								? `Approved. Please execute the pending command (\`${pendingCmd}\`) and continue the task.`
+								: "Approved. Please continue the task."
+							: "The user denied the pending action. Adjust your approach or ask how to proceed.")
 
 			if (!(currentTask as any)._started && !hasExistingHistory && currentTask.startWithContent) {
 				await currentTask.startWithContent(resumePrompt, resolved.images)
 			} else if (currentTask.initiateTaskLoop) {
 				;(currentTask as any)._started = true
 				currentTask.abort = false
+				currentTask.idleAsk = undefined
+				currentTask.resumableAsk = undefined
+				currentTask.interactiveAsk = undefined
 				await currentTask.say?.("user_feedback", resumePrompt, resolved.images)
 				const { formatResponse } = await import("../../prompts/responses")
 				const imageBlocks = formatResponse.imageBlocks(resolved.images)
@@ -376,6 +384,17 @@ export async function handleAskResponse(provider: MirrorProvider, message: Webvi
 			}
 			await provider.postStateToWebview?.()
 		} else if (isWaitingOnAsk || isButtonResponse || hasPendingAsk) {
+			// The followup, approval, and completion handlers persist freeform answers
+			// themselves after ask() returns. command_output is the exception: its
+			// answer is consumed directly by the terminal callback and needs a transcript row here.
+			if (
+				message.askResponse === "messageResponse" &&
+				lastAsk?.ask === "command_output" &&
+				(resolved.text || (resolved.images && resolved.images.length > 0)) &&
+				currentTask.say
+			) {
+				await currentTask.say("user_feedback", resolved.text, resolved.images)
+			}
 			currentTask.handleWebviewAskResponse(message.askResponse!, resolved.text, resolved.images)
 		} else if (!(currentTask as any)._started && !hasExistingHistory && currentTask.startWithContent) {
 			await currentTask.startWithContent(resolved.text, resolved.images)

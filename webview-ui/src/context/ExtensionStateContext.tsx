@@ -200,25 +200,21 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 	} else if (!isTaskSwitch) {
 		const incomingLen = newState.mirrorMessages?.length ?? 0
 		const prevLen = prevState.mirrorMessages?.length ?? 0
-		if (
-			newState.mirrorMessagesSeq !== undefined &&
-			prevState.mirrorMessagesSeq !== undefined &&
-			newState.mirrorMessagesSeq <= prevState.mirrorMessagesSeq &&
-			newState.mirrorMessages !== undefined &&
-			incomingLen <= prevLen
-		) {
+		const hasSeq = newState.mirrorMessagesSeq !== undefined && prevState.mirrorMessagesSeq !== undefined
+		const isStaleSeq = hasSeq && newState.mirrorMessagesSeq! <= prevState.mirrorMessagesSeq!
+
+		if (isStaleSeq && newState.mirrorMessages !== undefined && incomingLen <= prevLen) {
+			// A strictly-older (or equal) snapshot must never overwrite newer messages.
 			rest.mirrorMessages = prevState.mirrorMessages
 			rest.mirrorMessagesSeq = prevState.mirrorMessagesSeq
 		} else if (newState.mirrorMessages !== undefined && prevState.mirrorMessages.length > 0) {
-			// Guard against an in-flight state snapshot overwriting newer streaming chunks
-			// or completed messages delivered via `messageUpdated`.
 			const prevLast = prevState.mirrorMessages[prevState.mirrorMessages.length - 1]
 			const nextLast = newState.mirrorMessages[newState.mirrorMessages.length - 1]
-			if (prevLast && (!nextLast || prevLast.ts > nextLast.ts)) {
-				const nextTs = nextLast?.ts ?? -1
-				const newerFromPrev = prevState.mirrorMessages.filter((m) => m.ts > nextTs)
-				rest.mirrorMessages = [...newState.mirrorMessages, ...newerFromPrev]
-			} else if (
+
+			// Streaming continuation: the same message is still being written, so keep the
+			// longer local copy. This is safe regardless of seq because it never adds or
+			// removes messages — it only preserves more text for the same timestamp.
+			const isStreamingContinuation =
 				prevLast &&
 				nextLast &&
 				prevLast.ts === nextLast.ts &&
@@ -226,10 +222,22 @@ export const mergeExtensionState = (prevState: ExtensionState, newState: Partial
 					(prevLast.partial &&
 						nextLast.partial &&
 						(prevLast.text?.length ?? 0) > (nextLast.text?.length ?? 0)))
-			) {
+
+			if (isStreamingContinuation) {
 				const merged = [...newState.mirrorMessages]
 				merged[merged.length - 1] = prevLast
 				rest.mirrorMessages = merged
+			} else if (!hasSeq && prevLast && (!nextLast || prevLast.ts > nextLast.ts)) {
+				// Legacy guard (no seq info available): an in-flight snapshot may lag behind
+				// messages delivered via `messageUpdated`, so re-append anything newer.
+				//
+				// IMPORTANT: this must NOT run when a seq is present. A newer seq means the
+				// snapshot is authoritative — including intentional truncation from message
+				// deletion/edit. Re-appending here would resurrect deleted messages, leaving
+				// the UI showing a message the backend no longer has.
+				const nextTs = nextLast?.ts ?? -1
+				const newerFromPrev = prevState.mirrorMessages.filter((m) => m.ts > nextTs)
+				rest.mirrorMessages = [...newState.mirrorMessages, ...newerFromPrev]
 			}
 		}
 	}

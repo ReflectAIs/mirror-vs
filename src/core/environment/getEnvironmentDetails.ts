@@ -16,7 +16,11 @@ import { formatResponse } from "../prompts/responses"
 import { getGitStatus } from "../../utils/git"
 
 import { Task } from "../task/Task"
-import { formatReminderSection } from "./reminder"
+import { formatReminderSection, formatCompactReminder, todoListFingerprint } from "./reminder"
+import { buildEscalationReminder } from "./escalation"
+import { formatFindings } from "./findings"
+import { formatDiskSpaceLine, formatDiskSpaceWarning, isDiskSpaceLow, readDiskSpace } from "./diskSpace"
+import { formatPitfalls, pitfallsFingerprint } from "./pitfalls"
 import { buildWorkspacePulse } from "./workspacePulse"
 
 export interface EnvironmentDetailsOptions {
@@ -251,6 +255,23 @@ export async function getEnvironmentDetails(
 		}
 	}
 
+	// 7b. Disk Space (preflight for writes that can fail with ENOSPC).
+	// Cache-safe by design: the value is bucketed (see diskSpace.ts), only sent on
+	// non-intermediate turns, and only when the rendered line actually changed, so
+	// a normal turn does not rewrite the prefix and keep re-sending identical text.
+	const diskSpace = await readDiskSpace(mirror.cwd, (state as any)?.diskSpaceWarningThresholdMb)
+	if (diskSpace) {
+		const low = isDiskSpaceLow(diskSpace)
+		const line = low ? formatDiskSpaceWarning(diskSpace) : formatDiskSpaceLine(diskSpace)
+		const previousLine = (mirror as any).lastDiskSpaceLine as string | undefined
+		;(mirror as any).lastDiskSpaceLine = line
+		if (low) {
+			volatileDetails += `\n\n# Disk Space\n${line}`
+		} else if (!isIntermediate && line !== previousLine) {
+			volatileDetails += `\n\n# Disk Space\n${line}`
+		}
+	}
+
 	// 8. Git Status (volatile — changes on edit/commit)
 	// Reuse the status fetched above (shared with the architect-mode pulse).
 	// On intermediate turns, skip re-sending if identical to the previous turn's git status.
@@ -297,20 +318,64 @@ export async function getEnvironmentDetails(
 		details += volatileDetails
 	}
 
+	// 10b. Findings scratchpad — facts the model has already established. Injected
+	// every turn so the model never re-derives the same conclusion (measured ~35
+	// re-derivations of one fact in the baseline session).
+	const findingsSection = formatFindings((mirror as any).findings)
+
+	// 10b2. Pitfalls — attempts that already failed, kept apart from facts so the
+	// model does not retry them. Re-sent only when the list changes.
+	const pitfallsSection = (() => {
+		const fingerprint = pitfallsFingerprint(mirror.pitfalls)
+		if (!fingerprint) {
+			;(mirror as any).lastPitfallsFingerprint = undefined
+			return ""
+		}
+		if (fingerprint === ((mirror as any).lastPitfallsFingerprint as string | undefined)) {
+			return ""
+		}
+		;(mirror as any).lastPitfallsFingerprint = fingerprint
+		return formatPitfalls(mirror.pitfalls)
+	})()
+
+	// 10c. Harness-enforced reminders — repeated identical failures and a missing
+	// todo list. Empty for a well-behaved task, so this costs nothing normally.
+	const escalationSection = buildEscalationReminder((mirror as any).toolCallTracker, {
+		hasTodoList: (mirror.todoList?.length ?? 0) > 0,
+	})
+
 	// 11. Reminder Section (moderately volatile)
 	const todoListEnabled =
 		state && typeof state.apiConfiguration?.todoListEnabled === "boolean"
 			? state.apiConfiguration.todoListEnabled
 			: true
-	const reminderSection = todoListEnabled ? formatReminderSection(mirror.todoList) : ""
+
+	// Send the full reminder table only when it changed, after a resume, or after
+	// context condensation. Otherwise send a single compact line. This avoids
+	// re-sending an identical ~200-token table on every turn (measured ~40 times
+	// in the baseline session, ~8k tokens).
+	let reminderSection = ""
+	if (todoListEnabled) {
+		const fingerprint = todoListFingerprint(mirror.todoList)
+		const lastFingerprint = (mirror as any).lastReminderFingerprint as string | undefined
+		const forceFull =
+			(mirror as any).forceFullReminder === true ||
+			lastFingerprint === undefined ||
+			lastFingerprint !== fingerprint
+
+		reminderSection = forceFull ? formatReminderSection(mirror.todoList) : formatCompactReminder(mirror.todoList)
+		;(mirror as any).lastReminderFingerprint = fingerprint
+		;(mirror as any).forceFullReminder = false
+	}
 
 	if (isIntermediate) {
-		const combined = `${volatileDetails.trim()}\n${reminderSection}`.trim()
+		const combined =
+			`${volatileDetails.trim()}\n${findingsSection}${pitfallsSection}${escalationSection}\n${reminderSection}`.trim()
 		if (!combined) {
 			return ""
 		}
 		return `<environment_details>\n${combined}\n</environment_details>`
 	}
 
-	return `<environment_details>\n${details.trim()}\n${reminderSection}\n</environment_details>`
+	return `<environment_details>\n${details.trim()}\n${findingsSection}${pitfallsSection}${escalationSection}\n${reminderSection}\n</environment_details>`
 }
