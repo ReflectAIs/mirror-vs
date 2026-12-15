@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "docusaurus": "docusaurus",
-    "start": "node init && node -r dotenv/config ./node_modules/@docusaurus/core/bin/docusaurus.mjs start",
-    "build": "node init && node -r dotenv/config ./node_modules/@docusaurus/core/bin/docusaurus.mjs build",
+    "start": "node -r dotenv/config ./node_modules/@docusaurus/core/bin/docusaurus.mjs start",
+    "build": "node -r dotenv/config ./node_modules/@docusaurus/core/bin/docusaurus.mjs build",
     "swizzle": "docusaurus swizzle",
     "deploy": "docusaurus deploy",
     "clear": "docusaurus clear",
