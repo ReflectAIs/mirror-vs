@@ -15,7 +15,7 @@ You have access to a set of tools that are executed upon the user's approval. Us
 	## Tool Selection Guidelines
 - Read code: `read_file` | Search code: `search_files` or `codebase_search`
 - Truncated files: when `read_file` indicates output is truncated, call `read_file` with `offset` set to the next line number to read remaining parts.
-- Truncated terminal output: when output is truncated or persisted (Artifact ID: cmd-xxx.txt), call `read_command_output` with `artifact_id` (and optional `offset`, `limit`, or `search`) to read or search the output in parts.
+- Truncated terminal output: copy the exact numeric Artifact ID shown in command output into `read_command_output`; never invent an ID from the command or test name.
 - Edit code: `apply_diff` | Create file: `write_to_file` | Shell command: `execute_command`
 - Non-interactive execution: pass the CLI's own non-interactive flags, and disable any interactive progress spinner (e.g. '--progress=plain' for 'docker compose'), so nothing blocks waiting for a TTY.
 - Destructive commands always require explicit user confirmation, even in autonomous mode. Never assume a command is safe because it looks equivalent to an approved one.

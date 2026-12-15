@@ -1,0 +1,82 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "watch:extension",
+			"type": "shell",
+			"command": "pnpm --filter mirror-vs run watch:bundle",
+			"group": "build",
+			"problemMatcher": "$esbuild-watch",
+			"isBackground": true,
+			"presentation": {
+				"group": "watch",
+				"reveal": "always"
+			}
+		},
+		{
+			"label": "watch:webview",
+			"type": "shell",
+			"command": "pnpm --filter @mirror-vs/vscode-webview dev",
+			"group": "build",
+			"problemMatcher": {
+				"owner": "vite",
+				"pattern": {
+					"regexp": "^$"
+				},
+				"background": {
+					"activeOnStart": true,
+					"beginsPattern": ".*VITE.*",
+					"endsPattern": ".*Local:.*"
+				}
+			},
+			"isBackground": true,
+			"presentation": {
+				"group": "watch",
+				"reveal": "always"
+			}
+		},
+		{
+			"label": "watch:tsc",
+			"type": "shell",
+			"command": "npx turbo watch:tsc",
+			"group": "build",
+			"problemMatcher": "$tsc-watch",
+			"isBackground": true,
+			"presentation": {
+				"group": "watch",
+				"reveal": "always"
+			}
+		},
+		{
+			"label": "build:extension",
+			"type": "shell",
+			"command": "pnpm --filter mirror-vs run bundle",
+			"group": "build",
+			"problemMatcher": []
+		},
+		{
+			"label": "build:webview",
+			"type": "shell",
+			"command": "pnpm --filter @mirror-vs/vscode-webview run build",
+			"group": "build",
+			"problemMatcher": []
+		},
+		{
+			"label": "build:all",
+			"dependsOn": ["build:webview", "build:extension"],
+			"dependsOrder": "sequence",
+			"group": {
+				"kind": "build",
+				"isDefault": true
+			},
+			"problemMatcher": []
+		},
+		{
+			"label": "package:vsix",
+			"type": "shell",
+			"command": "pnpm vsix",
+			"group": "build",
+			"problemMatcher": []
+		}
+	]
+}

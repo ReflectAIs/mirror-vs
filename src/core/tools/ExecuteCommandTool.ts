@@ -54,6 +54,7 @@ import {
 	type ModelCapabilityProfiles,
 } from "../environment/modelCapabilities"
 import { extractHosts, inspectRemoteTargets } from "./remoteTargetGuard"
+import { redactSecretsFromText } from "../config/UserSecretsService"
 
 class ShellIntegrationError extends Error {}
 
@@ -1083,7 +1084,8 @@ export async function executeCommandInTerminal(
 		workingDir = terminal.getCurrentWorkingDirectory()
 	}
 
-	const process = terminal.runCommand(envelope.command, callbacks)
+	const userSecretsEnv = (await provider?.getUserSecretsService?.().getSecretsEnv?.()) ?? {}
+	const process = terminal.runCommand(envelope.command, callbacks, userSecretsEnv)
 	task.terminalProcess = process
 	terminal.busy = true
 	terminal.running = true
@@ -1192,6 +1194,16 @@ export async function executeCommandInTerminal(
 	// condition where exitDetails is set (sync) before the async onCompleted finishes.
 	if (exitDetails && onCompletedPromise) {
 		await Promise.race([onCompletedPromise, delay(3000)])
+	}
+
+	// Never leak stored secret values back into conversation history or tool results.
+	if (Object.keys(userSecretsEnv).length > 0) {
+		if (result) {
+			result = redactSecretsFromText(result, userSecretsEnv)
+		}
+		if (persistedResult?.preview) {
+			persistedResult.preview = redactSecretsFromText(persistedResult.preview, userSecretsEnv)
+		}
 	}
 
 	if (message) {

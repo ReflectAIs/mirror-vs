@@ -1,7 +1,7 @@
 import { getSkillsSection } from "../skills"
 
 describe("getSkillsSection", () => {
-	it("should emit <available_skills> XML with name, description, and location", async () => {
+	it("should emit lean <available_skills> XML without <location> bloat and include <skill_usage_rules>", async () => {
 		const mockSkillsManager = {
 			getSkillsForMode: vi.fn().mockReturnValue([
 				{
@@ -21,8 +21,8 @@ describe("getSkillsSection", () => {
 		expect(result).toContain("<name>pdf-processing</name>")
 		// Ensure XML escaping for '&'
 		expect(result).toContain("<description>Extracts text &amp; tables from PDFs</description>")
-		// For filesystem-based agents, location should be the absolute path to SKILL.md
-		expect(result).toContain("<location>/abs/path/pdf-processing/SKILL.md</location>")
+		expect(result).not.toContain("<location>")
+		expect(result).toContain("<skill_usage_rules>")
 	})
 
 	it("should return empty string when skillsManager or currentMode is missing", async () => {

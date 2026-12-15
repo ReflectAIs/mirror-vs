@@ -1,0 +1,33 @@
+{
+	"version": "0.2.0",
+	"configurations": [
+		{
+			"name": "Run Extension",
+			"type": "extensionHost",
+			"request": "launch",
+			"args": ["--extensionDevelopmentPath=${workspaceFolder}/src"],
+			"outFiles": ["${workspaceFolder}/src/dist/**/*.js"],
+			"preLaunchTask": "watch:extension",
+			"internalConsoleOptions": "openOnSessionStart",
+			"sourceMaps": true,
+			"resolveSourceMapLocations": ["${workspaceFolder}/src/**", "!**/node_modules/**"]
+		},
+		{
+			"name": "Run Extension (no build)",
+			"type": "extensionHost",
+			"request": "launch",
+			"args": ["--extensionDevelopmentPath=${workspaceFolder}/src"],
+			"outFiles": ["${workspaceFolder}/src/dist/**/*.js"],
+			"sourceMaps": true,
+			"resolveSourceMapLocations": ["${workspaceFolder}/src/**", "!**/node_modules/**"]
+		},
+		{
+			"name": "Run Webview Only",
+			"type": "chrome",
+			"request": "launch",
+			"url": "http://localhost:3456",
+			"webRoot": "${workspaceFolder}/webview-ui/src",
+			"preLaunchTask": "watch:webview"
+		}
+	]
+}
