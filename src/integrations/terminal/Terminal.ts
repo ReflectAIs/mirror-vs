@@ -51,6 +51,7 @@ export class Terminal extends BaseTerminal {
 	public override runCommand(
 		command: string,
 		callbacks: MirrorTerminalCallbacks,
+		_env?: Record<string, string>,
 	): MirrorTerminalProcessResultPromise {
 		// We set busy before the command is running because the terminal may be
 		// waiting on terminal integration, and we must prevent another instance

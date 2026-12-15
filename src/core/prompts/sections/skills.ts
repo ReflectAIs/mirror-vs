@@ -33,8 +33,7 @@ export async function getSkillsSection(
 		.map((skill) => {
 			const name = escapeXml(skill.name)
 			const description = escapeXml(skill.description)
-			const locationLine = `\n    <location>${escapeXml(skill.path)}</location>`
-			return `  <skill>\n    <name>${name}</name>\n    <description>${description}</description>${locationLine}\n  </skill>`
+			return `  <skill><name>${name}</name><description>${description}</description></skill>`
 		})
 		.join("\n")
 
@@ -46,43 +45,10 @@ AVAILABLE SKILLS
 ${skillsXml}
 </available_skills>
 
-<mandatory_skill_check>
-REQUIRED PRECONDITION
-
-Before producing ANY user-facing response, you MUST perform a skill applicability check.
-
-Step 1: Skill Evaluation
-- Evaluate the user's request against ALL available skill <description> entries in <available_skills>.
-- Determine whether at least one skill clearly and unambiguously applies.
-
-Step 2: Branching Decision
-
-<if_skill_applies>
-- Select EXACTLY ONE skill.
-- Prefer the most specific skill when multiple skills match.
-- Use the skill tool to load the skill by name.
-- Load the skill's instructions fully into context BEFORE continuing.
-- Follow the skill instructions precisely.
-- Verify local repository files, scripts, and paths before acting on skill examples; adapt to what actually exists in the workspace.
-- Do NOT respond outside the skill-defined flow.
-</if_skill_applies>
-
-<if_no_skill_applies>
-- Proceed with a normal response.
-- Do NOT load any SKILL.md files.
-</if_no_skill_applies>
-
-CONSTRAINTS:
-- Do NOT load every skill up front.
-- Load skills ONLY after a skill is selected.
-- Do NOT reload a skill whose instructions already appear in this conversation.
-- Do NOT skip this check.
-- FAILURE to perform this check is an error.
-</mandatory_skill_check>
-
-<linked_file_handling>
-- Loading a skill loads only its instructions; files linked from it are NOT loaded automatically.
-- Read a linked file only when the task needs it, prefer the minimum necessary file, and never assume a linked file is present or its contents without reading it.
-</linked_file_handling>
+<skill_usage_rules>
+- Before acting, scan <available_skills>. Whenever a skill's domain, workflow, or review/audit checklist matches the request (even partially), load it first via the \`skill\` tool (you may load multiple complementary skills).
+- \`skill\` returns a concise summary + heading index by default to save tokens; pass \`section\` to load a specific section (or \`full: true\` only when needed). Read linked files only when required by the task.
+- Verify local repository files/scripts before acting on skill examples, and never reload a skill already in this conversation.
+</skill_usage_rules>
 `
 }

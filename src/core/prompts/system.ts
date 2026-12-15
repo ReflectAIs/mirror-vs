@@ -111,7 +111,11 @@ ${getRulesSection(cwd, settings, mode)}
 
 ${getObjectiveSection()}
 
-${getSystemInfoSection(cwd, workspacePath, sandboxPath, sandboxBranch)}
+${getSystemInfoSection(cwd, workspacePath, sandboxPath, sandboxBranch)}${
+	settings?.userSecretsMeta && settings.userSecretsMeta.length > 0
+		? `\n\n====\n\nSTORED SECRETS (ENV VARS)\n\nThese secrets are stored securely and automatically injected into \`execute_command\` as environment variables (values are never shown in chat; do not ask the user for them or echo them):\n${settings.userSecretsMeta.map((s) => `- ${s.name}${s.description ? `: ${s.description}` : ""}`).join("\n")}`
+		: ""
+}
 
 ${await addCustomInstructions(baseInstructions, globalCustomInstructions || "", cwd, mode, {
 	language: language ?? formatLanguage(vscode.env.language),

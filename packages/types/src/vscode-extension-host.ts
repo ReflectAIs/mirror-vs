@@ -136,6 +136,8 @@ export interface ExtensionMessage {
 		| "switchTab"
 		| "toggleAutoApprove"
 		| "toggleAutonomousMode"
+	/** Focus the composer because the user explicitly invoked a focus action. */
+	forceFocus?: boolean
 	invoke?: "newChat" | "sendMessage" | "primaryButtonClick" | "secondaryButtonClick" | "setChatBoxMessage"
 	/**
 	 * When set to "continueOrCreate", the backend will attempt to continue an existing
@@ -362,6 +364,12 @@ export interface TabInfo {
 	worktreePath?: string
 }
 
+export interface UserSecretMeta {
+	name: string
+	description?: string
+	updatedAt?: number
+}
+
 export type ExtensionState = Pick<
 	GlobalSettings,
 	| "currentSessionId"
@@ -491,6 +499,7 @@ export type ExtensionState = Pick<
 
 	mode: string
 	customModes: ModeConfig[]
+	userSecretsMeta?: UserSecretMeta[]
 	toolRequirements?: Record<string, boolean> // Map of tool names to their requirements (e.g. {"apply_diff": true})
 
 	cwd?: string // Current working directory
@@ -775,6 +784,13 @@ export interface WebviewMessage {
 		// Webview error tracing & lifecycle
 		| "webviewError"
 		| "reloadWebview"
+		// User secrets (values stored in SecretStorage, never sent to webview or LLM)
+		| "saveUserSecret"
+		| "deleteUserSecret"
+	/** User secret payload for saveUserSecret */
+	userSecret?: { name: string; value: string; description?: string }
+	/** User secret name for deleteUserSecret */
+	userSecretName?: string
 	/** Session ID for session management operations */
 	sessionId?: string
 	/** New name for the session (for renameSession message) */

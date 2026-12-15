@@ -87,7 +87,7 @@ const getCommandsMap = ({ context, outputChannel, provider }: RegisterCommandOpt
 		await visibleProvider.postMessageToWebview({ type: "action", action: "chatButtonClicked" })
 		// Send focusInput action immediately after chatButtonClicked
 		// This ensures the focus happens after the view has switched
-		await visibleProvider.postMessageToWebview({ type: "action", action: "focusInput" })
+		await visibleProvider.postMessageToWebview({ type: "action", action: "focusInput", forceFocus: true })
 	},
 	popoutButtonClicked: () => {
 		return openMirrorInNewTab({ context, outputChannel })
@@ -184,7 +184,7 @@ const getCommandsMap = ({ context, outputChannel, provider }: RegisterCommandOpt
 
 			// Send focus input message only for sidebar panels
 			if (sidebarPanel && getPanel() === sidebarPanel) {
-				provider.postMessageToWebview({ type: "action", action: "focusInput" })
+				provider.postMessageToWebview({ type: "action", action: "focusInput", forceFocus: true })
 			}
 		} catch (error) {
 			outputChannel.appendLine(`Error focusing input: ${error}`)

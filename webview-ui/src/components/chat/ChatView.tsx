@@ -638,11 +638,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				const workItems: MirrorMessage[] = (messageOrGroup as any).workGroupItems || []
 				const durationMs: number = (messageOrGroup as any).workGroupDurationMs ?? 1000
 				const isLastGroup = index === displayedMessages.length - 1
+				const hasActiveTerminals = isWaitingForCallback || activeTerminals.length > 0
 				return (
 					<WorkGroupRow
 						items={workItems}
 						durationMs={durationMs}
-						isWorking={isStreaming && isLastGroup}
+						isWorking={isLastGroup && (isStreaming || hasActiveTerminals)}
 						renderItem={(item, idx) =>
 							renderChatRow(item, isLastGroup && idx === workItems.length - 1, workItems[idx + 1])
 						}
@@ -652,7 +653,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 
 			return renderChatRow(messageOrGroup, index === displayedMessages.length - 1, displayedMessages[index + 1])
 		},
-		[displayedMessages, isStreaming, renderChatRow],
+		[displayedMessages, isStreaming, isWaitingForCallback, activeTerminals.length, renderChatRow],
 	)
 
 	// ── Imperative handle (acceptInput) ──

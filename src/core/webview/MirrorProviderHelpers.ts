@@ -91,7 +91,7 @@ export class Helpers {
 				invoke: "setChatBoxMessage",
 				text: `${prompt}\n\n`,
 			})
-			await visibleProvider.postMessageToWebview({ type: "action", action: "focusInput" })
+			await visibleProvider.postMessageToWebview({ type: "action", action: "focusInput", forceFocus: true })
 			return
 		}
 
@@ -120,7 +120,7 @@ export class Helpers {
 				invoke: "setChatBoxMessage",
 				text: `${prompt}\n\n`,
 			})
-			await visibleProvider.postMessageToWebview({ type: "action", action: "focusInput" })
+			await visibleProvider.postMessageToWebview({ type: "action", action: "focusInput", forceFocus: true })
 			return
 		}
 

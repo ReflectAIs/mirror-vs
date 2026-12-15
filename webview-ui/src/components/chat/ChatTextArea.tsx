@@ -42,6 +42,7 @@ import { MAX_IMAGES_PER_MESSAGE } from "./ChatView"
 import ContextMenu from "./ContextMenu"
 import { IndexingStatusBadge } from "./IndexingStatusBadge"
 import { usePromptHistory } from "./hooks/usePromptHistory"
+import { markComposerFocusIntent, useComposerFocusIntent } from "./hooks/useComposerFocusIntent"
 
 interface ChatTextAreaProps {
 	inputValue: string
@@ -207,7 +208,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					if (message.text && textAreaRef.current) {
 						try {
 							// Use execCommand to replace text while preserving undo history
-							if (document.execCommand) {
+							if (document.execCommand && focusIntentRef.current) {
 								// Use native browser methods to preserve undo stack
 								const textarea = textAreaRef.current
 
@@ -250,7 +251,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						// Set cursor position after the inserted text
 						const newCursorPos = cursorPos + prefix.length + message.text.length + 1
 						setTimeout(() => {
-							if (textAreaRef.current) {
+							if (textAreaRef.current && focusIntentRef.current) {
 								textAreaRef.current.focus()
 								textAreaRef.current.setSelectionRange(newCursorPos, newCursorPos)
 							}
@@ -273,7 +274,8 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 						setFileSearchResults(message.results || [])
 					}
 				} else if (message.type === "action" && message.action === "focusInput") {
-					if (textAreaRef.current) {
+					if (textAreaRef.current && (message.forceFocus || focusIntentRef.current)) {
+						if (message.forceFocus) focusIntentRef.current = true
 						textAreaRef.current.focus()
 						if (lastSelectionRef.current) {
 							try {
@@ -297,6 +299,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 		const [cursorPosition, setCursorPosition] = useState(0)
 		const [searchQuery, setSearchQuery] = useState("")
 		const textAreaRef = useRef<HTMLTextAreaElement | null>(null)
+		const focusIntentRef = useComposerFocusIntent(textAreaRef)
 		const lastSelectionRef = useRef<{ start: number; end: number } | null>(null)
 		const [isMouseDownOnMenu, setIsMouseDownOnMenu] = useState(false)
 		const highlightLayerRef = useRef<HTMLDivElement>(null)
@@ -436,6 +439,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					// Focus the textarea
 					setTimeout(() => {
 						if (textAreaRef.current) {
+							markComposerFocusIntent()
 							textAreaRef.current.focus()
 						}
 					}, 0)
@@ -493,6 +497,7 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 					// Scroll to cursor.
 					setTimeout(() => {
 						if (textAreaRef.current) {
+							markComposerFocusIntent()
 							textAreaRef.current.blur()
 							textAreaRef.current.focus()
 						}
@@ -1202,7 +1207,6 @@ export const ChatTextArea = forwardRef<HTMLTextAreaElement, ChatTextAreaProps>(
 								placeholder={placeholderText}
 								minRows={1}
 								maxRows={12}
-								autoFocus={true}
 								className={cn(
 									"chat-input",
 									"w-full",

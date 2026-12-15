@@ -18,6 +18,7 @@ export class ExecaTerminal extends BaseTerminal {
 	public override runCommand(
 		command: string,
 		callbacks: MirrorTerminalCallbacks,
+		env?: Record<string, string>,
 	): MirrorTerminalProcessResultPromise {
 		this.busy = true
 
@@ -39,7 +40,7 @@ export class ExecaTerminal extends BaseTerminal {
 		const promise = new Promise<void>((resolve, reject) => {
 			process.once("continue", () => resolve())
 			process.once("error", (error) => reject(error))
-			process.run(command)
+			process.run(command, env)
 		})
 
 		return mergePromise(process, promise)

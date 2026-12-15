@@ -36,7 +36,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 		return terminal
 	}
 
-	public override async run(command: string) {
+	public override async run(command: string, extraEnv?: Record<string, string>) {
 		this.command = command
 		let exitDetails: { exitCode: number; signalName?: string } = { exitCode: 0 }
 		let livenessTimer: NodeJS.Timeout | undefined
@@ -64,6 +64,7 @@ export class ExecaTerminalProcess extends BaseTerminalProcess {
 					DOCKER_CLI_HINTS: "false",
 					// Ensure Python flushes stdout immediately so terminal streams are not delayed
 					PYTHONUNBUFFERED: "1",
+					...(extraEnv ?? {}),
 				},
 			})`${wrappedCommand}`
 

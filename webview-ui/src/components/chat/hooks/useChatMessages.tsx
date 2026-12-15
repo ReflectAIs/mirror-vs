@@ -47,6 +47,7 @@ import { getModelMaxOutputTokens } from "@shared/api"
 import { formatLargeNumber } from "@src/utils/format"
 import { MAX_IMAGES_PER_MESSAGE } from "../ChatView"
 import { parseCommandAndOutput } from "../CommandExecution"
+import { useComposerFocusIntent } from "./useComposerFocusIntent"
 
 // ---------------------------------------------------------------------------
 // Types
@@ -410,6 +411,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 	const [inputValue, setInputValue] = useState("")
 	const inputValueRef = useRef(inputValue)
 	const textAreaRef = useRef<HTMLTextAreaElement>(null)
+	const focusIntentRef = useComposerFocusIntent(textAreaRef)
 	const [sendingDisabled, setSendingDisabled] = useState(false)
 	const [selectedImages, setSelectedImages] = useState<string[]>([])
 
@@ -1469,7 +1471,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 								if (sendingDisabled && !isStreaming && mirrorAsk === undefined) {
 									setSendingDisabled(false)
 								}
-								if (!sendingDisabled && !enableButtons) {
+								if (!sendingDisabled && !enableButtons && focusIntentRef.current) {
 									textAreaRef.current?.focus()
 								}
 							}
@@ -1480,6 +1482,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 							// terminal, focusing the textarea moves their cursor into the
 							// chat input after every completed edit or turn.
 							const focusIfWindowFocused = () => {
+								if (!message.forceFocus && !focusIntentRef.current) return false
 								if (typeof document === "undefined" || !document.hasFocus()) {
 									return false
 								}
@@ -1487,10 +1490,11 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 								if (active && active !== document.body && active !== textAreaRef.current) {
 									return false
 								}
+								if (message.forceFocus) focusIntentRef.current = true
 								textAreaRef.current?.focus()
 								return true
 							}
-							if (!focusIfWindowFocused() && typeof requestAnimationFrame === "function") {
+							if ((message.forceFocus || focusIntentRef.current) && !focusIfWindowFocused() && typeof requestAnimationFrame === "function") {
 								// The view may be revealed in the same tick as this message;
 								// one frame later it owns the focus and the retry succeeds.
 								requestAnimationFrame(() => focusIfWindowFocused())
@@ -1733,7 +1737,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 	// Previously this stole focus on every state flip (after each turn, when a
 	// command finished, ...), yanking the cursor out of other panels.
 	const focusInputIfIdle = () => {
-		if (isHidden || sendingDisabled || enableButtons) return
+		if (isHidden || sendingDisabled || enableButtons || !focusIntentRef.current) return
 		if (typeof document === "undefined" || !document.hasFocus()) return
 		const active = document.activeElement as HTMLElement | null
 		if (active && active !== document.body && active !== textAreaRef.current) {
