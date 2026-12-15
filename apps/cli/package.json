@@ -14,10 +14,10 @@
     "check-types": "tsc --noEmit",
     "test": "vitest run",
     "test:integration": "tsx scripts/integration/run.ts",
-    "build": "node init && tsup",
-    "build:extension": "node init && pnpm --filter mirror-vs bundle",
-    "dev": "node init && tsx src/index.ts",
-    "dev:local": "node init && tsx src/index.ts",
+    "build": "tsup",
+    "build:extension": "pnpm --filter mirror-vs bundle",
+    "dev": "tsx src/index.ts",
+    "dev:local": "tsx src/index.ts",
     "clean": "rimraf dist .turbo"
   },
   "dependencies": {
