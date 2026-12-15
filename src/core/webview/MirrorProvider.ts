@@ -33,6 +33,7 @@ import {
 import { type AggregatedCosts } from "./aggregateTaskCosts"
 
 import { Package } from "../../shared/package"
+import { UserSecretsService } from "../config/UserSecretsService"
 import { Mode, defaultModeSlug, getModeBySlug } from "../../shared/modes"
 import { EMBEDDING_MODEL_PROFILES } from "../../shared/embeddingModels"
 
@@ -2373,6 +2374,15 @@ export class MirrorProvider
 
 	public getSkillsManager(): SkillsManager | undefined {
 		return this.skillsManager
+	}
+
+	private userSecretsService?: UserSecretsService
+
+	public getUserSecretsService(): UserSecretsService {
+		if (!this.userSecretsService) {
+			this.userSecretsService = new UserSecretsService(this.context.secrets)
+		}
+		return this.userSecretsService
 	}
 
 	/**

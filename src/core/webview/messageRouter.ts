@@ -1357,6 +1357,29 @@ export async function routeMessage(provider: MirrorProvider, message: WebviewMes
 			break
 		}
 
+		// ── User Secrets ────────────────────────────────────
+		case "saveUserSecret": {
+			if (message.userSecret?.name && message.userSecret?.value) {
+				try {
+					await provider
+						.getUserSecretsService()
+						.saveSecret(message.userSecret.name, message.userSecret.value, message.userSecret.description)
+					await provider.postStateToWebviewWithoutMirrorMessages()
+				} catch (err) {
+					const errMsg = err instanceof Error ? err.message : String(err)
+					vscode.window.showErrorMessage(`Failed to save secret: ${errMsg}`)
+				}
+			}
+			break
+		}
+		case "deleteUserSecret": {
+			if (message.userSecretName) {
+				await provider.getUserSecretsService().deleteSecret(message.userSecretName)
+				await provider.postStateToWebviewWithoutMirrorMessages()
+			}
+			break
+		}
+
 		// ── Default ─────────────────────────────────────────
 		default: {
 			// console.log(`Unhandled message type: ${message.type}`)

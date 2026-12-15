@@ -123,6 +123,8 @@ export class TaskApiRequest {
 		const workspacePath = this.task.worktreePath || this.task.workspacePath
 		const sandboxBranch = this.task.sandboxPath ? WorktreeSandboxManager.getBranchName(this.task.taskId) : undefined
 
+		const userSecretsMeta = (await provider.getUserSecretsService?.().getSecretsMeta?.()) ?? []
+
 		const settings: SystemPromptSettings = {
 			todoListEnabled: apiConfiguration?.todoListEnabled ?? true,
 			useAgentRules: vscode.workspace.getConfiguration(Package.name).get<boolean>("useAgentRules") ?? true,
@@ -133,6 +135,7 @@ export class TaskApiRequest {
 			isStealthModel: modelInfo?.isStealthModel,
 			reasoningEffort: apiConfiguration?.reasoningEffort,
 			supportsNativeReasoning: !!(modelInfo?.supportsReasoningBudget || modelInfo?.supportsReasoningEffort),
+			userSecretsMeta,
 		}
 
 		// Memoize: return the cached prompt when every input that affects it is unchanged.

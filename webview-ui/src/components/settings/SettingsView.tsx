@@ -32,6 +32,7 @@ import {
 	Zap,
 	SlidersHorizontal,
 	Image as ImageIcon,
+	KeyRound,
 } from "lucide-react"
 
 import {
@@ -79,6 +80,7 @@ import { Section } from "./Section"
 import PromptsSettings from "./PromptsSettings"
 import { SlashCommandsSettings } from "./SlashCommandsSettings"
 import { SkillsSettings } from "./SkillsSettings"
+import { SecretsSettings } from "./SecretsSettings"
 import { UISettings } from "./UISettings"
 import ModesView from "../modes/ModesView"
 import McpView from "../mcp/McpView"
@@ -127,6 +129,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
 			{ id: "mcp", icon: Link },
 			{ id: "worktrees", icon: GitMerge },
 			{ id: "terminal", icon: Code2 },
+			{ id: "secrets", icon: KeyRound },
 			{ id: "contextManagement", icon: Workflow },
 		],
 	},
@@ -150,6 +153,7 @@ export const sectionNames = [
 	"autoApprove",
 	"slashCommands",
 	"skills",
+	"secrets",
 	"checkpoints",
 	"notifications",
 	"contextManagement",
@@ -1107,6 +1111,9 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 
 								{/* Skills Section */}
 								{renderTab === "skills" && <SkillsSettings />}
+
+								{/* Secrets Section */}
+								{renderTab === "secrets" && <SecretsSettings />}
 
 								{/* Notifications Section */}
 								{renderTab === "notifications" && (

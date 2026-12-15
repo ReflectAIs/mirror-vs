@@ -37,7 +37,11 @@ export abstract class BaseTerminal implements MirrorTerminal {
 
 	abstract isClosed(): boolean
 
-	abstract runCommand(command: string, callbacks: MirrorTerminalCallbacks): MirrorTerminalProcessResultPromise
+	abstract runCommand(
+		command: string,
+		callbacks: MirrorTerminalCallbacks,
+		env?: Record<string, string>,
+	): MirrorTerminalProcessResultPromise
 
 	public write(_input: string): boolean {
 		return false
