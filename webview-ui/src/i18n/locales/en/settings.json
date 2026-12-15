@@ -31,6 +31,7 @@
 		"mcp": "MCP Servers",
 		"worktrees": "Worktrees",
 		"skills": "Skills",
+		"secrets": "Secrets",
 		"autoApprove": "Auto-Approve",
 		"checkpoints": "Checkpoints",
 		"notifications": "Notifications",

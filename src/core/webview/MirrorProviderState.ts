@@ -420,6 +420,7 @@ export class StateManager {
 			shouldShowAnnouncement: lastShownAnnouncementId !== this.provider.latestAnnouncementId,
 			allowedCommands: mergedAllowedCommands,
 			deniedCommands: mergedDeniedCommands,
+			userSecretsMeta: await this.provider.getUserSecretsService().getSecretsMeta(),
 			hasActiveReviews: (() => {
 				try {
 					const { ReviewManager } = require("../../services/review-manager")

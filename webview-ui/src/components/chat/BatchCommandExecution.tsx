@@ -357,9 +357,21 @@ interface BatchCommandExecutionProps {
 }
 
 export const BatchCommandExecution = memo(({ batchCommands, isLast }: BatchCommandExecutionProps) => {
+	const extensionState = React.useContext(ExtensionStateContext)
+	const isWaitingForCallback = extensionState?.isWaitingForCallback ?? false
+	const waitingForCallbackCommand = extensionState?.waitingForCallbackCommand
+	const activeTerminals = extensionState?.activeTerminals ?? []
+
 	const count = batchCommands.length
 	const allAnswered = batchCommands.every((c) => c.isAnswered)
-	const isRunning = isLast && !allAnswered
+	const hasActiveTerminalCommand = Boolean(
+		isLast &&
+			((isWaitingForCallback &&
+				(!waitingForCallbackCommand ||
+					batchCommands.some((c) => c.command.includes(waitingForCallbackCommand)))) ||
+				activeTerminals.some((t) => t.command && batchCommands.some((c) => c.command.includes(t.command)))),
+	)
+	const isRunning = (isLast && !allAnswered) || hasActiveTerminalCommand
 
 	return (
 		<ToolDisclosure
