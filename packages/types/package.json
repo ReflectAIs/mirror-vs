@@ -17,8 +17,8 @@
     "lint": "eslint src --ext=ts --max-warnings=0",
     "check-types": "tsc --noEmit",
     "test": "vitest run",
-    "build": "node init && tsup",
-    "build:watch": "node init && tsup --watch --outDir npm/dist --onSuccess 'echo \u2705 Types rebuilt to npm/dist'",
+    "build": "tsup",
+    "build:watch": "tsup --watch --outDir npm/dist --onSuccess 'echo \u2705 Types rebuilt to npm/dist'",
     "npm:publish": "node scripts/publish-npm.cjs",
     "clean": "rimraf dist .turbo",
     "generate:schema": "tsx scripts/generate-mirrormodes-schema.ts"
