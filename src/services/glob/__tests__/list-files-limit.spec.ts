@@ -271,4 +271,33 @@ describe("listFiles limit handling for large projects", () => {
 		// Total should equal the limit
 		expect(files.length + directories.length).toBe(10)
 	})
+
+	it("includes a catch-all glob before the hidden-dir exclusion so allowed dot dirs do not become an allowlist", async () => {
+		const mockReaddir = vi.fn().mockResolvedValue([])
+		vi.mocked(fs.promises).readdir = mockReaddir
+
+		const mockSpawn = vi.mocked(childProcess.spawn)
+		const mockProcess = {
+			stdout: { on: vi.fn() },
+			stderr: { on: vi.fn() },
+			on: vi.fn((event, callback) => {
+				if (event === "close") {
+					setTimeout(() => callback(0), 5)
+				}
+			}),
+			kill: vi.fn(),
+		}
+		mockSpawn.mockReturnValue(mockProcess as any)
+
+		await listFiles("/test/project", true, 100)
+
+		const args = mockSpawn.mock.calls[0][1] as string[]
+		const catchAllIndex = args.indexOf("**/*")
+		const hiddenExcludeIndex = args.indexOf("!**/.*/**")
+		const allowedDotIndex = args.indexOf("**/.github/**")
+
+		expect(catchAllIndex).toBeGreaterThanOrEqual(0)
+		expect(hiddenExcludeIndex).toBeGreaterThan(catchAllIndex)
+		expect(allowedDotIndex).toBeGreaterThan(hiddenExcludeIndex)
+	})
 })

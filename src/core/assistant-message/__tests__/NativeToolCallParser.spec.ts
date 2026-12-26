@@ -343,4 +343,44 @@ describe("NativeToolCallParser", () => {
 			})
 		})
 	})
+
+	describe("skill tool", () => {
+		it("preserves section and full args (regression: TOC/section params were dropped)", () => {
+			const toolCall = {
+				id: "toolu_skill",
+				name: "skill" as const,
+				arguments: JSON.stringify({ skill: "ponytail", args: null, section: "Rules", full: true }),
+			}
+
+			const result = NativeToolCallParser.parseToolCall(toolCall)
+
+			expect(result).not.toBeNull()
+			if (result?.type === "tool_use") {
+				const nativeArgs = result.nativeArgs as { skill: string; section?: string; full?: boolean }
+				expect(nativeArgs.skill).toBe("ponytail")
+				expect(nativeArgs.section).toBe("Rules")
+				expect(nativeArgs.full).toBe(true)
+			}
+		})
+	})
+
+	describe("record_finding tool", () => {
+		it("builds nativeArgs for record_finding (regression: tool was unhandled by the parser)", () => {
+			const toolCall = {
+				id: "toolu_rf",
+				name: "record_finding" as const,
+				arguments: JSON.stringify({ key: "root-cause", text: "user_id is never set" }),
+			}
+
+			const result = NativeToolCallParser.parseToolCall(toolCall)
+
+			expect(result).not.toBeNull()
+			expect(result?.type).toBe("tool_use")
+			if (result?.type === "tool_use") {
+				const nativeArgs = result.nativeArgs as { key: string; text: string }
+				expect(nativeArgs.key).toBe("root-cause")
+				expect(nativeArgs.text).toBe("user_id is never set")
+			}
+		})
+	})
 })

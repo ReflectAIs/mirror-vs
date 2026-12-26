@@ -8,7 +8,7 @@
 export interface SentenceRepetitionResult {
 	hasLoop: boolean
 	repeatedContent?: string
-	reason?: "consecutive_lines" | "consecutive_sentences" | "tail_cycle"
+	reason?: "consecutive_lines" | "consecutive_sentences" | "tail_cycle" | "low_diversity_tail"
 }
 
 /**
@@ -72,17 +72,38 @@ export function detectSentenceRepetition(text: string): SentenceRepetitionResult
 	}
 
 	// Inspect the most recent portion (last 3000 chars) to keep detection fast and focused
-	const inspectText = text.length > 3000 ? text.slice(-3000) : text
+	const splitOffset = text.length > 3000 ? text.length - 3000 : 0
+	const inspectText = splitOffset > 0 ? text.slice(splitOffset) : text
 	const lines = inspectText.split(/\r?\n/)
+
+	// Determine whether we start inside a fenced code block if text was sliced
+	let inCodeBlock = false
+	if (splitOffset > 0) {
+		for (const preLine of text.slice(0, splitOffset).split(/\r?\n/)) {
+			if (/^[`~]{3,}/.test(preLine.trim())) {
+				inCodeBlock = !inCodeBlock
+			}
+		}
+	}
+
+	// Strictly exempt fenced code blocks, markdown tables, and divider lines
+	const proseLines: string[] = []
+	for (const rawLine of lines) {
+		if (/^[`~]{3,}/.test(rawLine.trim())) {
+			inCodeBlock = !inCodeBlock
+			continue
+		}
+		if (inCodeBlock || isTableOrFormattingLine(rawLine)) {
+			continue
+		}
+		proseLines.push(rawLine)
+	}
 
 	// -------------------------------------------------------------
 	// Check 1: Substantive Line Repetition (k=1 single, k=2 pair cycles)
 	// -------------------------------------------------------------
 	const substantiveLines: Array<{ raw: string; norm: string }> = []
-	for (const rawLine of lines) {
-		if (isTableOrFormattingLine(rawLine)) {
-			continue
-		}
+	for (const rawLine of proseLines) {
 		const trimmed = rawLine.trim()
 		const words = trimmed.split(/\s+/).filter(Boolean)
 		if (trimmed.length < MIN_SENTENCE_LENGTH || words.length < MIN_WORD_COUNT) {
@@ -122,7 +143,7 @@ export function detectSentenceRepetition(text: string): SentenceRepetitionResult
 	// Check 2: Substantive Sentence Repetition (k=1, k=2, k=3 cycles)
 	// Works across line boundaries or within single long lines
 	// -------------------------------------------------------------
-	const nonTableText = lines.filter((line) => !isTableOrFormattingLine(line)).join(" ")
+	const nonTableText = proseLines.join(" ")
 
 	if (nonTableText.length >= 60) {
 		const rawSentences = nonTableText.split(/(?<=[.!?])\s+/)
@@ -164,6 +185,41 @@ export function detectSentenceRepetition(text: string): SentenceRepetitionResult
 						reason: k === 1 ? "consecutive_sentences" : "tail_cycle",
 					}
 				}
+			}
+		}
+	}
+
+	// -------------------------------------------------------------
+	// Check 3: Short-phrase / near-duplicate hesitation loops (e.g.
+	// "Let me write. / Let me write the file. / OK. / Let me write it.")
+	// -------------------------------------------------------------
+	const nonEmptyLines = proseLines
+		.map((rawLine) => ({ raw: rawLine.trim(), norm: normalizeSentence(rawLine) }))
+		.filter((entry) => entry.norm.length > 0)
+
+	if (nonEmptyLines.length >= 8) {
+		const tail = nonEmptyLines.slice(-10)
+		const uniqueNorms = new Set(tail.map((l) => l.norm))
+		const allWords = tail.flatMap((l) => l.norm.split(" ").filter(Boolean))
+		const uniqueWords = new Set(allWords)
+
+		// Flag only when lines actually repeat in a short-line hesitation loop:
+		// 1) >= half of the tail lines are exact duplicates, OR
+		// 2) at least 3 lines repeat, average line is short (<= 35 chars), AND vocabulary diversity <= 0.30.
+		const hasRepeatedLines = uniqueNorms.size <= tail.length - 3
+		const avgNormLen = tail.reduce((sum, l) => sum + l.norm.length, 0) / tail.length
+		const hasLowLineDiversity = tail.length >= 8 && uniqueNorms.size <= Math.floor(tail.length / 2)
+		const hasLowWordDiversity =
+			hasRepeatedLines && avgNormLen <= 35 && allWords.length >= 20 && uniqueWords.size / allWords.length <= 0.3
+
+		if (hasLowLineDiversity || hasLowWordDiversity) {
+			return {
+				hasLoop: true,
+				repeatedContent: tail
+					.slice(-3)
+					.map((l) => l.raw)
+					.join("\n"),
+				reason: "low_diversity_tail",
 			}
 		}
 	}

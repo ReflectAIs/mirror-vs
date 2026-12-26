@@ -202,6 +202,40 @@ const App = () => {
 		return () => clearTimeout(timer)
 	}, [didHydrateState])
 
+	// Force a compositor repaint and state re-hydration when waking from screen saver / sleep
+	useEffect(() => {
+		let raf1 = 0
+		let raf2 = 0
+		const handleWakeOrVisible = () => {
+			if (document.visibilityState && document.visibilityState !== "visible") {
+				return
+			}
+			if (!didHydrateState) {
+				vscode.postMessage({ type: "webviewDidLaunch" })
+			}
+			cancelAnimationFrame(raf1)
+			cancelAnimationFrame(raf2)
+			raf1 = requestAnimationFrame(() => {
+				document.documentElement.style.transform = "translateZ(0)"
+				raf2 = requestAnimationFrame(() => {
+					document.documentElement.style.transform = ""
+					window.dispatchEvent(new Event("resize"))
+				})
+			})
+		}
+
+		window.addEventListener("focus", handleWakeOrVisible)
+		window.addEventListener("pageshow", handleWakeOrVisible)
+		document.addEventListener("visibilitychange", handleWakeOrVisible)
+		return () => {
+			cancelAnimationFrame(raf1)
+			cancelAnimationFrame(raf2)
+			window.removeEventListener("focus", handleWakeOrVisible)
+			window.removeEventListener("pageshow", handleWakeOrVisible)
+			document.removeEventListener("visibilitychange", handleWakeOrVisible)
+		}
+	}, [didHydrateState])
+
 	if (!didHydrateState) {
 		return (
 			<div className="flex flex-col items-center justify-center h-screen p-4 text-center select-none bg-[var(--vscode-editor-background)] text-[var(--vscode-foreground)]">

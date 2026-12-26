@@ -282,7 +282,9 @@ export class TaskApiRequest {
 			settings: this.task.apiConfiguration,
 		})
 
-		const contextWindow = modelInfo.contextWindow
+		const configuredLimit = this.task.apiConfiguration?.modelContextLimit
+		const contextWindow =
+			typeof configuredLimit === "number" && configuredLimit > 0 ? configuredLimit : modelInfo.contextWindow
 
 		// Get the current profile ID using the helper method
 		const currentProfileId = this.getCurrentProfileId(state)
@@ -349,6 +351,12 @@ export class TaskApiRequest {
 				currentProfileId,
 				metadata,
 				environmentDetails,
+				// The provider rejected the request for exceeding its context
+				// window, so its limit is authoritative. The local token estimate
+				// can be wrong (e.g. a custom proxy with a smaller real limit than
+				// the configured contextWindow), which would leave the threshold
+				// gates below untriggered and retry the same oversized payload.
+				forceContextReduction: true,
 			})
 
 			if (truncateResult.messages !== this.task.apiConversationHistory) {
@@ -496,7 +504,9 @@ export class TaskApiRequest {
 				settings: this.task.apiConfiguration,
 			})
 
-			const contextWindow = modelInfo.contextWindow
+			const configuredLimit = this.task.apiConfiguration?.modelContextLimit
+			const contextWindow =
+				typeof configuredLimit === "number" && configuredLimit > 0 ? configuredLimit : modelInfo.contextWindow
 
 			// Get the current profile ID using the helper method
 			const currentProfileId = this.getCurrentProfileId(state)
@@ -685,47 +695,35 @@ export class TaskApiRequest {
 								}
 
 								// Approved manually or auto-approved after 60s in autonomous mode
-								const { truncateConversation, estimateTokenCount } = await import(
-									"../context-management"
-								)
-								const truncationResult = truncateConversation(
-									this.task.apiConversationHistory,
-									0.5,
-									this.task.taskId,
-								)
-								await this.task.overwriteApiConversationHistory(truncationResult.messages)
-								const effectiveMessages = truncationResult.messages.filter(
-									(msg) => !msg.truncationParent && !msg.isTruncationMarker,
-								)
-								const blocksToCount: Array<any> = [{ type: "text", text: systemPrompt }]
-								for (const msg of effectiveMessages) {
-									if (Array.isArray(msg.content)) {
-										blocksToCount.push(...msg.content)
-									} else if (typeof msg.content === "string") {
-										blocksToCount.push({ type: "text", text: msg.content })
+								const { truncateWithTokenReduction } = await import("../context-management")
+								const { accepted, truncationResult, newContextTokensAfterTruncation } =
+									await truncateWithTokenReduction(
+										this.task.apiConversationHistory,
+										truncateResult.prevContextTokens,
+										systemPrompt,
+										this.task.api,
+										this.task.taskId,
+									)
+								if (accepted) {
+									await this.task.overwriteApiConversationHistory(truncationResult.messages)
+									const contextTruncation: ContextTruncation = {
+										truncationId: truncationResult.truncationId,
+										messagesRemoved: truncationResult.messagesRemoved,
+										prevContextTokens: truncateResult.prevContextTokens,
+										newContextTokens: newContextTokensAfterTruncation,
 									}
+									await this.task.say(
+										"sliding_window_truncation",
+										undefined,
+										undefined,
+										false,
+										undefined,
+										undefined,
+										{ isNonInteractive: true },
+										undefined,
+										contextTruncation,
+									)
 								}
-								const newContextTokensAfterTruncation = await estimateTokenCount(
-									blocksToCount,
-									condenseApiHandler,
-								)
-								const contextTruncation: ContextTruncation = {
-									truncationId: truncationResult.truncationId,
-									messagesRemoved: truncationResult.messagesRemoved,
-									prevContextTokens: truncateResult.prevContextTokens,
-									newContextTokens: newContextTokensAfterTruncation,
-								}
-								await this.task.say(
-									"sliding_window_truncation",
-									undefined,
-									undefined,
-									false,
-									undefined,
-									undefined,
-									{ isNonInteractive: true },
-									undefined,
-									contextTruncation,
-								)
 								break
 							}
 						} else if (truncateResult.truncationId) {
@@ -991,6 +989,7 @@ export class TaskApiRequest {
 			// behavior (only auto-retried under auto-approval).
 			const shouldAutoRetry = autoApprovalEnabled || isTransientProviderError(error)
 			if (shouldAutoRetry) {
+				const configVersionBeforeBackoff = this.task.apiConfigVersion
 				// Apply shared exponential backoff and countdown UX
 				await this.backoffAndAnnounce(retryAttempt, error)
 
@@ -1003,9 +1002,14 @@ export class TaskApiRequest {
 					)
 				}
 
+				// If the user switched models/providers during the backoff countdown,
+				// reset retryAttempt to 0 so the newly selected model starts fresh.
+				const nextRetryAttempt =
+					this.task.apiConfigVersion !== configVersionBeforeBackoff ? 0 : retryAttempt + 1
+
 				// Delegate generator output from the recursive call with
-				// incremented retry count.
-				yield* this.attemptApiRequest(retryAttempt + 1)
+				// incremented (or reset) retry count.
+				yield* this.attemptApiRequest(nextRetryAttempt)
 
 				return
 			} else {
@@ -1106,10 +1110,15 @@ export class TaskApiRequest {
 
 			headerText = headerText ? `${headerText}\n` : ""
 
-			// Show countdown timer with exponential backoff (interruptible every 100ms on abort)
+			const startConfigVersion = this.task.apiConfigVersion
+
+			// Show countdown timer with exponential backoff (interruptible every 100ms on abort or model switch)
 			for (let i = finalDelay; i > 0; i--) {
 				if (this.task.abort || this.task.abandoned) {
 					throw new Error(`[Task#${this.task.taskId}] Aborted during retry countdown`)
+				}
+				if (this.task.apiConfigVersion !== startConfigVersion) {
+					break
 				}
 
 				await this.task.say(
@@ -1122,7 +1131,13 @@ export class TaskApiRequest {
 					if (this.task.abort || this.task.abandoned) {
 						throw new Error(`[Task#${this.task.taskId}] Aborted during retry countdown`)
 					}
+					if (this.task.apiConfigVersion !== startConfigVersion) {
+						break
+					}
 					await delay(100)
+				}
+				if (this.task.apiConfigVersion !== startConfigVersion) {
+					break
 				}
 			}
 

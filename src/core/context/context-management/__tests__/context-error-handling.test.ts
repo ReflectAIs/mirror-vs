@@ -288,4 +288,28 @@ describe("checkContextWindowExceededError", () => {
 			expect(checkContextWindowExceededError(error2)).toBe(true)
 		})
 	})
+
+	describe("Provider-agnostic context_length_exceeded code", () => {
+		it("detects a plain Error whose message carries the canonical code and no status", () => {
+			// Custom OpenAI-compatible proxies wrap the upstream 400 into a plain
+			// Error, dropping .status/.code. The canonical code in the message is
+			// still unambiguous.
+			const error = new Error(
+				"Custom completion error: 400 This request exceeds the maximum context length " +
+					"(context_length_exceeded). Shorten or compact the conversation, then send it again.",
+			)
+			expect(checkContextWindowExceededError(error)).toBe(true)
+		})
+
+		it("detects the code nested under error.error.message", () => {
+			const error = {
+				error: { error: { message: "context_length_exceeded: prompt too long" } },
+			}
+			expect(checkContextWindowExceededError(error)).toBe(true)
+		})
+
+		it("does not match unrelated errors", () => {
+			expect(checkContextWindowExceededError(new Error("Invalid API key"))).toBe(false)
+		})
+	})
 })

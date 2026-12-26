@@ -46,4 +46,5 @@ else
 fi
 
 $npx_cmd lint-staged
-$pnpm_cmd lint
+# NOTE: `pnpm lint` is intentionally not run here — the repo has no ESLint flat/legacy
+# config, so ESLint exits 2 on every package. Run `pnpm run check-types` in pre-push instead.

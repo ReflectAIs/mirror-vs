@@ -34,6 +34,7 @@ import { LANGUAGES } from "@shared/language"
 
 import { ExtensionStateContextType } from "@src/context/ExtensionStateContext"
 import { cn } from "@src/lib/utils"
+import { vscode } from "@src/utils/vscode"
 import {
 	Button,
 	Select,
@@ -57,6 +58,7 @@ interface NormalSettingsViewProps {
 	) => void
 	setExperimentEnabled: SetExperimentEnabled
 	onSwitchToAdvanced: () => void
+	onSelectConfig?: (configName: string) => void
 }
 
 interface CuratedProvider {
@@ -341,6 +343,7 @@ export const NormalSettingsView: React.FC<NormalSettingsViewProps> = ({
 	setApiConfigurationField,
 	setExperimentEnabled,
 	onSwitchToAdvanced,
+	onSelectConfig,
 }) => {
 	const [showApiKey, setShowApiKey] = useState(false)
 
@@ -376,10 +379,21 @@ export const NormalSettingsView: React.FC<NormalSettingsViewProps> = ({
 	const currentApiKey = useMemo(() => {
 		switch (currentProvider) {
 			case "openrouter":
+				return apiConfig.openRouterApiKey || ""
 			case "anthropic":
 				return apiConfig.apiKey || ""
+			case "openai":
+				return apiConfig.openAiApiKey || ""
 			case "openai-native":
 				return apiConfig.openAiNativeApiKey || ""
+			case "custom":
+				return apiConfig.customApiKey || ""
+			case "litellm":
+				return apiConfig.litellmApiKey || ""
+			case "requesty":
+				return apiConfig.requestyApiKey || ""
+			case "unbound":
+				return apiConfig.unboundApiKey || ""
 			case "gemini":
 				return apiConfig.geminiApiKey || ""
 			case "deepseek":
@@ -419,11 +433,25 @@ export const NormalSettingsView: React.FC<NormalSettingsViewProps> = ({
 		(newKey: string) => {
 			switch (currentProvider) {
 				case "openrouter":
+					setApiConfigurationField("openRouterApiKey", newKey)
+					break
 				case "anthropic":
 					setApiConfigurationField("apiKey", newKey)
 					break
+				case "openai":
+					setApiConfigurationField("openAiApiKey", newKey)
+					break
 				case "openai-native":
 					setApiConfigurationField("openAiNativeApiKey", newKey)
+					break
+				case "litellm":
+					setApiConfigurationField("litellmApiKey", newKey)
+					break
+				case "requesty":
+					setApiConfigurationField("requestyApiKey", newKey)
+					break
+				case "unbound":
+					setApiConfigurationField("unboundApiKey", newKey)
 					break
 				case "gemini":
 					setApiConfigurationField("geminiApiKey", newKey)
@@ -521,10 +549,36 @@ export const NormalSettingsView: React.FC<NormalSettingsViewProps> = ({
 		switch (currentProvider) {
 			case "openrouter":
 				return apiConfig.openRouterModelId || activeProviderConfig.defaultModel
+			case "openai":
+				return apiConfig.openAiModelId || activeProviderConfig.defaultModel
 			case "ollama":
 				return apiConfig.ollamaModelId || "qwen2.5-coder:latest"
 			case "custom":
 				return apiConfig.customModelId || activeProviderConfig.defaultModel || "gpt-4o"
+			case "deepseek":
+				return (
+					(apiConfig as any).deepSeekModelId ||
+					(apiConfig.apiModelId as string) ||
+					activeProviderConfig.defaultModel
+				)
+			case "relace":
+				return (
+					(apiConfig as any).relaceModelId ||
+					(apiConfig.apiModelId as string) ||
+					activeProviderConfig.defaultModel
+				)
+			case "litellm":
+				return apiConfig.litellmModelId || activeProviderConfig.defaultModel
+			case "requesty":
+				return apiConfig.requestyModelId || activeProviderConfig.defaultModel
+			case "unbound":
+				return apiConfig.unboundModelId || activeProviderConfig.defaultModel
+			case "free-router":
+				return (
+					(apiConfig as any).freeRouterModelId ||
+					(apiConfig.apiModelId as string) ||
+					activeProviderConfig.defaultModel
+				)
 			default:
 				return (apiConfig.apiModelId as string) || activeProviderConfig.defaultModel
 		}
@@ -536,11 +590,23 @@ export const NormalSettingsView: React.FC<NormalSettingsViewProps> = ({
 				case "openrouter":
 					setApiConfigurationField("openRouterModelId", modelId)
 					break
+				case "openai":
+					setApiConfigurationField("openAiModelId", modelId)
+					break
 				case "ollama":
 					setApiConfigurationField("ollamaModelId", modelId)
 					break
 				case "custom":
 					setApiConfigurationField("customModelId", modelId)
+					break
+				case "litellm":
+					setApiConfigurationField("litellmModelId", modelId)
+					break
+				case "requesty":
+					setApiConfigurationField("requestyModelId", modelId)
+					break
+				case "unbound":
+					setApiConfigurationField("unboundModelId", modelId)
 					break
 				default:
 					setApiConfigurationField("apiModelId", modelId)
@@ -699,6 +765,37 @@ export const NormalSettingsView: React.FC<NormalSettingsViewProps> = ({
 						</a>
 					)}
 				</div>
+
+				{/* Active Profile Selector (stays in sync with Advanced Settings) */}
+				{cachedState.listApiConfigMeta && cachedState.listApiConfigMeta.length > 0 && (
+					<div className="pt-1">
+						<label className="block text-[11px] font-medium text-vscode-descriptionForeground mb-1">
+							Active Profile
+						</label>
+						<Select
+							value={cachedState.currentApiConfigName || ""}
+							onValueChange={(val) => {
+								if (val && val !== cachedState.currentApiConfigName) {
+									if (onSelectConfig) {
+										onSelectConfig(val)
+									} else {
+										vscode.postMessage({ type: "loadApiConfiguration", text: val })
+									}
+								}
+							}}>
+							<SelectTrigger className="w-full h-8 text-xs" data-testid="normal-profile-select">
+								<SelectValue placeholder="Select profile..." />
+							</SelectTrigger>
+							<SelectContent>
+								{cachedState.listApiConfigMeta.map((profile) => (
+									<SelectItem key={profile.id} value={profile.name}>
+										{profile.name}
+									</SelectItem>
+								))}
+							</SelectContent>
+						</Select>
+					</div>
+				)}
 
 				{/* Provider Dropdown (Single unified dropdown, no top picks cards) */}
 				<div className="pt-1">

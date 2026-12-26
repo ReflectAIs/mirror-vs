@@ -67,6 +67,20 @@ describe("shellWrapper", () => {
 			expect(withNonInteractiveStdin("read -p 'x' y", bash)).toBe("read -p 'x' y")
 		})
 
+		it("wraps a multi-line script in a brace group so every line gets /dev/null", () => {
+			const out = withNonInteractiveStdin("echo one\necho two", bash)
+			expect(out).toBe("{\necho one\necho two\n} < /dev/null")
+		})
+
+		it("wraps a pipeline in a brace group", () => {
+			const out = withNonInteractiveStdin("a | b", bash)
+			expect(out).toBe("{\na | b\n} < /dev/null")
+		})
+
+		it("does not stack a second redirect when one already exists", () => {
+			expect(withNonInteractiveStdin("npm test < /dev/null", bash)).toBe("npm test < /dev/null")
+		})
+
 		it("leaves powershell alone", () => {
 			const ps = shellInfoFromPath("C:\\pwsh.exe")
 			expect(withNonInteractiveStdin("Get-ChildItem", ps)).toBe("Get-ChildItem")

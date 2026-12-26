@@ -98,8 +98,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const scrollLifecycleRef = useRef<ReturnType<typeof useScrollLifecycle> | null>(null)
 	const pendingAnchorNewPromptRef = useRef(false)
 	const handleSendMessageScroll = useCallback(() => {
+		// Only arm the anchor. The anchor effect below performs the actual scroll via
+		// navigateToIndex; scrolling to the bottom here raced with it and sometimes
+		// won, which is why the sent message did not always land on top.
 		pendingAnchorNewPromptRef.current = true
-		scrollLifecycleRef.current?.resetToBottom()
 	}, [])
 
 	// ── Use the extracted hook for all message state, effects, and handlers ──
@@ -148,6 +150,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		optimisticQueue,
 		effectiveQueue,
 		removeOptimisticQueueItem,
+		appendOptimisticUserMessage,
 		showRetiredProviderWarning,
 		setShowRetiredProviderWarning,
 		aggregatedCostsMap,
@@ -232,7 +235,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		lastDisplayedMessage?.say === "completion_result"
 
 	useEffect(() => {
-		if (isTaskCompleted && scrollPhaseRef2.current !== "USER_BROWSING_HISTORY") {
+		if (isTaskCompleted && isAtBottomRef2.current && scrollPhaseRef2.current !== "USER_BROWSING_HISTORY") {
 			setFooterMinHeight(16)
 			resetToBottom2()
 			const rafId = requestAnimationFrame(() => {
@@ -293,27 +296,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			pendingAnchorNewPromptRef.current = false
 			anchoredPromptIndexRef.current = latestUserFeedbackIndex
 			manualTailExpansionRef.current = false
-			const viewportHeight = scrollContainerRef.current?.clientHeight ?? 0
-			// Cap the spacer at a quarter of the viewport (max 160px). Filling the
-			// whole viewport under a short prompt produced a large blank area.
-			const nextFooterHeight = viewportHeight > 200 ? Math.min(160, Math.round(viewportHeight * 0.25)) : 16
-			setFooterMinHeight(nextFooterHeight)
+			setFooterMinHeight(16)
 
-			let raf2: number | null = null
-			const raf1 = requestAnimationFrame(() => {
-				raf2 = requestAnimationFrame(() => {
-					virtuosoRef.current?.scrollToIndex({
-						index: latestUserFeedbackIndex,
-						align: "start",
-						offset: -40,
-						behavior: "auto",
-					})
-				})
-			})
-			return () => {
-				cancelAnimationFrame(raf1)
-				if (raf2 !== null) cancelAnimationFrame(raf2)
-			}
+			// Route through the scroll lifecycle so the navigation lock and
+			// USER_BROWSING_HISTORY phase suppress followOutput. A raw scrollToIndex
+			// left the phase in ANCHORED_FOLLOWING, so the streaming response yanked
+			// the view back to the bottom and the prompt did not stay pinned on top.
+			scrollLifecycleRef.current?.navigateToIndex(latestUserFeedbackIndex)
 		}
 	}, [
 		activeTabId,
@@ -432,7 +421,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	// Always follow new output. The previous version disabled following while the
 	// prompt-anchor spacer was active, so when the turn ended the list stayed
 	// anchored at the earlier user message and the view jumped back to it.
-	const followOutputWithAnchor = useCallback(() => followOutputCallback2(), [followOutputCallback2])
+	const followOutputWithAnchor = useCallback(
+		(isAtBottom?: boolean) => followOutputCallback2(isAtBottom),
+		[followOutputCallback2],
+	)
 
 	// ── Row expansion → notify scroll lifecycle ──
 	const prevExpandedRef = useRef<Record<number, boolean>>({})
@@ -644,9 +636,15 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 						items={workItems}
 						durationMs={durationMs}
 						isWorking={isLastGroup && (isStreaming || hasActiveTerminals)}
-						renderItem={(item, idx) =>
-							renderChatRow(item, isLastGroup && idx === workItems.length - 1, workItems[idx + 1])
-						}
+						renderItem={(item, idx) => {
+							const workIdx = workItems.indexOf(item)
+							const resolvedIdx = workIdx >= 0 ? workIdx : idx
+							return renderChatRow(
+								item,
+								isLastGroup && resolvedIdx === workItems.length - 1,
+								workItems[resolvedIdx + 1],
+							)
+						}}
 					/>
 				)
 			}
@@ -852,10 +850,11 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				}}
 				onForceSend={(index) => {
 					if (effectiveQueue[index]) {
-						handleSendMessageScroll()
 						const targetTaskId = activeTabId || currentTaskId
 						const queuedMsg = effectiveQueue[index]
 						removeOptimisticQueueItem(queuedMsg.id, queuedMsg.text)
+						appendOptimisticUserMessage(queuedMsg.text, queuedMsg.images)
+						scrollLifecycleRef.current?.resetToBottom()
 						vscode.postMessage({
 							type: "forceSendQueuedMessage",
 							text: queuedMsg.id,

@@ -392,9 +392,8 @@ export class StateManager {
 			mirrorMessages: includeMirrorMessages
 				? (() => {
 						const raw = currentTask?.mirrorMessages || []
-						const sliced = raw.length > 400 ? [raw[0], ...raw.slice(raw.length - 399)] : raw
-						const imageKeepFrom = Math.max(0, sliced.length - 40)
-						return sliced.map((msg, idx) =>
+						const imageKeepFrom = Math.max(0, raw.length - 40)
+						return raw.map((msg, idx) =>
 							idx < imageKeepFrom && msg.images && msg.images.length > 0
 								? { ...msg, images: undefined }
 								: msg,

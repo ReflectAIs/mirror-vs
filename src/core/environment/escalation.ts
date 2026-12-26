@@ -20,8 +20,12 @@ import { looksLikeFailure } from "./findings"
 /** How many identical failed calls before the harness escalates. */
 export const ESCALATION_THRESHOLD = 2
 
-/** Tool calls allowed before the harness asks for a todo list. */
-export const PLAN_GATE_TOOL_CALLS = 3
+/**
+ * Tool calls allowed before the harness asks for a todo list.
+ * Kept high enough that small read-only tasks never pay planning ceremony;
+ * only broader exploration or multi-file work reaches it.
+ */
+export const PLAN_GATE_TOOL_CALLS = 8
 
 export interface ToolCallTracker {
 	/** Total tool results seen this task. */

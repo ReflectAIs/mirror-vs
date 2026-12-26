@@ -38,8 +38,9 @@ export class ReadSessionContextTool extends BaseTool<"read_session_context"> {
 			}
 
 			// Read context (full, scoped, or specific tab detail)
-			const context = params.target_task_id
-				? await manager.getFullContext(sessionId, params.scope ?? "all", params.target_task_id)
+			const targetTaskId = params.target_task_id ?? (params as any).targetTaskId ?? (params as any).task_id
+			const context = targetTaskId
+				? await manager.getFullContext(sessionId, params.scope ?? "all", targetTaskId)
 				: await manager.getFullContext(sessionId, params.scope ?? "all")
 			pushToolResult(context)
 		} catch (e) {

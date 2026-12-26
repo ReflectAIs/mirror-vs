@@ -309,6 +309,15 @@ function buildRecursiveArgs(dirPath: string): string[] {
 		args.push("-g", "**/*")
 	}
 
+	// ripgrep treats any positive glob as an include allowlist, and the LAST
+	// matching glob wins. Push the catch-all include BEFORE every exclusion so
+	// the `!**/node_modules/**`, `!**/dist/**`, etc. rules below are not
+	// overridden by a later positive glob (which previously re-included
+	// node_modules and pushed src/ past the file limit).
+	if (!isTargetingHiddenDir) {
+		args.push("-g", `**/*`)
+	}
+
 	// Apply directory exclusions for recursive searches
 	for (const dir of DIRS_TO_IGNORE) {
 		// Special handling for hidden directories pattern
@@ -316,7 +325,6 @@ function buildRecursiveArgs(dirPath: string): string[] {
 			// If we're explicitly targeting a hidden directory, don't exclude hidden files/dirs
 			// This allows the target hidden directory and all its contents to be listed
 			if (!isTargetingHiddenDir) {
-				// Not targeting hidden dir: exclude all hidden directories except allowed config directories
 				args.push("-g", `!**/.*/**`)
 				for (const allowed of ALLOWED_DOT_DIRECTORIES) {
 					args.push("-g", `**/${allowed}/**`)

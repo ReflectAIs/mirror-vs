@@ -30,34 +30,55 @@ import type { MirrorProvider } from "./MirrorProvider"
 export class ProfileManager {
 	constructor(private provider: MirrorProvider) {}
 
+	private async broadcastState(): Promise<void> {
+		const ctor = this.provider.constructor as {
+			broadcastStateToAllInstances?: (origin?: MirrorProvider) => Promise<void>
+		}
+		if (typeof ctor.broadcastStateToAllInstances === "function") {
+			await ctor.broadcastStateToAllInstances(this.provider)
+		} else {
+			await this.provider.postStateToWebview()
+		}
+	}
+
 	// ── API handler sync ──────────────────────────────────────────────────────
 
 	private updateTaskApiHandlerIfNeeded(
 		providerSettings: ProviderSettings,
-		options: { forceRebuild?: boolean } = {},
+		options: { forceRebuild?: boolean; syncAllLiveTasks?: boolean; apiConfigName?: string } = {},
 	): void {
-		const task = this.provider.getCurrentTask()
-		if (!task) return
+		const { forceRebuild = false, syncAllLiveTasks = false, apiConfigName } = options
+		const currentTask = this.provider.getCurrentTask()
+		const liveTasks = syncAllLiveTasks ? (this.provider.getAllTasksSorted?.() ?? []) : []
+		const tasksToUpdate = syncAllLiveTasks
+			? currentTask && !liveTasks.includes(currentTask)
+				? [currentTask, ...liveTasks]
+				: liveTasks
+			: currentTask
+				? [currentTask]
+				: []
 
-		const { forceRebuild = false } = options
+		for (const task of tasksToUpdate) {
+			// Determine if we need to rebuild using the previous configuration snapshot
+			const prevConfig = task.apiConfiguration
+			const prevProvider = prevConfig?.apiProvider
+			const prevModelId = prevConfig ? getModelId(prevConfig) : undefined
+			const newProvider = providerSettings.apiProvider
+			const newModelId = getModelId(providerSettings)
 
-		// Determine if we need to rebuild using the previous configuration snapshot
-		const prevConfig = task.apiConfiguration
-		const prevProvider = prevConfig?.apiProvider
-		const prevModelId = prevConfig ? getModelId(prevConfig) : undefined
-		const newProvider = providerSettings.apiProvider
-		const newModelId = getModelId(providerSettings)
+			const needsRebuild = forceRebuild || prevProvider !== newProvider || prevModelId !== newModelId
 
-		const needsRebuild = forceRebuild || prevProvider !== newProvider || prevModelId !== newModelId
+			if (needsRebuild) {
+				// Use updateApiConfiguration which handles both API handler rebuild and parser sync.
+				task.updateApiConfiguration(providerSettings)
+			} else {
+				// No rebuild needed, just sync apiConfiguration
+				;(task as any).apiConfiguration = providerSettings
+			}
 
-		if (needsRebuild) {
-			// Use updateApiConfiguration which handles both API handler rebuild and parser sync.
-			// Note: updateApiConfiguration is declared async but has no actual async operations,
-			// so we can safely call it without awaiting.
-			task.updateApiConfiguration(providerSettings)
-		} else {
-			// No rebuild needed, just sync apiConfiguration
-			;(task as any).apiConfiguration = providerSettings
+			if (syncAllLiveTasks && apiConfigName) {
+				task.setTaskApiConfigName?.(apiConfigName)
+			}
 		}
 	}
 
@@ -113,9 +134,13 @@ export class ProfileManager {
 					this.provider.contextProxy.setProviderSettings(providerSettings),
 				])
 
-				// Change the provider for the current task.
-				// TODO: We should rename `buildApiHandler` for clarity (e.g. `getProviderClient`).
-				this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+				// Change the provider for the current and any ongoing live tasks so their
+				// next turn immediately picks up the updated profile/settings.
+				this.updateTaskApiHandlerIfNeeded(providerSettings, {
+					forceRebuild: true,
+					syncAllLiveTasks: true,
+					apiConfigName: name,
+				})
 
 				// Keep the current task's sticky provider profile in sync with the newly-activated profile.
 				await this.persistStickyProviderProfileToCurrentTask(name)
@@ -126,7 +151,7 @@ export class ProfileManager {
 				)
 			}
 
-			await this.provider.postStateToWebview()
+			await this.broadcastState()
 			return id
 		} catch (error) {
 			this.provider.log(
@@ -160,12 +185,25 @@ export class ProfileManager {
 			listApiConfigMeta: entries,
 		})
 
-		await this.provider.postStateToWebview()
+		await this.broadcastState()
 	}
 
 	// ── Sticky provider profile ───────────────────────────────────────────────
 
 	async persistStickyProviderProfileToCurrentTask(apiConfigName: string): Promise<void> {
+		const sessionId = this.provider.getCurrentSessionId?.()
+		if (sessionId && this.provider.sessionManager?.setSessionProfile) {
+			try {
+				await this.provider.sessionManager.setSessionProfile(sessionId, apiConfigName)
+			} catch (error) {
+				this.provider.log(
+					`Failed to persist session profile '${apiConfigName}' for session ${sessionId}: ${
+						error instanceof Error ? error.message : String(error)
+					}`,
+				)
+			}
+		}
+
 		const task = this.provider.getCurrentTask()
 		if (!task) {
 			return
@@ -220,16 +258,20 @@ export class ProfileManager {
 			await this.provider.providerSettingsManager.setModeConfig(mode, id)
 		}
 
-		// Change the provider for the current task.
-		this.updateTaskApiHandlerIfNeeded(providerSettings, { forceRebuild: true })
+		// Change the provider for the current task (and all live tasks on explicit user switches).
+		this.updateTaskApiHandlerIfNeeded(providerSettings, {
+			forceRebuild: true,
+			syncAllLiveTasks: persistTaskHistory,
+			apiConfigName: persistTaskHistory ? name : undefined,
+		})
 
-		// Update the current task's sticky provider profile, unless this activation is
+		// Update the current session/task sticky provider profile, unless this activation is
 		// being used purely as a non-persisting restoration (e.g., reopening a task from history).
 		if (persistTaskHistory) {
 			await this.persistStickyProviderProfileToCurrentTask(name)
 		}
 
-		await this.provider.postStateToWebview()
+		await this.broadcastState()
 
 		if (providerSettings.apiProvider) {
 			this.provider.emit(MirrorVSEventName.ProviderProfileChanged, {
@@ -244,7 +286,7 @@ export class ProfileManager {
 	async updateCustomInstructions(instructions?: string) {
 		// User may be clearing the field.
 		await this.provider.contextProxy.setValue("customInstructions", instructions || undefined)
-		await this.provider.postStateToWebview()
+		await this.broadcastState()
 	}
 
 	// ── OpenRouter callback ───────────────────────────────────────────────────

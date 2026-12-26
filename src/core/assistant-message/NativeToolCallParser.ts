@@ -635,6 +635,8 @@ export class NativeToolCallParser {
 					nativeArgs = {
 						skill: partialArgs.skill,
 						args: partialArgs.args,
+						section: partialArgs.section,
+						full: partialArgs.full,
 					}
 				}
 				break
@@ -662,6 +664,15 @@ export class NativeToolCallParser {
 				if (partialArgs.todos !== undefined) {
 					nativeArgs = {
 						todos: partialArgs.todos,
+					}
+				}
+				break
+
+			case "record_finding":
+				if (partialArgs.key !== undefined || partialArgs.text !== undefined) {
+					nativeArgs = {
+						key: partialArgs.key,
+						text: partialArgs.text,
 					}
 				}
 				break
@@ -1167,6 +1178,8 @@ export class NativeToolCallParser {
 						nativeArgs = {
 							skill: args.skill,
 							args: args.args,
+							section: args.section,
+							full: args.full,
 						} as NativeArgsFor<TName>
 					}
 					break
@@ -1194,6 +1207,15 @@ export class NativeToolCallParser {
 					if (args.todos !== undefined) {
 						nativeArgs = {
 							todos: args.todos,
+						} as NativeArgsFor<TName>
+					}
+					break
+
+				case "record_finding":
+					if (args.key !== undefined || args.text !== undefined) {
+						nativeArgs = {
+							key: args.key,
+							text: args.text,
 						} as NativeArgsFor<TName>
 					}
 					break
@@ -1707,7 +1729,7 @@ export class NativeToolCallParser {
 		// 4. If no executable tool calls found, scan for tool names mentioned in text
 		if (toolCalls.length === 0) {
 			for (const tool of toolNames) {
-				const mentionRegex = new RegExp(`(?:^|\\s|\`)${tool}(?:$|\\s|\`|\\()`)
+				const mentionRegex = new RegExp(`(?:^|[\\s\`"'\\{:])${tool}(?:$|[\\s\`"'\\(\\},:])`)
 				if (mentionRegex.test(text)) {
 					mentionedTools.push(tool)
 				}

@@ -459,8 +459,8 @@ export const OpenAICompatible = ({
 				<div>
 					<VSCodeTextField
 						value={
-							apiConfiguration?.openAiCustomModelInfo?.outputPrice?.toString() ||
-							openAiModelInfoSaneDefaults.outputPrice?.toString() ||
+							apiConfiguration?.openAiCustomModelInfo?.outputPrice?.toString() ??
+							openAiModelInfoSaneDefaults.outputPrice?.toString() ??
 							""
 						}
 						type="text"

@@ -5,13 +5,13 @@ import { BaseTool, type ToolCallbacks } from "../BaseTool"
 import type { Task } from "../../task/Task"
 
 describe("BaseTool file edit serialization", () => {
-	it("blocks a file mutation while a terminal command is still running", async () => {
+	it("allows a file mutation even while a terminal command is still running", async () => {
 		const execute = vi.fn().mockResolvedValue(undefined)
 		class WriteTool extends BaseTool<"write_to_file"> {
 			readonly name = "write_to_file" as const
 			execute = execute
 		}
-		vi.spyOn(TerminalRegistry, "getTerminals").mockReturnValue([])
+		vi.spyOn(TerminalRegistry, "getTerminals").mockReturnValue([{} as any])
 		const callbacks = {
 			handleError: vi.fn().mockResolvedValue(undefined),
 			pushToolResult: vi.fn(),
@@ -28,11 +28,8 @@ describe("BaseTool file edit serialization", () => {
 
 		await new WriteTool().handle(task, block, callbacks)
 
-		expect(execute).not.toHaveBeenCalled()
-		expect(callbacks.handleError).toHaveBeenCalledWith(
-			"waiting to edit with write_to_file",
-			expect.objectContaining({ message: expect.stringContaining("terminal command is still running") }),
-		)
+		expect(execute).toHaveBeenCalledWith(block.nativeArgs, task, callbacks)
+		expect(callbacks.handleError).not.toHaveBeenCalled()
 	})
 
 	it("allows a file mutation after the terminal command exits", async () => {

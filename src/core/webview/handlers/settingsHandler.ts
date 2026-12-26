@@ -95,6 +95,8 @@ export async function handleUpdateSettings(
 			if (mcpHub) {
 				await mcpHub.handleMcpEnabledChange(newValue as boolean)
 			}
+		} else if (key === "condenseProvider" || key === "condenseModelId") {
+			newValue = typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
 		} else if (key === "experiments") {
 			if (!value) {
 				continue

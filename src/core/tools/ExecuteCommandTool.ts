@@ -1003,8 +1003,12 @@ export async function executeCommandInTerminal(
 					}
 				}
 
-				// Continue using compressed output for UI display
-				result = Terminal.compressTerminalOutput(output ?? "") ?? output ?? ""
+				// `onCompleted` can fire with an empty string when the shell
+				// integration end marker arrives before the last chunk is flushed.
+				// Fall back to the output accumulated from `onLine` so a command
+				// that produced output never reports an empty result.
+				const completedOutput = output && output.length > 0 ? output : accumulatedOutput
+				result = Terminal.compressTerminalOutput(completedOutput) ?? completedOutput
 				latestCompressedOutput = result
 
 				// Mark completed before async say chain so status is never lost
@@ -1242,7 +1246,9 @@ export async function executeCommandInTerminal(
 		if (persistedResult?.truncated) {
 			return [
 				false,
-				formatPersistedOutput(persistedResult, exitDetails, currentWorkingDir) + diskHint + envelopeSuffix,
+				formatPersistedOutput(persistedResult, exitDetails, currentWorkingDir, interceptor?.getSummary()) +
+					diskHint +
+					envelopeSuffix,
 			]
 		}
 
@@ -1359,16 +1365,26 @@ function formatPersistedOutput(
 	result: PersistedCommandOutput,
 	exitDetails: ExitCodeDetails | undefined,
 	workingDir: string,
+	summary?: { errorCount: number; warningCount: number; highlights: string[] },
 ): string {
 	const exitStatus = formatExitStatus(exitDetails)
 	const sizeStr = formatBytes(result.totalBytes)
 	const artifactId = result.artifactPath ? path.basename(result.artifactPath) : ""
 
+	const summaryLines: string[] = []
+	if (summary) {
+		summaryLines.push(`Summary: ${summary.errorCount} error line(s), ${summary.warningCount} warning line(s).`)
+		if (summary.highlights.length > 0) {
+			summaryLines.push("Key diagnostic lines:", ...summary.highlights.map((line) => `  ${line}`))
+		}
+		summaryLines.push("")
+	}
+
 	return [
 		`Command executed in '${workingDir}'. ${exitStatus}`,
 		"",
 		`Output (${sizeStr}) persisted. Artifact ID: ${artifactId}`,
-		"",
+		...summaryLines,
 		"Preview:",
 		result.preview,
 		"",

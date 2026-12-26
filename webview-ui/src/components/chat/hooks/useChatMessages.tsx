@@ -109,6 +109,7 @@ export interface UseChatMessagesReturn {
 	optimisticQueue: QueuedMessage[]
 	effectiveQueue: QueuedMessage[]
 	removeOptimisticQueueItem: (id: string, text?: string) => void
+	appendOptimisticUserMessage: (text: string, images?: string[]) => void
 	showRetiredProviderWarning: boolean
 	setShowRetiredProviderWarning: React.Dispatch<React.SetStateAction<boolean>>
 	aggregatedCostsMap: Map<string, { totalCost: number; ownCost: number; childrenCost: number }>
@@ -325,6 +326,21 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 
 	// ── Optimistic User Messages (for instant render on auto-loaded / existing tabs) ──
 	const [optimisticUserMessages, setOptimisticUserMessages] = useState<MirrorMessage[]>([])
+
+	const appendOptimisticUserMessage = useCallback((text: string, images?: string[]) => {
+		const trimmed = (text ?? "").trim()
+		if (!trimmed && (!images || images.length === 0)) return
+		setOptimisticUserMessages((prev) => [
+			...prev,
+			{
+				ts: Date.now(),
+				type: "say",
+				say: "user_feedback",
+				text,
+				images: images && images.length > 0 ? images : undefined,
+			},
+		])
+	}, [])
 
 	useEffect(() => {
 		setOptimisticUserMessages([])
@@ -1067,10 +1083,17 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 				}
 
 				if (messagesRef.current.length > 0 && (text || images.length > 0)) {
+					const repliedToFollowUp =
+						mirrorAskRef.current === "followup"
+							? messagesRef.current.findLast(
+									(message: MirrorMessage) => message.type === "ask" && message.ask === "followup",
+								)
+							: undefined
+					const feedbackTs = Math.max(Date.now(), (repliedToFollowUp?.ts ?? 0) + 1)
 					setOptimisticUserMessages((prev) => [
 						...prev,
 						{
-							ts: Date.now(),
+							ts: feedbackTs,
 							type: "say",
 							say: "user_feedback",
 							text,
@@ -1474,6 +1497,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 								if (!sendingDisabled && !enableButtons && focusIntentRef.current) {
 									textAreaRef.current?.focus()
 								}
+								requestAnimationFrame(() => window.dispatchEvent(new Event("resize")))
 							}
 							break
 						case "focusInput": {
@@ -1494,7 +1518,11 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 								textAreaRef.current?.focus()
 								return true
 							}
-							if ((message.forceFocus || focusIntentRef.current) && !focusIfWindowFocused() && typeof requestAnimationFrame === "function") {
+							if (
+								(message.forceFocus || focusIntentRef.current) &&
+								!focusIfWindowFocused() &&
+								typeof requestAnimationFrame === "function"
+							) {
 								// The view may be revealed in the same tick as this message;
 								// one frame later it owns the focus and the retry succeeds.
 								requestAnimationFrame(() => focusIfWindowFocused())
@@ -2311,6 +2339,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 		optimisticQueue,
 		effectiveQueue,
 		removeOptimisticQueueItem,
+		appendOptimisticUserMessage,
 		showRetiredProviderWarning,
 		setShowRetiredProviderWarning,
 		aggregatedCostsMap,

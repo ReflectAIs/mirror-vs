@@ -111,15 +111,7 @@ export class TaskContextManagement {
 
 			const condenseApiHandler = await getCondenseApiHandler(this.task, state)
 
-			const {
-				messages,
-				summary,
-				cost,
-				newContextTokens = 0,
-				error,
-				errorDetails,
-				condenseId,
-			} = await summarizeConversation({
+			let condenseResult = await summarizeConversation({
 				messages: this.task.apiConversationHistory,
 				apiHandler: condenseApiHandler,
 				systemPrompt,
@@ -132,6 +124,25 @@ export class TaskContextManagement {
 				cwd: this.task.cwd,
 				mirrorIgnoreController: this.task.mirrorIgnoreController,
 			})
+
+			// If a dedicated compression model/provider failed, fall back to the primary task API handler
+			if (condenseResult.error && condenseApiHandler !== this.task.api) {
+				condenseResult = await summarizeConversation({
+					messages: this.task.apiConversationHistory,
+					apiHandler: this.task.api,
+					systemPrompt,
+					taskId: this.task.taskId,
+					isAutomaticTrigger: false,
+					customCondensingPrompt,
+					metadata,
+					environmentDetails,
+					filesReadByMirror,
+					cwd: this.task.cwd,
+					mirrorIgnoreController: this.task.mirrorIgnoreController,
+				})
+			}
+
+			const { messages, summary, cost, newContextTokens = 0, error, errorDetails, condenseId } = condenseResult
 			if (error) {
 				await this.task.say(
 					"condense_context_error",
@@ -207,7 +218,10 @@ export class TaskContextManagement {
 		const profileThresholds = (state as any)?.profileThresholds ?? {}
 		const currentProfileId = (state as any)?.currentProfileId || "default"
 		const modelInfo = this.task.api.getModel().info
-		const contextWindow = modelInfo.contextWindow || 128000
+		const configuredLimit = this.task.apiConfiguration?.modelContextLimit
+		const contextWindow =
+			(typeof configuredLimit === "number" && configuredLimit > 0 ? configuredLimit : modelInfo.contextWindow) ||
+			128000
 		const maxTokens = getModelMaxOutputTokens({
 			modelId: this.task.api.getModel().id,
 			model: modelInfo,

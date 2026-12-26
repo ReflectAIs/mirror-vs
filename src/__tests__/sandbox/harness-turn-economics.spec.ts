@@ -333,7 +333,9 @@ describe("B14 — plan gate", () => {
 			metric: "tool calls before a todo list exists",
 			baseline: baseline.turns,
 			improved: improvement.turns,
-			target: 4,
+			// The gate was deliberately raised from 3 to 8 so it stops nagging
+			// during normal exploration; the benchmark tracks that decision.
+			target: 8,
 			unit: " calls",
 			better: "lower",
 		})

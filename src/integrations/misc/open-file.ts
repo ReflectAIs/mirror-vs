@@ -140,11 +140,53 @@ export async function openFile(filePath: string, options: OpenFileOptions = {}) 
 			}
 		} catch {} // not essential, sometimes tab operations fail
 
+		const ext = path.extname(uriToProcess.fsPath).toLowerCase()
+		const binaryExtensions = new Set([
+			".png",
+			".jpg",
+			".jpeg",
+			".gif",
+			".webp",
+			".bmp",
+			".ico",
+			".tiff",
+			".tif",
+			".avif",
+			".heic",
+			".heif",
+			".pdf",
+			".mp3",
+			".wav",
+			".ogg",
+			".mp4",
+			".webm",
+			".mov",
+			".zip",
+			".tar",
+			".gz",
+			".wasm",
+			".ttf",
+			".otf",
+			".woff",
+			".woff2",
+		])
+
 		// Open markdown files in preview mode for a rendered view, UNLESS a line target was specified
 		if (uriToProcess.fsPath.endsWith(".md") && options.line === undefined) {
 			await vscode.commands.executeCommand("markdown.showPreview", uriToProcess)
+		} else if (binaryExtensions.has(ext)) {
+			await vscode.commands.executeCommand("vscode.open", uriToProcess)
 		} else {
-			const document = await vscode.workspace.openTextDocument(uriToProcess)
+			let document: vscode.TextDocument
+			try {
+				document = await vscode.workspace.openTextDocument(uriToProcess)
+			} catch (openErr) {
+				if (openErr instanceof Error && /binary/i.test(openErr.message)) {
+					await vscode.commands.executeCommand("vscode.open", uriToProcess)
+					return
+				}
+				throw openErr
+			}
 			let selection: vscode.Selection | undefined
 			let range: vscode.Range | undefined
 

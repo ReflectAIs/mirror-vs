@@ -94,4 +94,21 @@ describe("TemperatureControl", () => {
 		rerender(<TemperatureControl value={0.5} onChange={onChange} />)
 		expect(checkbox).toBeChecked()
 	})
+
+	it("does not glitch back to an older prop value while dragging the slider", async () => {
+		const onChange = vi.fn()
+		const { rerender } = render(<TemperatureControl value={0.2} onChange={onChange} />)
+
+		const slider = screen.getByRole("slider")
+		fireEvent.change(slider, { target: { value: "0.8" } })
+		expect(slider).toHaveValue("0.8")
+
+		// Simulate a stale parent prop rerender arriving before the 50ms debounce settles
+		rerender(<TemperatureControl value={0.3} onChange={onChange} />)
+		expect(slider).toHaveValue("0.8")
+
+		await waitFor(() => {
+			expect(onChange).toHaveBeenCalledWith(0.8)
+		})
+	})
 })

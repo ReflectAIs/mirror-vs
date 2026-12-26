@@ -636,7 +636,13 @@ export const ContextManagementSettings = ({
 											Compression Model
 										</label>
 										<Select
-											value={condenseModelId || "default"}
+											value={
+												!condenseModelId
+													? "default"
+													: availableCondenseModels.includes(condenseModelId)
+														? condenseModelId
+														: "custom"
+											}
 											onValueChange={(val) => {
 												if (val === "default") {
 													setCachedStateField("condenseModelId", undefined)

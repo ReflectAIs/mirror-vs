@@ -68,12 +68,35 @@ export function removeFinding(findings: Finding[], key: string): Finding[] {
 }
 
 /**
+ * Extract the exit code reported by `execute_command`, if present.
+ * Returns undefined when the result carries no exit-code line.
+ */
+export function extractExitCode(text: string): number | undefined {
+	const match = (text ?? "").match(/exit code:?\s*(-?\d+)/i)
+	if (!match) return undefined
+	const code = Number(match[1])
+	return Number.isFinite(code) ? code : undefined
+}
+
+/**
  * Heuristic: does a tool result look like a failure? Tool-agnostic — it keys off
  * output shape, so it behaves the same for any language, OS, or framework.
+ *
+ * When the result reports an exit code, that is the single source of truth: a
+ * command that exited 0 succeeded even if its output mentions "error" (a log
+ * line, a grep match, a compiler warning). Only when no exit code is available
+ * do we fall back to strong failure markers — bare "error"/"failed" words are
+ * too common in normal output to be a reliable signal.
  */
 export function looksLikeFailure(text: string): boolean {
-	return /exit code [1-9]|command not found|permission denied|EADDRINUSE|ENOENT|npm ERR|Traceback \(most recent call last\)|\berror\b|\bfailed\b|\bfatal:/i.test(
-		text ?? "",
+	const value = text ?? ""
+	const exitCode = extractExitCode(value)
+	if (exitCode !== undefined) return exitCode !== 0
+	// No exit code available: only strong, diagnostic-shaped markers count.
+	// A bare "error"/"failed" word appears in ordinary output (log lines, grep
+	// matches, filenames like yarn-error.log) and must not be treated as failure.
+	return /command not found|permission denied|EADDRINUSE|ENOENT|npm ERR|Traceback \(most recent call last\)|fatal:|exit code [1-9]|^\s*(?:error|fatal)\b|:\s*error\s+[A-Z]+\d+|\bError:/im.test(
+		value,
 	)
 }
 

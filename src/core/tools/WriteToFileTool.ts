@@ -13,6 +13,7 @@ import { getReadablePath } from "../../utils/path"
 import { isPathOutsideWorkspace } from "../../utils/pathUtils"
 import { unescapeHtmlEntities } from "../../utils/text-normalization"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
+import { streamingFileProvider } from "../../integrations/editor/StreamingFileProvider"
 import { convertNewFileToUnifiedDiff, computeDiffStats, sanitizeUnifiedDiff } from "../diff/stats"
 import type { ToolUse } from "../../shared/tools"
 
@@ -238,15 +239,17 @@ export class WriteToFileTool extends BaseTool<"write_to_file"> {
 		const partialMessage = JSON.stringify(sharedMessageProps)
 		await task.ask("tool", partialMessage, block.partial).catch(() => {})
 
-		if (newContent && !isPreventFocusDisruptionEnabled) {
-			if (!task.diffViewProvider.isEditing) {
-				await task.diffViewProvider.open(relPath!)
-			}
+		if (newContent) {
+			const cleanContent = everyLineHasLineNumbers(newContent) ? stripLineNumbers(newContent) : newContent
+			streamingFileProvider.update(absolutePath, cleanContent)
 
-			await task.diffViewProvider.update(
-				everyLineHasLineNumbers(newContent) ? stripLineNumbers(newContent) : newContent,
-				false,
-			)
+			if (!isPreventFocusDisruptionEnabled) {
+				if (!task.diffViewProvider.isEditing) {
+					await task.diffViewProvider.open(relPath!)
+				}
+
+				await task.diffViewProvider.update(cleanContent, false)
+			}
 		}
 	}
 }

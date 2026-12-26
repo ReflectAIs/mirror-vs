@@ -22,9 +22,9 @@ export const ReasoningBlock = ({ content, ts, isStreaming, isLast, isPartial, du
 
 	const [isCollapsed, setIsCollapsed] = useState(reasoningBlockCollapsed)
 
-	// A block is only actively thinking if it is explicitly partial, streaming is active,
-	// this message is the latest in the chat, and no backend duration has been fixed yet.
-	const isStreamActive = isStreaming && isLast && isPartial === true && duration === undefined
+	// A block is only actively thinking if streaming is active, it is explicitly partial,
+	// and no backend duration has been fixed yet.
+	const isStreamActive = isStreaming && isPartial === true && duration === undefined
 
 	const startTimeRef = useRef<number>(ts || Date.now())
 	const frozenDurationRef = useRef<number | null>(duration !== undefined ? duration : null)
@@ -116,7 +116,7 @@ export const ReasoningBlock = ({ content, ts, isStreaming, isLast, isPartial, du
 			{(content?.trim()?.length ?? 0) > 0 && !isCollapsed && (
 				<div
 					ref={contentRef}
-					className="mt-1 pl-3 border-l border-white/[0.08] py-1 text-[11.5px] leading-relaxed text-vscode-descriptionForeground/85 break-words max-h-64 overflow-y-auto">
+					className="mt-1 pl-3 border-l border-white/[0.08] py-1 text-[11.5px] leading-relaxed text-vscode-descriptionForeground/85 break-words max-h-64 overflow-y-auto [.work-group-scroll_&]:max-h-none [.work-group-scroll_&]:overflow-visible [&_p:last-child]:mb-0 [&_ul:last-child]:mb-0 [&_ol:last-child]:mb-0">
 					<MarkdownBlock markdown={content} />
 				</div>
 			)}

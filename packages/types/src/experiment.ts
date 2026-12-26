@@ -26,6 +26,7 @@ export const experimentIds = [
 	"parallelToolReads",
 	"lspCodeGraph",
 	"gitWorktreeSandbox",
+	"autoTemperatureOnRepetition",
 ] as const
 
 export const experimentIdsSchema = z.enum(experimentIds)
@@ -58,6 +59,7 @@ export const experimentsSchema = z
 		parallelToolReads: z.boolean().optional(),
 		lspCodeGraph: z.boolean().optional(),
 		gitWorktreeSandbox: z.boolean().optional(),
+		autoTemperatureOnRepetition: z.boolean().optional(),
 	})
 	.transform((data) => {
 		// Strip the legacy field so it does not appear in the output type

@@ -440,6 +440,36 @@ describe("presentAssistantMessage - Custom Tool Recording", () => {
 				expect.stringContaining("[Stream truncated] The attempt_completion tool call was cut off"),
 			)
 		})
+
+		it("instructs the model to split large files and use apply_diff when write_to_file is truncated", async () => {
+			const toolCallId = "tool_call_trunc_write_1"
+			mockTask.assistantMessageContent = [
+				{
+					type: "tool_use",
+					id: toolCallId,
+					name: "write_to_file",
+					params: { path: "src/largeScene.ts", content: "export const a = 1;" },
+					nativeArgs: { path: "src/largeScene.ts", content: "export const a = 1;" },
+					partial: false,
+					truncatedArgs: true,
+				},
+			]
+
+			await presentAssistantMessage(mockTask)
+
+			expect(mockTask.say).toHaveBeenCalledWith(
+				"error",
+				expect.stringContaining("Asking the model to break it into smaller pieces"),
+			)
+			const toolResult = mockTask.userMessageContent.find(
+				(item: any) => item.type === "tool_result" && item.tool_use_id === toolCallId,
+			)
+			expect(toolResult).toBeDefined()
+			expect(toolResult.is_error).toBe(true)
+			expect(toolResult.content).toContain("src/largeScene.ts")
+			expect(toolResult.content).toContain("Do NOT re-emit the entire file")
+			expect(toolResult.content).toContain("apply_diff")
+		})
 	})
 })
 

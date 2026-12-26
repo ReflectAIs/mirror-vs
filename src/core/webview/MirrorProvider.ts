@@ -1465,6 +1465,23 @@ export class MirrorProvider
 			this.webviewDisposables.push(visibilityDisposable)
 		}
 
+		// Re-sync & wake the webview when the IDE window regains focus after screen saver / sleep
+		if (typeof vscode.window.onDidChangeWindowState === "function") {
+			let lastUnfocusedAt = 0
+			const windowStateDisposable = vscode.window.onDidChangeWindowState((windowState) => {
+				if (!windowState.focused) {
+					lastUnfocusedAt = Date.now()
+					return
+				}
+				if (this.view?.visible && lastUnfocusedAt > 0 && Date.now() - lastUnfocusedAt >= 5000) {
+					lastUnfocusedAt = 0
+					this.postMessageToWebview({ type: "action", action: "didBecomeVisible" })
+					this.postStateToWebviewWithoutTaskHistory().catch(() => {})
+				}
+			})
+			this.webviewDisposables.push(windowStateDisposable)
+		}
+
 		// Listen for when the view is disposed
 		// This happens when the user closes the view or when the view is closed programmatically
 		webviewView.onDidDispose(
@@ -1514,6 +1531,7 @@ export class MirrorProvider
 			startTask?: boolean
 			skipStackCleanup?: boolean
 			skipGlobalStateChanges?: boolean
+			forceSessionProfileRestore?: boolean
 			queuedMessages?: QueuedMessage[]
 		},
 	) {
@@ -1560,12 +1578,25 @@ export class MirrorProvider
 
 			await this.updateGlobalState("mode", historyItem.mode)
 
-			// Load the saved API config for the restored mode if it exists.
-			// Skip mode-based profile activation if historyItem.apiConfigName exists,
-			// since the task's specific provider profile will override it anyway.
-			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
+			// Session-wise profile persistence:
+			// Only restore a profile on load when entering a session (initial startup or switching sessions),
+			// NOT when opening/switching chats within the same active session.
+			const targetSessionId = historyItem.sessionId || this.getCurrentSessionId()
+			const sessionProfileName = targetSessionId
+				? await this.sessionManager?.getSessionProfile?.(targetSessionId)
+				: undefined
+			const hasInMemorySessionTasks = this.mirrorStack.length > 0 || this.backgroundTasks.size > 0
+			const shouldRestoreProfileForSession = !hasInMemorySessionTasks || options?.forceSessionProfileRestore
 
-			if (!historyItem.apiConfigName && !lockApiConfigAcrossModes && !skipProfileRestoreFromHistory) {
+			const lockApiConfigAcrossModes = this.context.workspaceState.get("lockApiConfigAcrossModes", false)
+			const effectiveProfileName = sessionProfileName || historyItem.apiConfigName
+
+			if (
+				shouldRestoreProfileForSession &&
+				!effectiveProfileName &&
+				!lockApiConfigAcrossModes &&
+				!skipProfileRestoreFromHistory
+			) {
 				const savedConfigId = await this.providerSettingsManager.getModeConfigId(historyItem.mode)
 				const listApiConfig = await this.providerSettingsManager.listConfig()
 
@@ -1604,16 +1635,26 @@ export class MirrorProvider
 			}
 		}
 
-		// If the history item has a saved API config name (provider profile), restore it.
-		// This overrides any mode-based config restoration above, because the task's
-		// specific provider profile takes precedence over mode defaults.
-		// Skip when restoring background tabs during session reload (skipGlobalStateChanges),
-		// since only the focused task should drive global config.
-		if (historyItem.apiConfigName && !skipProfileRestoreFromHistory && !options?.skipGlobalStateChanges) {
+		// Restore the session-level profile (falling back to historyItem.apiConfigName for legacy tasks)
+		// only when entering a session, never when switching chats within the same active session.
+		const targetSessionIdForProfile = historyItem.sessionId || this.getCurrentSessionId()
+		const sessionProfileForRestore = targetSessionIdForProfile
+			? await this.sessionManager?.getSessionProfile?.(targetSessionIdForProfile)
+			: undefined
+		const profileNameToRestore = sessionProfileForRestore || historyItem.apiConfigName
+		const hasInMemoryTasksForRestore = this.mirrorStack.length > 0 || this.backgroundTasks.size > 0
+		const shouldRestoreSessionProfile = !hasInMemoryTasksForRestore || options?.forceSessionProfileRestore
+
+		if (
+			shouldRestoreSessionProfile &&
+			profileNameToRestore &&
+			!skipProfileRestoreFromHistory &&
+			!options?.skipGlobalStateChanges
+		) {
 			const listApiConfig = await this.providerSettingsManager.listConfig()
 			// Keep global state/UI in sync with latest profiles for parity with mode restoration above.
 			await this.updateGlobalState("listApiConfigMeta", listApiConfig)
-			const profile = listApiConfig.find(({ name }) => name === historyItem.apiConfigName)
+			const profile = listApiConfig.find(({ name }) => name === profileNameToRestore)
 
 			if (profile?.name) {
 				try {
@@ -1624,7 +1665,7 @@ export class MirrorProvider
 				} catch (error) {
 					// Log the error but continue with task restoration.
 					this.log(
-						`Failed to restore API configuration '${historyItem.apiConfigName}' for task: ${
+						`Failed to restore API configuration '${profileNameToRestore}' for task: ${
 							error instanceof Error ? error.message : String(error)
 						}. Continuing with current configuration.`,
 					)
@@ -1632,12 +1673,12 @@ export class MirrorProvider
 			} else {
 				// Profile no longer exists, log warning but continue
 				this.log(
-					`Provider profile '${historyItem.apiConfigName}' from history no longer exists. Using current configuration.`,
+					`Provider profile '${profileNameToRestore}' from history no longer exists. Using current configuration.`,
 				)
 			}
-		} else if (historyItem.apiConfigName && skipProfileRestoreFromHistory) {
+		} else if (profileNameToRestore && skipProfileRestoreFromHistory) {
 			this.log(
-				`Skipping restore of provider profile '${historyItem.apiConfigName}' for task ${historyItem.id} in CLI runtime.`,
+				`Skipping restore of provider profile '${profileNameToRestore}' for task ${historyItem.id} in CLI runtime.`,
 			)
 		}
 
@@ -2049,8 +2090,9 @@ export class MirrorProvider
 
 		// Sessions should not stack: If opening a task from a different session,
 		// clean up previous session's in-memory tasks so they do not linger.
-		if (targetSessionId && prevSessionId && targetSessionId !== prevSessionId) {
-			await this.clearOtherSessionTasks(targetSessionId)
+		const didSwitchSession = Boolean(targetSessionId && prevSessionId && targetSessionId !== prevSessionId)
+		if (didSwitchSession) {
+			await this.clearOtherSessionTasks(targetSessionId!)
 		}
 
 		// Check if this task is already running in the background or mirror stack
@@ -2064,7 +2106,9 @@ export class MirrorProvider
 			await this.parkCurrentTask()
 
 			// Create a fresh task from history for the requested chat
-			await this.createTaskWithHistoryItem(historyItem)
+			await this.createTaskWithHistoryItem(historyItem, {
+				forceSessionProfileRestore: didSwitchSession,
+			})
 		}
 
 		await this.postMessageToWebview({ type: "action", action: "chatButtonClicked" })

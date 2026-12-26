@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest"
-import { compactStaleToolResults, manageContext } from "../index"
+import { compactStaleToolResults, manageContext, truncateWithTokenReduction } from "../index"
 import type { ApiMessage } from "../../task-persistence/apiMessages"
 import type { ApiHandler } from "../../../api"
 
@@ -89,7 +89,7 @@ describe("compactStaleToolResults (token-saving micro-compaction)", () => {
 	})
 
 	it("runs automatically in manageContext when conversation approaches context limit without needing full condensation", async () => {
-		const largeOutput = "x".repeat(4000)
+		const largeOutput = "x".repeat(5000)
 		const messages: ApiMessage[] = []
 		for (let i = 0; i < 8; i++) {
 			messages.push(makeToolResultMsg(`t_${i}`, largeOutput))
@@ -161,5 +161,60 @@ describe("compactStaleToolResults (token-saving micro-compaction)", () => {
 		expect(r2.cutoffIndex).toBe(4)
 		// Byte-for-byte identical compacted prefix for prompt cache hit
 		expect(JSON.stringify(r2.messages.slice(0, 4))).toBe(JSON.stringify(r1.messages.slice(0, 4)))
+	})
+
+	it("preserves files under default 4500 chars and never compacts SKILL.md or skill outputs", () => {
+		const smallFile = "x".repeat(3000)
+		const largeSkill = "s".repeat(8000)
+		const messages: ApiMessage[] = [
+			{
+				role: "assistant",
+				content: [{ type: "tool_use", id: "read_small", name: "read_file", input: { path: "src/App.tsx" } }],
+			},
+			makeToolResultMsg("read_small", smallFile),
+			{
+				role: "assistant",
+				content: [
+					{ type: "tool_use", id: "read_skill", name: "read_file", input: { path: "skills/ui/SKILL.md" } },
+				],
+			},
+			makeToolResultMsg("read_skill", largeSkill),
+			makeAssistantMsg("done"),
+			{ role: "user", content: "next" },
+			makeAssistantMsg("working"),
+			{ role: "user", content: "continue" },
+		]
+
+		const result = compactStaleToolResults(messages, { keepRecentMessages: 4, quantizeBlockSize: 4 })
+		expect(result.compactedCount).toBe(0)
+		expect((result.messages[1].content as any[])[0].content).toBe(smallFile)
+		expect((result.messages[3].content as any[])[0].content).toBe(largeSkill)
+	})
+
+	it("retries truncation more aggressively and never accepts a result that increases tokens", async () => {
+		const messages: ApiMessage[] = [
+			makeToolResultMsg("t_0", "a".repeat(200)),
+			makeAssistantMsg("ok 0"),
+			makeToolResultMsg("t_1", "b".repeat(200)),
+			makeAssistantMsg("ok 1"),
+			makeToolResultMsg("t_2", "c".repeat(200)),
+			makeAssistantMsg("ok 2"),
+			makeToolResultMsg("t_3", "d".repeat(2000)),
+			makeAssistantMsg("ok 3"),
+		]
+
+		// First call (50% truncation) returns 5000 tokens (> prevContextTokens 3000),
+		// second call (75% truncation) returns 2000 tokens (< prevContextTokens 3000).
+		const countTokens = vi.fn().mockResolvedValueOnce(5000).mockResolvedValueOnce(2000)
+		const mockHandler = { countTokens } as unknown as ApiHandler
+
+		const res = await truncateWithTokenReduction(messages, 3000, "sys", mockHandler, "task-1")
+		expect(res.accepted).toBe(true)
+		expect(res.newContextTokensAfterTruncation).toBe(2000)
+
+		// If even 90% + compaction still exceeds prevContextTokens, reject it
+		const alwaysLargerHandler = { countTokens: vi.fn().mockResolvedValue(9999) } as unknown as ApiHandler
+		const rejected = await truncateWithTokenReduction(messages, 3000, "sys", alwaysLargerHandler, "task-1")
+		expect(rejected.accepted).toBe(false)
 	})
 })

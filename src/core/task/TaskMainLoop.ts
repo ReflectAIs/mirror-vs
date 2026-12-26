@@ -36,6 +36,7 @@ import { isTransientProviderError } from "./transient-error"
 import { WorktreeSandboxManager } from "../../integrations/git/WorktreeSandboxManager"
 import { completeTaskFromPlainText, isSubstantiveFinalAnswer } from "./plainTextCompletion"
 import { getModelHealthMap } from "../../api/providers/free-router"
+import { EXPERIMENT_IDS, experiments as experimentHelpers } from "../../shared/experiments"
 
 // ────────────────────────────────────────────────────────────
 //  Struggle Ledger — Auto-Recovery Engine
@@ -251,6 +252,38 @@ export const RECOVERY_STRATEGIES: Record<string, RecoveryStrategy> = {
  * - Inline usage capture from stream chunks
  * - Retry / backoff logic for streaming failures and empty responses
  */
+/**
+ * Auto-adjusts the task's in-memory sampling temperature upward when repeated
+ * text, reasoning, or tool-call loops are detected, unless disabled in
+ * Experimental settings. Never mutates saved user profiles.
+ */
+export function maybeAutoAdjustTemperatureOnRepetition(
+	task: Pick<Task, "repetitionAdjustCount" | "apiConfiguration" | "updateApiConfiguration" | "experiments">,
+	experimentsConfig?: Record<string, boolean>,
+): number | undefined {
+	const effectiveExperiments = experimentsConfig ?? (task.experiments as Record<string, boolean> | undefined) ?? {}
+	if (!experimentHelpers.isEnabled(effectiveExperiments as any, EXPERIMENT_IDS.AUTO_TEMPERATURE_ON_REPETITION)) {
+		return undefined
+	}
+
+	task.repetitionAdjustCount = (task.repetitionAdjustCount ?? 0) + 1
+	if (task.repetitionAdjustCount < 2) {
+		return undefined
+	}
+
+	const baseTemp =
+		typeof task.apiConfiguration?.modelTemperature === "number" ? task.apiConfiguration.modelTemperature : 0.2
+	const nextTemp = Math.min(1.0, Math.round((baseTemp + 0.2) * 100) / 100)
+	if (nextTemp > (task.apiConfiguration?.modelTemperature ?? -1)) {
+		task.updateApiConfiguration({
+			...task.apiConfiguration,
+			modelTemperature: nextTemp,
+		})
+		return nextTemp
+	}
+	return undefined
+}
+
 export class TaskMainLoop {
 	constructor(private readonly task: Task) {}
 
@@ -1026,6 +1059,7 @@ export class TaskMainLoop {
 									"[TaskMainLoop] Repetition loop detected in stream, interrupting:",
 									repetitionCheck.repeatedContent,
 								)
+								maybeAutoAdjustTemperatureOnRepetition(this.task, this.task.experiments)
 								assistantMessage +=
 									"\n\n[Response interrupted due to repetitive loop detected. Please continue with the next step or use attempt_completion.]"
 								const lastBlock =
@@ -1045,6 +1079,8 @@ export class TaskMainLoop {
 									"[TaskMainLoop] Thinking loop detected in reasoning stream, interrupting:",
 									repetitionCheck.repeatedContent,
 								)
+								this.task.consecutiveMistakeCount++
+								maybeAutoAdjustTemperatureOnRepetition(this.task, this.task.experiments)
 								reasoningMessage +=
 									"\n\n[Thinking interrupted: repetitive reasoning loop detected. Proceeding directly to action.]"
 								await finalizeReasoning()
@@ -1057,6 +1093,10 @@ export class TaskMainLoop {
 									})
 									presentAssistantMessage(this.task)
 								}
+								this.task.userMessageContent.push({
+									type: "text",
+									text: "<recovery_guidance>\nYour previous reasoning entered a repetitive loop and was interrupted. Do not deliberate again; issue your next tool call or final response directly.\n</recovery_guidance>",
+								})
 								break
 							}
 
@@ -1476,6 +1516,7 @@ export class TaskMainLoop {
 							"[Generation stopped: Repetitive token loop detected from provider stream.]",
 						)
 					) {
+						maybeAutoAdjustTemperatureOnRepetition(this.task, this.task.experiments)
 						this.task.userMessageContent.push({
 							type: "text",
 							text: "<recovery_guidance>\nYour previous response was truncated mid-stream due to a repetitive token pattern. Do NOT repeat the identical full-file `write_to_file` or large tool call. Switch strategy immediately: use `apply_diff` for targeted edits, split large writes into smaller chunks, or inspect/verify the existing file first.\n</recovery_guidance>",

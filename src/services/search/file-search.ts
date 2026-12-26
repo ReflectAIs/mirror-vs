@@ -163,6 +163,7 @@ export async function searchWorkspaceFiles(
 			selector: (item) => item.searchStr,
 			tiebreakers: [byLengthAsc],
 			limit: limit,
+			casing: "case-insensitive",
 		})
 
 		// Get all matching results from fzf

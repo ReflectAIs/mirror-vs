@@ -32,6 +32,7 @@ describe("experiments", () => {
 				parallelToolReads: false,
 				lspCodeGraph: false,
 				gitWorktreeSandbox: false,
+				autoTemperatureOnRepetition: false,
 			}
 			// Simulate absence by deleting the keys (runtime allows it even though the type doesn't)
 			const partial = experiments as Partial<Record<ExperimentId, boolean>>
@@ -80,6 +81,7 @@ describe("experiments", () => {
 				parallelToolReads: false,
 				lspCodeGraph: false,
 				gitWorktreeSandbox: false,
+				autoTemperatureOnRepetition: false,
 			}
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION)).toBe(false)
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.LSP_CODE_GRAPH)).toBe(false)
@@ -103,6 +105,7 @@ describe("experiments", () => {
 				parallelToolReads: false,
 				lspCodeGraph: true,
 				gitWorktreeSandbox: true,
+				autoTemperatureOnRepetition: true,
 			}
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION)).toBe(true)
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.LSP_CODE_GRAPH)).toBe(true)
@@ -126,6 +129,7 @@ describe("experiments", () => {
 				parallelToolReads: false,
 				lspCodeGraph: false,
 				gitWorktreeSandbox: false,
+				autoTemperatureOnRepetition: false,
 			}
 			expect(Experiments.isEnabled(experiments, EXPERIMENT_IDS.PREVENT_FOCUS_DISRUPTION)).toBe(false)
 		})

@@ -7,6 +7,7 @@ interface ToolDisclosureProps {
 	children: React.ReactNode
 	defaultExpanded?: boolean
 	isExpanded?: boolean
+	canExpand?: boolean
 	isActive?: boolean
 	onToggle?: () => void
 	onRowClick?: () => void
@@ -21,6 +22,7 @@ export const ToolDisclosure = memo(
 		children,
 		defaultExpanded = false,
 		isExpanded: controlledExpanded,
+		canExpand = true,
 		isActive = false,
 		onToggle,
 		onRowClick,
@@ -43,7 +45,7 @@ export const ToolDisclosure = memo(
 		const handleRowClick = (e: React.MouseEvent) => {
 			if (onRowClick) {
 				onRowClick()
-			} else {
+			} else if (canExpand) {
 				handleToggle(e)
 			}
 		}
@@ -63,21 +65,23 @@ export const ToolDisclosure = memo(
 						title={typeof title === "string" ? title : undefined}>
 						{title}
 					</span>
-					<button
-						type="button"
-						onClick={handleToggle}
-						className="p-0.5 rounded text-vscode-descriptionForeground/60 group-hover:text-vscode-foreground transition-colors shrink-0 flex items-center justify-center cursor-pointer"
-						title={isExpanded ? "Collapse" : "Expand preview"}>
-						<ChevronRight
-							className={cn(
-								"size-3 transition-transform duration-150 shrink-0",
-								isExpanded && "rotate-90",
-							)}
-						/>
-					</button>
+					{canExpand && (
+						<button
+							type="button"
+							onClick={handleToggle}
+							className="p-0.5 rounded text-vscode-descriptionForeground/60 group-hover:text-vscode-foreground transition-colors shrink-0 flex items-center justify-center cursor-pointer"
+							title={isExpanded ? "Collapse" : "Expand preview"}>
+							<ChevronRight
+								className={cn(
+									"size-3 transition-transform duration-150 shrink-0",
+									isExpanded && "rotate-90",
+								)}
+							/>
+						</button>
+					)}
 					{status && <div className="ml-1 text-[11px] shrink-0 font-normal">{status}</div>}
 				</div>
-				{isExpanded && (
+				{canExpand && isExpanded && (
 					<div
 						className={cn(
 							"pl-3 mt-1 border-l border-white/[0.08] pt-0.5 pb-1 flex flex-col gap-0.5 min-w-0 max-w-full overflow-hidden",

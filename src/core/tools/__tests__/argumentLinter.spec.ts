@@ -86,6 +86,20 @@ describe("argumentLinter", () => {
 			expect(lintCommand("cat f | grep x").ok).toBe(true)
 		})
 
+		it("allows reading a redirected file piped to head", () => {
+			expect(lintCommand("cat /tmp/build-out.txt | head -40").ok).toBe(true)
+		})
+
+		it("allows grep piped to head, including after a cd prefix", () => {
+			expect(lintCommand("grep -n foo src/a.ts | head -3").ok).toBe(true)
+			expect(lintCommand("cd src && grep -n foo a.ts | head -3").ok).toBe(true)
+		})
+
+		it("still blocks a build/test command piped to head", () => {
+			expect(lintCommand("npm run build | head -20").ok).toBe(false)
+			expect(lintCommand("cd src && pnpm test | tail -30").ok).toBe(false)
+		})
+
 		it("respects disabled rules", () => {
 			const r = lintCommand("tool --filename-callback ./clean.py", { disabled: ["inline-expression-given-path"] })
 			expect(r.ok).toBe(true)

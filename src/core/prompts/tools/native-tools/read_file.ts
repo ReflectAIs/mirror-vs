@@ -62,7 +62,7 @@ export function createReadFileTool(options: ReadFileToolOptions = {}): OpenAI.Ch
 
 	// Build description based on capabilities
 	const descriptionIntro =
-		"Read a file and return its contents with line numbers for diffing or discussion. IMPORTANT: This tool reads exactly one file per call. If you need multiple files, issue multiple parallel read_file calls."
+		"Read a file and return its contents with line numbers for diffing or discussion. Use the workspace context and prior tool results to decide what evidence is still missing; reuse content already available in context and avoid overlapping reads unless the file may have changed or the missing section matters. For implementation work, move from inspection to editing as soon as the relevant change is clear. Ask the user only when an unresolved product decision would materially change the result. This tool reads exactly one file per call. If you need multiple files, issue multiple parallel read_file calls."
 
 	const modeDescription =
 		` Supports three modes: 'slice' (default) reads lines sequentially with offset/limit; 'indentation' extracts complete semantic code blocks around an anchor line based on indentation hierarchy; 'skeleton' extracts an outline of classes, functions, types, and methods with exact line ranges at 90% fewer tokens.` +

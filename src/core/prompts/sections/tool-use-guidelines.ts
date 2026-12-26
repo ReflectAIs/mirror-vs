@@ -12,24 +12,28 @@ export function getToolUseGuidelinesSection(options: ToolUseGuidelinesOptions = 
 	const hasBrowserTool = options.hasBrowserTool ?? true
 
 	const browserBullet = hasBrowserTool
-		? `\n- Browser verification: after UI/frontend changes, use \`browser_snapshot\` and \`browser_actions\` for representative real user flows, including empty, success, and error states; reserve \`browser_screenshot\` for visual layout checks.`
+		? `\n- Browser verification: after UI changes use \`browser_snapshot\` and \`browser_actions\` for representative real user flows (empty, success, error); reserve \`browser_screenshot\` for visual layout checks.`
 		: ""
 
 	return `## Tool Selection Guidelines
-- Read code: \`read_file\` | Search code: \`search_files\` or \`codebase_search\`
-- Truncated files: when \`read_file\` indicates output is truncated, call \`read_file\` with \`offset\` set to the next line number to read remaining parts.
-- Truncated terminal output: copy the exact numeric Artifact ID shown in command output into \`read_command_output\`; never invent an ID from the command or test name.
-- Edit code: \`apply_diff\` | Create file: \`write_to_file\` | Shell command: \`execute_command\`
-- Non-interactive execution: pass the CLI's own non-interactive flags, and disable any interactive progress spinner (e.g. '--progress=plain' for 'docker compose'), so nothing blocks waiting for a TTY.
-- Destructive commands always require explicit user confirmation, even in autonomous mode. Never assume a command is safe because it looks equivalent to an approved one.
-- Long commands: never pipe a long-running command into \`tail\`/\`head\` (it buffers everything and hides the exit code). Redirect to a file and read it with \`read_command_output\`.
-- Web info: \`web_search\`, \`docs_search\`, \`package_search\`, \`github_search\`, or \`read_url\` | List files: \`list_files\`
+- Read code: \`read_file\` | Search code: \`search_files\`/\`codebase_search\` | Edit code: \`apply_diff\` | Create: \`write_to_file\` | Shell: \`execute_command\`
+- Search: prefer concrete identifiers over broad tokens.
+- Local first: check repo conventions before external docs.
+- Batch independent reads/searches/edits; combine shell steps when safe.
+- Piggyback \`update_todo_list\` onto the next substantive call.
+- Truncated files: call \`read_file\` with \`offset\` for next lines.
+- Truncated terminal output: copy the Artifact ID into \`read_command_output\`.
+- Non-interactive execution: pass non-interactive flags; disable progress spinners (e.g. \`--progress=plain\`).
+- Destructive commands always require explicit user confirmation, even autonomously.
+- Long commands: never pipe a long-running command into \`tail\`/\`head\`; run it directly so output is captured automatically and use \`read_command_output\` with its Artifact ID.
+- Verification budget: verify once with the cheapest check; if a workaround fails twice for environment reasons, stop iterating and report verified vs. unverified.
+- Clean up temp verification artifacts (scratch scripts, test deps, preview servers).
+- Web info: \`web_search\`, \`docs_search\`, \`package_search\`, \`github_search\`, \`read_url\` | List files: \`list_files\`
 - Refresh context: \`get_workspace_file_tree\`, \`get_workspace_pulse\`, \`get_git_status\`${browserBullet}
-- Session shared context: use \`read_session_context\` to pull sibling-tab awareness, shared knowledge notes, and user-curated session notes on demand
 
 ## Batching Rules
-- Independent read-only calls (\`read_file\`, \`search_files\`, \`list_files\`, context retrieval tools) should be batched in parallel in a single turn whenever inspecting multiple files or searching across locations.
-- Parallel writes are safe only when the target paths are distinct and no running command can modify them. Treat verification, build, format, migration, and generation commands as potential writers unless proven read-only; wait for background command callbacks before editing any file they could touch. Never batch or overlap two operations that could write the same file.
-- Build verification scripts in a unique temporary path or a dedicated test file; never place verification-script content in a production/source path. Before restoring any file with Git, inspect its diff and preserve pre-existing user changes; never use checkout/reset/restore to discard a file blindly.
+- Independent read-only calls (\`read_file\`, \`search_files\`, \`list_files\`, context tools) should be batched in parallel in one turn.
+- Parallel writes: batch independent edits to distinct files in one turn; combine multiple edits to the same file into one call. Never run writes on paths a running command can touch; wait for background callbacks first.
+- Put verification scripts in a temp path or test file, never production. Before restoring a file with Git, inspect its diff and preserve pre-existing changes; never blindly checkout/reset/restore.
 - Flow-terminating tools (\`attempt_completion\`, \`switch_mode\`, \`new_task\`) must NEVER be batched.`
 }

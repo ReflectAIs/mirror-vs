@@ -115,7 +115,9 @@ describe("Optimization Benchmarks: Before vs After", () => {
 			console.log(`  Warm In-Memory Cache Hit: ${warmMs.toFixed(2)} ms (${warm.length} files)`)
 			console.log(`  Speedup: ${(coldMs / Math.max(0.01, warmMs)).toFixed(1)}x faster`)
 
-			expect(warm.length).toBe(cold.length)
+			// The warm scan asks for a smaller limit (30 vs 50), so it returns
+			// min(cold.length, 30) files — not necessarily the same count.
+			expect(warm.length).toBe(Math.min(cold.length, 30))
 			expect(warm.length).toBeGreaterThan(0)
 		} finally {
 			cleanupSandbox(project)

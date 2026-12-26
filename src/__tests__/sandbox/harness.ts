@@ -324,8 +324,10 @@ export class SandboxHarness {
 				// If no tool calls and text only, push an intelligent nudge
 				if (turnResult.toolCalls.length === 0 && turnResult.assistantText) {
 					const mentionCheck = NativeToolCallParser.recoverToolCallsFromText(turnResult.assistantText)
-					const nudgeContent =
-						mentionCheck.mentionedTools.length > 0
+					const isPseudoCall = /!function_call:|<tool_call>|"call"\s*:/i.test(turnResult.assistantText)
+					const nudgeContent = isPseudoCall
+						? `ERROR: Your previous message wrote a pseudo tool call as plain text (${mentionCheck.mentionedTools.join(", ") || "tool"}), so NO tool executed and NO file was modified. You MUST invoke tools via native tool calling — never print !function_call: or JSON tool calls as text. Retry using a real tool call now.`
+						: mentionCheck.mentionedTools.length > 0
 							? `You mentioned using tool(s) "${mentionCheck.mentionedTools.join(", ")}" in your message but did not invoke any tools. In this environment, you must invoke tools directly using the tool call format. Please proceed with the task using the available tools, or call attempt_completion if you're done.`
 							: "You haven't used any tools yet. Please proceed with the task using the available tools, or call attempt_completion if you're done."
 					messages.push({ role: "assistant", content: turnResult.assistantText })
@@ -384,7 +386,7 @@ export class SandboxHarness {
 			tools: toolsToSend,
 			temperature: this.config.temperature ?? 0,
 			max_tokens: 8192,
-			...(sessionId && { session_id: sessionId }),
+			...(sessionId && { session_id: sessionId, prompt_cache_key: sessionId }),
 		}
 
 		if (hooks?.enableThinking) {
@@ -393,9 +395,18 @@ export class SandboxHarness {
 					effort: "high",
 				},
 			}
+		} else if (this.config.model.toLowerCase().includes("v4.1-flash")) {
+			// Avoid uncapped T1 reasoning blowouts / max_tokens exhaustion on routine edits
+			requestParams.extra_body = {
+				reasoning: {
+					effort: "low",
+				},
+			}
 		}
 
-		const response = await this.client.chat.completions.create(requestParams)
+		// Retry transient 429/5xx (Broadnet limits concurrent sessions per key, so
+		// "all sessions busy" is a normal, retryable condition during batch runs).
+		const response = await this.createWithRetry(requestParams)
 
 		const responseTimestamp = Date.now()
 		const latencyMs = performance.now() - requestStart
@@ -502,8 +513,9 @@ export class SandboxHarness {
 		}
 
 		const u = usage as any
-		const cachedTokens = u?.prompt_tokens_details?.cached_tokens ?? 0
-		const cacheWriteTokens = u?.prompt_tokens_details?.cache_write_tokens ?? 0
+		const cachedTokens =
+			u?.prompt_tokens_details?.cached_tokens ?? u?.cache_read_input_tokens ?? u?.prompt_cache_hit_tokens ?? 0
+		const cacheWriteTokens = u?.prompt_tokens_details?.cache_write_tokens ?? u?.cache_creation_input_tokens ?? 0
 		const upstreamCost = u?.cost ?? u?.cost_details?.upstream_inference_cost
 
 		return {
@@ -523,5 +535,32 @@ export class SandboxHarness {
 			toolCalls,
 			isCompletion,
 		}
+	}
+
+	/**
+	 * Create a chat completion, retrying transient 429/5xx errors with bounded
+	 * exponential backoff. Broadnet rejects concurrent sessions per key, so
+	 * "all sessions busy" is normal during batch runs and resolves on retry.
+	 */
+	private async createWithRetry(requestParams: any): Promise<OpenAI.Chat.ChatCompletion> {
+		const maxAttempts = 6
+		let lastError: any
+		for (let attempt = 0; attempt < maxAttempts; attempt++) {
+			try {
+				return await this.client.chat.completions.create(requestParams)
+			} catch (e: any) {
+				lastError = e
+				const status = e?.status ?? e?.response?.status
+				const retryable = status === 429 || (status >= 500 && status < 600)
+				if (!retryable || attempt === maxAttempts - 1) throw e
+				const retryAfterHeader = e?.headers?.["retry-after"]
+				const retryAfterMs = retryAfterHeader ? Number(retryAfterHeader) * 1000 : NaN
+				const delayMs = Number.isFinite(retryAfterMs)
+					? Math.min(retryAfterMs, 30_000)
+					: Math.min(2000 * 2 ** attempt, 30_000)
+				await new Promise((resolve) => setTimeout(resolve, delayMs))
+			}
+		}
+		throw lastError
 	}
 }

@@ -67,7 +67,8 @@ interface SearchLineResult {
 	column?: number
 }
 // Constants
-const MAX_RESULTS = 300
+// Cap matches returned to the model so a broad regex cannot flood the context.
+const MAX_RESULTS = 50
 const MAX_LINE_LENGTH = 500
 
 /**
@@ -200,7 +201,8 @@ async function execRipgrep(bin: string, args: string[]): Promise<string> {
 		let output = ""
 		let lineCount = 0
 		let exitCode: number | null = null
-		const maxLines = MAX_RESULTS * 5
+		// Read enough raw lines to count the true total before capping the output.
+		const maxLines = 5000
 
 		rl.on("line", (line) => {
 			if (lineCount < maxLines) {
@@ -333,40 +335,48 @@ export async function regexSearchFiles(
 function formatResults(fileResults: SearchFileResult[], cwd: string): string {
 	const groupedResults: { [key: string]: SearchResult[] } = {}
 
-	let totalResults = fileResults.reduce((sum, file) => sum + file.searchResults.length, 0)
+	// Count actual match lines (not context lines) so the cap reflects what the
+	// model would otherwise have to read.
+	const totalMatches = fileResults.reduce(
+		(sum, file) => sum + file.searchResults.reduce((s, r) => s + r.lines.filter((line) => line.isMatch).length, 0),
+		0,
+	)
+
 	let output = ""
-	if (totalResults >= MAX_RESULTS) {
-		output += `Showing first ${MAX_RESULTS} of ${MAX_RESULTS}+ results. Use a more specific search if necessary.\n\n`
+	if (totalMatches > MAX_RESULTS) {
+		output += `Showing ${MAX_RESULTS} of ${totalMatches.toLocaleString()} matches — narrow your query for higher-signal results.\n\n`
 	} else {
-		output += `Found ${totalResults === 1 ? "1 result" : `${totalResults.toLocaleString()} results`}.\n\n`
+		output += `Found ${totalMatches === 1 ? "1 match" : `${totalMatches.toLocaleString()} matches`}.\n\n`
 	}
 
-	// Group results by file name
-	fileResults.slice(0, MAX_RESULTS).forEach((file) => {
+	let shownMatches = 0
+	for (const file of fileResults) {
+		if (shownMatches >= MAX_RESULTS) break
 		const relativeFilePath = path.relative(cwd, file.file)
-		if (!groupedResults[relativeFilePath]) {
-			groupedResults[relativeFilePath] = []
+		const fileLines: string[] = []
 
-			groupedResults[relativeFilePath].push(...file.searchResults)
-		}
-	})
+		for (const result of file.searchResults) {
+			if (shownMatches >= MAX_RESULTS) break
+			if (result.lines.length === 0) continue
 
-	for (const [filePath, fileResults] of Object.entries(groupedResults)) {
-		output += `# ${filePath.toPosix()}\n`
-
-		fileResults.forEach((result) => {
-			// Only show results with at least one line
-			if (result.lines.length > 0) {
-				// Show all lines in the result
-				result.lines.forEach((line) => {
-					const lineNumber = String(line.line).padStart(3, " ")
-					output += `${lineNumber} | ${line.text.trimEnd()}\n`
-				})
-				output += "----\n"
+			const blockLines: string[] = []
+			for (const line of result.lines) {
+				if (line.isMatch) {
+					if (shownMatches >= MAX_RESULTS) break
+					shownMatches++
+				}
+				const lineNumber = String(line.line).padStart(3, " ")
+				blockLines.push(`${lineNumber} | ${line.text.trimEnd()}`)
 			}
-		})
+			if (blockLines.length > 0) {
+				fileLines.push(...blockLines, "----")
+			}
+		}
 
-		output += "\n"
+		if (fileLines.length > 0) {
+			groupedResults[relativeFilePath] = []
+			output += `# ${relativeFilePath.toPosix()}\n${fileLines.join("\n")}\n\n`
+		}
 	}
 
 	return output.trim()

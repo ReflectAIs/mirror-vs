@@ -2,6 +2,43 @@
 
 All notable changes to the "Mirror VS" extension will be documented in this file.
 
+## [1.1.2] - 2026-12-19
+
+### New bundled skill: `immersive-section`
+
+- Merges the `unslop` design pass and the `immersive-section` 3D build guide into one skill, shipped as a new predefined pack (`src/predefined-skills/immersive-section/`). The existing `unslop` pack is untouched.
+- Part 1 builds a scroll-driven 3D section; Part 2 unslops an existing screen. Both share the same `references/` (signs, tokens, visuals, refs, rtl, cjk, effects) and `scripts/` (snapshot, story).
+- Both upstream licenses and credits are kept (`LICENSE-UNSLOP-CC-BY-4.0`, `LICENSE-IMMERSIVE-SECTION`, `UPSTREAM.md`).
+
+### Auto-condense on provider context-length errors
+
+- **`context_length_exceeded` is now detected on any provider**: a custom OpenAI-compatible proxy wraps the upstream 400 into a plain `Error` and drops `.status`/`.code`, so the existing OpenAI/OpenRouter/Anthropic checks all missed it and the raw error was surfaced to the user. Detection now also matches the canonical `context_length_exceeded` code in the error message, regardless of nesting.
+- **Forced context reduction actually reduces**: after a provider rejects a request for exceeding its context window, `manageContext` is called with `forceContextReduction: true`, bypassing the local token-estimate and threshold gates. Previously a proxy whose real limit is smaller than the configured `contextWindow` left the local estimate under every threshold, so the conversation was returned unchanged and the same oversized payload was retried three times.
+
+### Harness fixes from a real session
+
+- **Workspace file tree no longer dumps `node_modules/`**: ripgrep treats any positive glob as an include allowlist and the last matching glob wins, so the catch-all `**/*` pushed after the exclusions re-included `node_modules` and `dist` and pushed `src/` past the file limit. The catch-all now comes first, before every exclusion.
+- **FINDINGS no longer records false "Command failed" entries**: failure detection now keys off the reported exit code when present, so a command that exited 0 is never recorded as failed just because its output mentions "error" (a log line, a grep match, `yarn-error.log`). Only strong diagnostic markers are used when no exit code is available.
+- **`execute_command` no longer reports empty output**: when `onCompleted` fires with an empty string (shell-integration end marker arriving before the last chunk), the tool falls back to the output accumulated from `onLine`.
+- **head/tail pipe guard scoped to long-running commands**: `cat file | head`, `grep ... | head`, and `cd src && grep ... | head` are allowed; only genuinely long-running producers (builds, tests) are blocked.
+- **Verification budget guidance**: the prompt now tells the model to verify once with the cheapest check, stop iterating on a verification workaround that fails twice for environment reasons, and clean up temporary verification artifacts before completing.
+
+### Faster path from reading to implementing
+
+- **`code` mode instructions rewritten**: the rigid "review the Workspace Pulse before making changes" rule is replaced with guidance to orient from the Workspace Pulse and the request, gather only the context needed, reuse evidence already in the conversation, and move to implementation once the change point is clear — asking only when an unresolved decision would materially change the outcome.
+- **`codebase_search` no longer forced first**: the "CRITICAL: you MUST use this tool FIRST" mandate is replaced with guidance to choose the search path that best fits the question (semantic search for conceptual work, direct search for a known symbol, filename, or exact string).
+- **`read_file` description softened**: reuse content already in context and avoid overlapping reads unless the file may have changed or the missing section matters; move from inspection to editing as soon as the relevant change is clear.
+
+### Chat scroll & panel fixes
+
+- **Sent / queued message anchors on top reliably**: the send path no longer races the anchor with a scroll-to-bottom, and the anchor now routes through the scroll lifecycle's `navigateToIndex` so the navigation lock and `USER_BROWSING_HISTORY` phase stop `followOutput` from yanking the view back to the bottom while the response streams. Optimistic user messages now take a timestamp after the follow-up ask they answer, so the anchor lands correctly.
+- **Thought / working panel no longer taller than its content**: the `ChatRow` default case no longer emits a `paddingTop: 10` spacer for empty or whitespace-only `say` messages (including streaming chunks), and empty rows collapse via `empty:hidden`, so long-running WorkGroupRow panels size to their content instead of accumulating blank space up to `max-h-72`.
+
+### Tool fixes
+
+- **`record_finding` now works**: the native tool-call parser had no `record_finding` case, so `nativeArgs` was never built and every call failed with "missing nativeArgs". Added the case to both the partial- and final-argument switches.
+- **Removed the file-edit-while-command-running guard**: `BaseTool` no longer blocks file mutations while a terminal command is running; the command callback still wakes the task, and edits are no longer rejected pre-emptively.
+
 ## [1.1.1] - 2026-12-10
 
 ### Harness intelligence (from real-session analysis)

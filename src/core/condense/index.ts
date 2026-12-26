@@ -114,10 +114,26 @@ export function convertToolBlocksToText(
 export function transformMessagesForCondensing<
 	T extends { role: string; content: string | Anthropic.Messages.ContentBlockParam[] },
 >(messages: T[]): T[] {
-	return messages.map((msg) => ({
-		...msg,
-		content: convertToolBlocksToText(msg.content),
-	}))
+	const stripEnvDetails = (text: string) =>
+		text.replace(/<environment_details>[\s\S]*?<\/environment_details>/g, "").trim()
+
+	return messages.map((msg, idx) => {
+		const isOlderThanLastUserTurn = idx < messages.length - 2
+		const textConverted = convertToolBlocksToText(msg.content)
+		if (!isOlderThanLastUserTurn || msg.role !== "user") {
+			return { ...msg, content: textConverted }
+		}
+		if (typeof textConverted === "string") {
+			return { ...msg, content: stripEnvDetails(textConverted) }
+		}
+		const cleanedBlocks = textConverted
+			.map((block) => (block.type === "text" ? { ...block, text: stripEnvDetails(block.text) } : block))
+			.filter((block) => block.type !== "text" || block.text.length > 0)
+		return {
+			...msg,
+			content: cleanedBlocks.length > 0 ? cleanedBlocks : [{ type: "text" as const, text: "[Context]" }],
+		}
+	})
 }
 
 /**

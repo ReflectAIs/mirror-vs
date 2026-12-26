@@ -188,7 +188,7 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 		description: "Write, modify, and refactor code",
 		groups: ["read", "edit", "command", "browser", "mcp"],
 		customInstructions:
-			"Before making changes, review the Workspace Pulse for existing errors, recent changes, and active terminal output. This context is already provided — use it to avoid redundant probing.",
+			"Use the Workspace Pulse and the user's request to orient your work. Gather only the context needed to make a sound change, using direct searches or focused reads when they answer the question more efficiently. Reuse evidence already present in the conversation and workspace context. Once the relevant behavior and change point are clear, implement the request and verify the result at a level that fits its risk. Make reasonable implementation choices when the user's intent is clear; ask only when an unresolved decision would materially change the outcome.",
 	},
 	{
 		slug: "ask",

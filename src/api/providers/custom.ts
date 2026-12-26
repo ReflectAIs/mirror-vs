@@ -74,6 +74,17 @@ export class CustomHandler extends BaseProvider implements SingleCompletionHandl
 			parallel_tool_calls: metadata?.parallelToolCalls ?? true,
 		}
 
+		// Forward stable session/task cache key for OpenAI-compatible prompt caching
+		if (metadata?.taskId) {
+			;(params as any).prompt_cache_key = metadata.taskId
+		}
+
+		// Default v4.1-flash reasoning effort to "low" when unset to avoid
+		// Turn-1 reasoning blowouts and max_tokens exhaustion inside <think>.
+		if (model.toLowerCase().includes("v4.1-flash")) {
+			;(params as any).reasoning = { effort: this.options.reasoningEffort ?? "low" }
+		}
+
 		// Add thinking parameter if reasoning is enabled and model supports it
 		if (this.options.enableReasoningEffort && info.supportsReasoningBinary) {
 			;(params as any).thinking = { type: "enabled" }

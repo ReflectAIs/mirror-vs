@@ -547,12 +547,49 @@ export async function presentAssistantMessage(mirror: Task) {
 			// This avoids executing an invalid tool_use block and prevents duplicate/fragmented
 			// error reporting.
 			if (!block.partial) {
+				const buildTruncatedFileGuidance = (toolName: string, targetPath?: string): string | undefined => {
+					const targetLabel = targetPath ? ` for '${targetPath}'` : ""
+					if (toolName === "write_to_file") {
+						return (
+							`Tool call for 'write_to_file'${targetLabel} was cut off before completion because the file content was too large for a single response. ` +
+							`Do NOT re-emit the entire file in one 'write_to_file' call. Instead, break it into pieces: ` +
+							`(1) call 'write_to_file' with only the first half/section (e.g., imports, types, and initial functions at a clean syntactic boundary), ` +
+							`(2) then use 'apply_diff' (or 'edit_file') in the next turn(s) to append the remaining sections until the complete implementation is written with full quality and zero omitted logic.`
+						)
+					}
+					if (
+						toolName === "apply_diff" ||
+						toolName === "edit_file" ||
+						toolName === "search_and_replace" ||
+						toolName === "apply_patch"
+					) {
+						return (
+							`Tool call for '${toolName}'${targetLabel} was cut off before completion because the edit payload was too large. ` +
+							`Do NOT re-emit the same oversized edit; split it into smaller, focused 'apply_diff' calls one section at a time.`
+						)
+					}
+					return undefined
+				}
+
+				const targetPathHint =
+					typeof (block.nativeArgs as any)?.path === "string"
+						? (block.nativeArgs as any).path
+						: typeof (block.params as any)?.path === "string"
+							? (block.params as any).path
+							: typeof (block.nativeArgs as any)?.file_path === "string"
+								? (block.nativeArgs as any).file_path
+								: typeof (block.params as any)?.file_path === "string"
+									? (block.params as any).file_path
+									: undefined
+
 				const customTool = stateExperiments?.customTools ? customToolRegistry.get(block.name) : undefined
 				const isKnownTool = isValidToolName(String(block.name), stateExperiments)
 				if (isKnownTool && !block.nativeArgs && !customTool) {
+					const chunkGuidance = buildTruncatedFileGuidance(String(block.name), targetPathHint)
 					const errorMessage =
+						chunkGuidance ??
 						`Invalid tool call for '${block.name}': missing nativeArgs. ` +
-						`This usually means the model streamed invalid or incomplete arguments and the call could not be finalized.`
+							`This usually means the model streamed invalid or incomplete arguments and the call could not be finalized.`
 
 					mirror.consecutiveMistakeCount++
 					try {
@@ -578,7 +615,7 @@ export async function presentAssistantMessage(mirror: Task) {
 				// attempt_completion whose result text ends abruptly at `{`).
 				// Executing salvaged args would show the user incomplete output
 				// (e.g. a truncated completion message). Instead, surface an error
-				// tool_result so the model re-emits the full tool call.
+				// tool_result so the model re-emits the full tool call (or splits large file writes).
 				if (isKnownTool && block.truncatedArgs && !customTool) {
 					// If the tool streamed a partial UI message (e.g. attempt_completion's partial completion_result
 					// or execute_command's partial ask), remove it so the user doesn't see a lingering truncated bubble.
@@ -591,10 +628,12 @@ export async function presentAssistantMessage(mirror: Task) {
 						mirror.mirrorMessages.pop()
 					}
 
+					const chunkGuidance = buildTruncatedFileGuidance(String(block.name), targetPathHint)
 					const errorMessage =
+						chunkGuidance ??
 						`Tool call for '${block.name}' was truncated: the model's response stream ended before the tool arguments were complete. ` +
-						`The arguments were salvaged from a partial parse and may be missing data (e.g. an incomplete result text). ` +
-						`Please re-emit the complete tool call with the full arguments.`
+							`The arguments were salvaged from a partial parse and may be missing data (e.g. an incomplete result text). ` +
+							`Please re-emit the complete tool call with the full arguments.`
 
 					mirror.consecutiveMistakeCount++
 					try {
@@ -605,7 +644,9 @@ export async function presentAssistantMessage(mirror: Task) {
 
 					await mirror.say(
 						"error",
-						`[Stream truncated] The ${block.name} tool call was cut off before completion. Asking the model to re-emit it...`,
+						chunkGuidance
+							? `[Stream truncated] The ${block.name} tool call was cut off before completion. Asking the model to break it into smaller pieces...`
+							: `[Stream truncated] The ${block.name} tool call was cut off before completion. Asking the model to re-emit it...`,
 					)
 
 					mirror.pushToolResultToUserContent({
@@ -890,6 +931,8 @@ export async function presentAssistantMessage(mirror: Task) {
 
 				// If execution is not allowed, notify user and break.
 				if (!repetitionCheck.allowExecution && repetitionCheck.askUser) {
+					const { maybeAutoAdjustTemperatureOnRepetition } = await import("../task/TaskMainLoop")
+					maybeAutoAdjustTemperatureOnRepetition(mirror, stateExperiments)
 					// Handle repetition similar to mistake_limit_reached pattern.
 					const { response, text, images } = await mirror.ask(
 						repetitionCheck.askUser.messageKey as MirrorAsk,

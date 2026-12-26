@@ -1,8 +1,8 @@
 {
 	"mode": "orchestrator",
 	"total": {
-		"chars": 13002,
-		"tokens": 3251
+		"chars": 13084,
+		"tokens": 3271
 	},
 	"sections": {
 		"markdownFormatting": {
@@ -14,20 +14,20 @@
 			"tokens": 91
 		},
 		"toolUseGuidelines": {
-			"chars": 2223,
-			"tokens": 556
+			"chars": 2266,
+			"tokens": 567
 		},
 		"capabilities": {
-			"chars": 688,
-			"tokens": 172
+			"chars": 712,
+			"tokens": 178
 		},
 		"modes": {
 			"chars": 1975,
 			"tokens": 494
 		},
 		"rules": {
-			"chars": 6364,
-			"tokens": 1591
+			"chars": 6379,
+			"tokens": 1595
 		},
 		"objective": {
 			"chars": 371,

@@ -6,7 +6,19 @@
 			"type": "shell",
 			"command": "pnpm --filter mirror-vs run watch:bundle",
 			"group": "build",
-			"problemMatcher": "$esbuild-watch",
+			"problemMatcher": {
+				"owner": "esbuild",
+				"fileLocation": ["relative", "${workspaceFolder}/src"],
+				"pattern": {
+					"regexp": "^✘ \\[ERROR\\] (.*)$",
+					"message": 1
+				},
+				"background": {
+					"activeOnStart": true,
+					"beginsPattern": "\\[esbuild-problem-matcher#onStart\\]",
+					"endsPattern": "\\[esbuild-problem-matcher#onEnd\\]"
+				}
+			},
 			"isBackground": true,
 			"presentation": {
 				"group": "watch",

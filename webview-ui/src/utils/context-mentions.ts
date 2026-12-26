@@ -309,6 +309,8 @@ export function getContextMenuOptions(
 	// Initialize fzf instance for fuzzy search
 	const fzf = new Fzf(searchableItems, {
 		selector: (item) => item.searchStr,
+		// @ mentions should match regardless of casing (e.g. @app finds App.tsx).
+		casing: "case-insensitive",
 	})
 
 	// Get fuzzy matching items

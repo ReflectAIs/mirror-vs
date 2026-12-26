@@ -1,4 +1,4 @@
-import { MirrorVSEventName } from "@mirror-vs/types"
+import { MirrorVSEventName, getModelId } from "@mirror-vs/types"
 import type {
 	MirrorMessage,
 	MirrorSay,
@@ -426,6 +426,16 @@ export class TaskUserInteraction {
 	 * @param newApiConfiguration - The new API configuration to use
 	 */
 	public updateApiConfiguration(newApiConfiguration: ProviderSettings): void {
+		const prevConfig = this.task.apiConfiguration
+		const prevProvider = prevConfig?.apiProvider
+		const prevModelId = prevConfig ? getModelId(prevConfig) : undefined
+		const nextProvider = newApiConfiguration?.apiProvider
+		const nextModelId = newApiConfiguration ? getModelId(newApiConfiguration) : undefined
+
+		if (prevProvider !== nextProvider || prevModelId !== nextModelId) {
+			this.task.apiConfigVersion++
+		}
+
 		// Update the configuration and rebuild the API handler
 		this.task.apiConfiguration = newApiConfiguration
 		this.task.api = buildApiHandler(this.task.apiConfiguration)

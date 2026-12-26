@@ -16,6 +16,7 @@ export const EXPERIMENT_IDS = {
 	PARALLEL_TOOL_READS: "parallelToolReads",
 	LSP_CODE_GRAPH: "lspCodeGraph",
 	GIT_WORKTREE_SANDBOX: "gitWorktreeSandbox",
+	AUTO_TEMPERATURE_ON_REPETITION: "autoTemperatureOnRepetition",
 } as const satisfies Record<string, ExperimentId>
 
 type _AssertExperimentIds = AssertEqual<Equals<ExperimentId, Values<typeof EXPERIMENT_IDS>>>
@@ -43,6 +44,7 @@ export const experimentConfigsMap: Record<ExperimentKey, ExperimentConfig> = {
 	PARALLEL_TOOL_READS: { enabled: true },
 	LSP_CODE_GRAPH: { enabled: true },
 	GIT_WORKTREE_SANDBOX: { enabled: true },
+	AUTO_TEMPERATURE_ON_REPETITION: { enabled: true },
 }
 
 export const experimentDefault = Object.fromEntries(

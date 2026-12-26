@@ -203,7 +203,9 @@ export const ExperimentalSettings = ({
 							<ExperimentalFeature
 								experimentKey={experimentKey}
 								enabled={
-									experiments[EXPERIMENT_IDS[experimentKey as keyof typeof EXPERIMENT_IDS]] ?? false
+									experiments[EXPERIMENT_IDS[experimentKey as keyof typeof EXPERIMENT_IDS]] ??
+									experimentConfigsMap[experimentKey as keyof typeof experimentConfigsMap]?.enabled ??
+									false
 								}
 								onChange={(enabled) =>
 									setExperimentEnabled(

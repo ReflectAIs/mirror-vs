@@ -50,6 +50,14 @@ export function withPipefail(command: string, info: ShellInfo = detectShell()): 
 export function withNonInteractiveStdin(command: string, info: ShellInfo = detectShell()): string {
 	if (mayReadStdin(command)) return command
 	if (info.kind === "powershell" || info.kind === "cmd") return command
+	// Already redirected (e.g. by the command envelope) — do not stack redirects.
+	if (/<\s*\/dev\/null/.test(command)) return command
+	// A bare trailing redirect only applies to the last command in a multi-line
+	// script or pipeline. Wrap the whole command in a brace group so every stage
+	// gets /dev/null and cannot consume the remaining script lines.
+	if (command.includes("\n") || isPipeline(command)) {
+		return `{\n${command}\n} < /dev/null`
+	}
 	return `${command} < /dev/null`
 }
 

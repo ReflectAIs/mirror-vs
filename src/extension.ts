@@ -27,6 +27,7 @@ import { formatLanguage } from "./shared/language"
 import { ContextProxy } from "./core/config/ContextProxy"
 import { MirrorProvider } from "./core/webview/MirrorProvider"
 import { DIFF_VIEW_URI_SCHEME } from "./integrations/editor/DiffViewProvider"
+import { STREAMING_FILE_URI_SCHEME, streamingFileProvider } from "./integrations/editor/StreamingFileProvider"
 import { TerminalRegistry } from "./integrations/terminal/TerminalRegistry"
 import { openAiCodexOAuthManager } from "./integrations/openai-codex/oauth"
 import { McpServerManager } from "./services/mcp/McpServerManager"
@@ -220,6 +221,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
 	context.subscriptions.push(
 		vscode.workspace.registerTextDocumentContentProvider(DIFF_VIEW_URI_SCHEME, diffContentProvider),
+		vscode.workspace.registerTextDocumentContentProvider(STREAMING_FILE_URI_SCHEME, streamingFileProvider),
 	)
 
 	context.subscriptions.push(vscode.window.registerUriHandler({ handleUri }))

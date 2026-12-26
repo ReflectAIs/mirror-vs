@@ -199,7 +199,7 @@ const ChatRow = memo(
 		}, [isLast, onHeightChange])
 
 		return (
-			<div ref={rowRef} className="px-3 py-1.5" data-ts={message.ts}>
+			<div ref={rowRef} className="px-3 py-1.5 empty:hidden" data-ts={message.ts}>
 				<ChatRowErrorBoundary message={message}>
 					<ChatRowContent {...props} />
 				</ChatRowErrorBoundary>
@@ -443,8 +443,13 @@ export const ChatRowContent = ({
 				]
 			case "followup":
 				return [
-					<MessageCircleQuestionMark className="w-4 shrink-0" aria-label="Question icon" />,
-					<span style={{ color: normalColor, fontWeight: "bold" }}>{t("chat:questions.hasQuestion")}</span>,
+					<MessageCircleQuestionMark
+						className={cn("w-4 shrink-0", isFollowUpAnswered ? "text-emerald-400" : "text-amber-400")}
+						aria-label="Question icon"
+					/>,
+					<span className={cn("font-bold", isFollowUpAnswered ? "text-emerald-400" : "text-amber-400")}>
+						{t("chat:questions.hasQuestion")}
+					</span>,
 				]
 			default:
 				return [null, null]
@@ -460,6 +465,7 @@ export const ChatRowContent = ({
 		t,
 		isLast,
 		isWaitingForCallback,
+		isFollowUpAnswered,
 	])
 
 	const headerStyle: React.CSSProperties = {
@@ -558,9 +564,21 @@ export const ChatRowContent = ({
 					: isNewFile
 						? "Created"
 						: "Edited"
+				const rawEditContent = unifiedDiff ?? tool.diff
+				const isUnifiedDiff = Boolean(
+					rawEditContent &&
+						(/^@@\s/m.test(rawEditContent) ||
+							rawEditContent.startsWith("--- ") ||
+							rawEditContent.startsWith("Index: ")),
+				)
+				const canExpandPreview = Boolean(
+					rawEditContent?.trim() &&
+						(isUnifiedDiff || tool.tool === "newFileCreated" || tool.tool === "editedExistingFile"),
+				)
 				return (
 					<ToolDisclosure
 						isActive={isEditInProgress}
+						canExpand={canExpandPreview}
 						title={
 							<div className="flex items-center gap-1.5 min-w-0 flex-1">
 								<span
@@ -595,7 +613,15 @@ export const ChatRowContent = ({
 								vscode.postMessage({
 									type: "openFile",
 									text: tool.path,
-									values: targetLine ? { line: targetLine } : undefined,
+									values: isEditInProgress
+										? {
+												...(targetLine ? { line: targetLine } : {}),
+												streaming: true,
+												content: typeof tool.content === "string" ? tool.content : undefined,
+											}
+										: targetLine
+											? { line: targetLine }
+											: undefined,
 								})
 							}
 						}}
@@ -608,8 +634,8 @@ export const ChatRowContent = ({
 						}>
 						<CodeAccordion
 							path={tool.path}
-							code={unifiedDiff ?? tool.diff}
-							language="diff"
+							code={rawEditContent}
+							language={isUnifiedDiff ? "diff" : (undefined as unknown as string)}
 							progressStatus={message.progressStatus}
 							isLoading={message.partial}
 							isExpanded={isExpanded}
@@ -2206,7 +2232,11 @@ export const ChatRowContent = ({
 							isStreaming={isStreaming && isLast}
 						/>
 					)
-				default:
+				default: {
+					const hasText = Boolean(message.text?.trim())
+					if (!title && !hasText) {
+						return null
+					}
 					return (
 						<>
 							{title && (
@@ -2215,11 +2245,14 @@ export const ChatRowContent = ({
 									{title}
 								</div>
 							)}
-							<div style={{ paddingTop: 10 }}>
-								<Markdown markdown={message.text} partial={message.partial} />
-							</div>
+							{hasText ? (
+								<div style={{ paddingTop: 10 }}>
+									<Markdown markdown={message.text} partial={message.partial} />
+								</div>
+							) : null}
 						</>
 					)
+				}
 			}
 		case "ask":
 			switch (message.ask) {
@@ -2324,8 +2357,18 @@ export const ChatRowContent = ({
 									{title}
 								</div>
 							)}
-							<div className="ml-6 flex flex-col gap-3 rounded-xl border border-vscode-focusBorder/25 bg-vscode-editor-background/35 p-3 sm:p-3.5">
-								<div className="border-b border-vscode-panel-border/70 pb-3 text-sm leading-relaxed">
+							<div
+								className={cn(
+									"ml-6 flex flex-col gap-3 rounded-xl border p-3 transition-colors sm:p-3.5",
+									isFollowUpAnswered
+										? "border-emerald-500/35 bg-emerald-500/[0.06]"
+										: "border-amber-500/35 bg-amber-500/[0.06]",
+								)}>
+								<div
+									className={cn(
+										"border-b pb-3 text-sm leading-relaxed",
+										isFollowUpAnswered ? "border-emerald-500/20" : "border-amber-500/20",
+									)}>
 									<Markdown
 										markdown={message.partial === true ? message?.text : followUpData?.question}
 									/>

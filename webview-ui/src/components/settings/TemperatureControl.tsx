@@ -1,7 +1,6 @@
 import { VSCodeCheckbox } from "@vscode/webview-ui-toolkit/react"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useAppTranslation } from "@/i18n/TranslationContext"
-import { useDebounce } from "react-use"
 
 import { Slider } from "@/components/ui"
 
@@ -14,13 +13,54 @@ interface TemperatureControlProps {
 
 export const TemperatureControl = ({ value, onChange, maxValue = 1, defaultValue }: TemperatureControlProps) => {
 	const { t } = useAppTranslation()
-	const [isCustomTemperature, setIsCustomTemperature] = useState(value !== undefined)
+	const [isCustomTemperature, setIsCustomTemperature] = useState(value !== undefined && value !== null)
 	const [inputValue, setInputValue] = useState(value)
 
-	useDebounce(() => onChange(inputValue), 50, [onChange, inputValue])
+	const onChangeRef = useRef(onChange)
+	onChangeRef.current = onChange
 
-	// Sync internal state with prop changes when switching profiles.
+	const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+	const lastEmittedValueRef = useRef<number | undefined | null>(value)
+	const prevPropValueRef = useRef<number | undefined | null>(value)
+
+	const emitChange = useCallback((nextValue: number | undefined | null) => {
+		lastEmittedValueRef.current = nextValue
+		onChangeRef.current(nextValue)
+	}, [])
+
+	const scheduleSliderChange = useCallback(
+		(nextValue: number) => {
+			if (debounceTimerRef.current !== null) {
+				clearTimeout(debounceTimerRef.current)
+			}
+			debounceTimerRef.current = setTimeout(() => {
+				debounceTimerRef.current = null
+				emitChange(nextValue)
+			}, 50)
+		},
+		[emitChange],
+	)
+
 	useEffect(() => {
+		return () => {
+			if (debounceTimerRef.current !== null) {
+				clearTimeout(debounceTimerRef.current)
+			}
+		}
+	}, [])
+
+	// Sync internal state only when `value` changes externally (e.g. profile switch),
+	// never overwriting an active slider drag or echoing our own emitted value.
+	useEffect(() => {
+		if (prevPropValueRef.current === value) {
+			return
+		}
+		prevPropValueRef.current = value
+
+		if (debounceTimerRef.current !== null || value === lastEmittedValueRef.current) {
+			return
+		}
+
 		const hasCustomTemperature = value !== undefined && value !== null
 		setIsCustomTemperature(hasCustomTemperature)
 		setInputValue(value)
@@ -35,11 +75,19 @@ export const TemperatureControl = ({ value, onChange, maxValue = 1, defaultValue
 						const isChecked = e.target.checked
 						setIsCustomTemperature(isChecked)
 
+						if (debounceTimerRef.current !== null) {
+							clearTimeout(debounceTimerRef.current)
+							debounceTimerRef.current = null
+						}
+
 						if (!isChecked) {
 							setInputValue(null) // Unset the temperature, note that undefined is unserializable.
+							emitChange(null)
 						} else {
 							// Use the value from apiConfiguration, or fallback to model's defaultTemperature, or finally to 0
-							setInputValue(value ?? defaultValue ?? 0)
+							const nextVal = value ?? defaultValue ?? 0
+							setInputValue(nextVal)
+							emitChange(nextVal)
 						}
 					}}>
 					<label className="block font-medium mb-1">{t("settings:temperature.useCustom")}</label>
@@ -58,7 +106,10 @@ export const TemperatureControl = ({ value, onChange, maxValue = 1, defaultValue
 								max={maxValue}
 								step={0.01}
 								value={[inputValue ?? 0]}
-								onValueChange={([value]) => setInputValue(value)}
+								onValueChange={([nextVal]) => {
+									setInputValue(nextVal)
+									scheduleSliderChange(nextVal)
+								}}
 							/>
 							<span className="w-10">{inputValue}</span>
 						</div>

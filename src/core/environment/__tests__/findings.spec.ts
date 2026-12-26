@@ -141,6 +141,23 @@ describe("deriveFindingFromToolResult", () => {
 		expect(result).toHaveLength(0)
 	})
 
+	it("does not record a command that exited 0 even when its output mentions error", () => {
+		const result = deriveFindingFromToolResult(
+			[],
+			"execute_command",
+			{ command: "cat .gitignore" },
+			"node_modules\nyarn-error.log*\nExit code: 0",
+			NOW,
+		)
+		expect(result).toHaveLength(0)
+	})
+
+	it("records a command that exited non-zero even without an error word", () => {
+		const result = deriveFindingFromToolResult([], "execute_command", { command: "make" }, "Exit code: 2", NOW)
+		expect(result).toHaveLength(1)
+		expect(result[0].text).toContain("make")
+	})
+
 	it("never throws on hostile or empty results", () => {
 		expect(() => deriveFindingFromToolResult([], "execute_command", undefined, "", NOW)).not.toThrow()
 		expect(() =>

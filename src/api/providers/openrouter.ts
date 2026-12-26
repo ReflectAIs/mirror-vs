@@ -246,6 +246,13 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			reasoning = { exclude: true }
 		}
 
+		// Default v4.1-flash reasoning effort to "low" when unset to avoid
+		// Turn-1 reasoning blowouts and max_tokens exhaustion inside <think>.
+		if (modelId.toLowerCase().includes("v4.1-flash") && typeof reasoning === "undefined") {
+			const effort = this.options.reasoningEffort
+			reasoning = effort === "disable" ? { exclude: true } : { effort: effort ?? "low" }
+		}
+
 		// Convert Anthropic messages to OpenAI format.
 		// Pass normalization function for Mistral compatibility (requires 9-char alphanumeric IDs)
 		const isMistral = modelId.toLowerCase().includes("mistral")
@@ -358,7 +365,11 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			...(reasoning && { reasoning }),
 			tools: this.convertToolsForOpenAI(metadata?.tools),
 			tool_choice: metadata?.tool_choice,
-			...(metadata?.taskId && !this.options.omniRouteApiKey && { session_id: metadata.taskId }),
+			...(metadata?.taskId &&
+				!this.options.omniRouteApiKey && {
+					session_id: metadata.taskId,
+					prompt_cache_key: metadata.taskId,
+				}),
 		}
 
 		// Add Anthropic beta header for fine-grained tool streaming when using Anthropic models

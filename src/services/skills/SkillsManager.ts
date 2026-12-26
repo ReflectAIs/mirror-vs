@@ -235,6 +235,7 @@ const PREDEFINED_SKILL_NAMES = new Set(PREDEFINED_SKILLS.map((s) => s.name))
 const BUNDLED_SKILLS: Array<{ pack: string; names: string[] }> = [
 	{ pack: "ponytail", names: ["ponytail"] },
 	{ pack: "unslop", names: ["unslop"] },
+	{ pack: "immersive-section", names: ["immersive-section"] },
 	{
 		pack: "egm",
 		names: [

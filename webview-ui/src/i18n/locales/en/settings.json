@@ -886,6 +886,10 @@
 			"name": "Background editing",
 			"description": "Prevent editor focus disruption when enabled. File edits happen in the background without opening diff views or stealing focus. You can continue working uninterrupted while the assistant makes changes. Files can be opened without focus to capture diagnostics or kept closed entirely."
 		},
+		"AUTO_TEMPERATURE_ON_REPETITION": {
+			"name": "Auto-adjust temperature on repetition",
+			"description": "Automatically bump the task's sampling temperature when repeated output, reasoning loops, or repeated tool-call loops are detected, helping the model break out of deterministic loops without changing your saved profile."
+		},
 		"ASSISTANT_MESSAGE_PARSER": {
 			"name": "Use new message parser",
 			"description": "Enable the experimental streaming message parser that provides significant performance improvements for long assistant responses by processing messages more efficiently."

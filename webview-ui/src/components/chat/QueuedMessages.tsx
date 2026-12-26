@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 
 import { QueuedMessage } from "@mirror-vs/types"
@@ -18,7 +18,34 @@ interface QueuedMessagesProps {
 
 export const QueuedMessages = ({ queue, onRemove, onUpdate, onForceSend }: QueuedMessagesProps) => {
 	const { t } = useTranslation("chat")
-	const [editingStates, setEditingStates] = useState<Record<string, { isEditing: boolean; value: string }>>({})
+	const [editingStates, setEditingStates] = useState<
+		Record<string, { isEditing: boolean; value: string; originalText?: string }>
+	>({})
+	const activeTextareaRef = useRef<HTMLTextAreaElement | null>(null)
+	const focusedIdRef = useRef<string | null>(null)
+
+	// If an optimistic item is replaced by a backend queue item (new id, matching originalText)
+	// while the user is actively editing it, migrate the edit state so focus is preserved.
+	useEffect(() => {
+		setEditingStates((prev) => {
+			let changed = false
+			const next = { ...prev }
+			for (const [oldId, state] of Object.entries(prev)) {
+				if (!state.isEditing) continue
+				if (queue.some((m) => m.id === oldId)) continue
+				const match = queue.find((m) => m.text === (state.originalText ?? state.value))
+				if (match && !next[match.id]?.isEditing) {
+					next[match.id] = { ...state }
+					delete next[oldId]
+					if (focusedIdRef.current === oldId) {
+						focusedIdRef.current = match.id
+					}
+					changed = true
+				}
+			}
+			return changed ? next : prev
+		})
+	}, [queue])
 
 	if (queue.length === 0) {
 		return null
@@ -28,10 +55,14 @@ export const QueuedMessages = ({ queue, onRemove, onUpdate, onForceSend }: Queue
 		return editingStates[messageId] || { isEditing: false, value: currentText }
 	}
 
-	const setEditState = (messageId: string, isEditing: boolean, value?: string) => {
+	const setEditState = (messageId: string, isEditing: boolean, value?: string, originalText?: string) => {
 		setEditingStates((prev) => ({
 			...prev,
-			[messageId]: { isEditing, value: value ?? prev[messageId]?.value ?? "" },
+			[messageId]: {
+				isEditing,
+				value: value ?? prev[messageId]?.value ?? "",
+				originalText: originalText ?? prev[messageId]?.originalText,
+			},
 		}))
 	}
 
@@ -58,8 +89,10 @@ export const QueuedMessages = ({ queue, onRemove, onUpdate, onForceSend }: Queue
 									{editState.isEditing ? (
 										<textarea
 											ref={(textarea) => {
-												if (textarea) {
-													// Set cursor at the end
+												activeTextareaRef.current = textarea
+												if (textarea && focusedIdRef.current !== message.id) {
+													focusedIdRef.current = message.id
+													textarea.focus()
 													textarea.setSelectionRange(
 														textarea.value.length,
 														textarea.value.length,
@@ -68,24 +101,31 @@ export const QueuedMessages = ({ queue, onRemove, onUpdate, onForceSend }: Queue
 											}}
 											value={editState.value}
 											onChange={(e) => setEditState(message.id, true, e.target.value)}
-											onBlur={() => handleSaveEdit(index, message.id, editState.value)}
+											onBlur={(e) => {
+												// Do not cancel editing if the textarea is unmounting due to an
+												// optimistic-to-backend ID swap; useEffect will migrate edit state.
+												if (!e.currentTarget.isConnected) return
+												focusedIdRef.current = null
+												handleSaveEdit(index, message.id, editState.value)
+											}}
 											onKeyDown={(e) => {
 												if (e.key === "Enter" && !e.shiftKey) {
 													e.preventDefault()
+													focusedIdRef.current = null
 													handleSaveEdit(index, message.id, editState.value)
 												}
 												if (e.key === "Escape") {
+													focusedIdRef.current = null
 													setEditState(message.id, false, message.text)
 												}
 											}}
 											className="w-full bg-vscode-input-background text-vscode-input-foreground border border-vscode-input-border rounded px-2 py-1 resize-none focus:outline-0 focus:ring-1 focus:ring-vscode-focusBorder"
 											placeholder={t("chat:editMessage.placeholder")}
-											autoFocus
 											rows={Math.min(editState.value.split("\n").length, 10)}
 										/>
 									) : (
 										<div
-											onClick={() => setEditState(message.id, true, message.text)}
+											onClick={() => setEditState(message.id, true, message.text, message.text)}
 											className="cursor-pointer hover:bg-vscode-list-hoverBackground px-1 py-0.5 -mx-1 -my-0.5 rounded transition-colors"
 											title={t("chat:queuedMessages.clickToEdit")}>
 											<Mention text={message.text} withShadow />

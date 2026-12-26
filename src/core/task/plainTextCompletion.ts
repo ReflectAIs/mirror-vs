@@ -59,6 +59,7 @@ export async function completeTaskFromPlainText(task: Task, result: string): Pro
 	}
 
 	task.emitFinalTokenUsageUpdate()
+	task.lifecycleManager?.recordTelemetry("completed")
 	task.emit(MirrorVSEventName.TaskCompleted, task.taskId, task.getTokenUsage(), task.toolUsage)
 	return { completed: true }
 }

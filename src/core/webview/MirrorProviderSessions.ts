@@ -56,6 +56,13 @@ export class SessionManager {
 
 		// Persist in workspace map
 		await this.setWorkspaceSession(sessionId, workspacePath)
+
+		// Inherit the currently active provider profile for the new session
+		const activeProfile = this.provider.contextProxy.getValue("currentApiConfigName")
+		if (activeProfile) {
+			await this.setSessionProfile(sessionId, activeProfile)
+		}
+
 		this.provider.log(`[createSession] Created new session ${sessionId} for workspace ${targetKey}`)
 		return sessionId
 	}
@@ -96,6 +103,24 @@ export class SessionManager {
 		await this.setWorkspaceSession(sessionId, workspacePath)
 		if (prevSessionId && prevSessionId !== sessionId) {
 			await this.provider.clearOtherSessionTasks(sessionId)
+			const sessionProfile = await this.getSessionProfile(sessionId)
+			if (sessionProfile) {
+				try {
+					const listApiConfig = await this.provider.providerSettingsManager.listConfig()
+					if (listApiConfig.some((c) => c.name === sessionProfile)) {
+						await this.provider.activateProviderProfile(
+							{ name: sessionProfile },
+							{ persistModeConfig: false, persistTaskHistory: false },
+						)
+					}
+				} catch (error) {
+					this.provider.log(
+						`[switchSession] Failed to restore session profile '${sessionProfile}': ${
+							error instanceof Error ? error.message : String(error)
+						}`,
+					)
+				}
+			}
 		}
 		this.provider.log(`[switchSession] Switched to session ${sessionId}`)
 	}
@@ -115,6 +140,24 @@ export class SessionManager {
 	 */
 	public async getSessionNames(): Promise<Record<string, string>> {
 		return (await this.provider.contextProxy.getValue("sessionNames")) || {}
+	}
+
+	public async getSessionProfiles(): Promise<Record<string, string>> {
+		return (await this.provider.contextProxy.getValue("sessionProfiles")) || {}
+	}
+
+	public async getSessionProfile(sessionId: string): Promise<string | undefined> {
+		const profiles = await this.getSessionProfiles()
+		return profiles[sessionId]
+	}
+
+	public async setSessionProfile(sessionId: string, apiConfigName: string): Promise<void> {
+		const profiles = await this.getSessionProfiles()
+		if (profiles[sessionId] === apiConfigName) {
+			return
+		}
+		profiles[sessionId] = apiConfigName
+		await this.provider.contextProxy.setValue("sessionProfiles", profiles)
 	}
 
 	/**

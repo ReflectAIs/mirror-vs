@@ -24,9 +24,16 @@ import { createSandboxProject, cleanupSandbox, type SandboxProject } from "./moc
 import { analyzeTrace, formatReport, formatSummaryTable, generateHtmlReport, type PerformanceReport } from "./analyzer"
 import { ALL_SCENARIOS, type TestScenario } from "./scenarios"
 import { MIRROR_VS_SCENARIOS } from "./scenarios-mirror-vs"
+import { DOCKET_SCENARIOS } from "./scenarios-docket"
+import { KOKO_SCENARIOS } from "./scenarios-koko"
 
 // Combine all scenarios (mirror-vs real-project scenarios run separately via SANDBOX_TAG=mirror-vs)
-const EXTENDED_SCENARIOS: TestScenario[] = [...ALL_SCENARIOS, ...MIRROR_VS_SCENARIOS]
+const EXTENDED_SCENARIOS: TestScenario[] = [
+	...ALL_SCENARIOS,
+	...MIRROR_VS_SCENARIOS,
+	...DOCKET_SCENARIOS,
+	...KOKO_SCENARIOS,
+]
 
 // ────────────────────────────────────────────────────────────
 //  Configuration

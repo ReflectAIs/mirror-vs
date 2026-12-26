@@ -31,8 +31,25 @@ export async function getCondenseApiHandler(task: Task, state?: any): Promise<Ap
 			return task.api
 		}
 
+		// If user chose a different provider for compression, merge credentials from
+		// any saved profile configured for that provider so its API key / baseUrl work.
+		let baseConfig: ProviderSettings = { ...(apiConfiguration ?? {}) }
+		if (hasCustomProvider && targetProvider !== apiConfiguration?.apiProvider) {
+			const provider = task.providerRef.deref()
+			const profiles = await provider?.providerSettingsManager?.listConfig?.()
+			const matchingMeta = profiles?.find((p: any) => p.apiProvider === targetProvider)
+			if (matchingMeta?.name) {
+				const matchingProfile = await provider?.providerSettingsManager?.getProfile({
+					name: matchingMeta.name,
+				})
+				if (matchingProfile) {
+					baseConfig = { ...baseConfig, ...matchingProfile }
+				}
+			}
+		}
+
 		const condenseConfig: ProviderSettings = {
-			...apiConfiguration,
+			...baseConfig,
 			apiProvider: targetProvider,
 			...(targetModelId ? { apiModelId: targetModelId } : {}),
 			...(targetProvider === "relace" && targetModelId ? { relaceModelId: targetModelId as any } : {}),
@@ -47,6 +64,11 @@ export async function getCondenseApiHandler(task: Task, state?: any): Promise<Ap
 			...(targetProvider === "together" && targetModelId ? { togetherModelId: targetModelId as any } : {}),
 			...(targetProvider === "hyperbolic" && targetModelId ? { hyperbolicModelId: targetModelId as any } : {}),
 			...(targetProvider === "groq" && targetModelId ? { groqModelId: targetModelId as any } : {}),
+			...(targetProvider === "fireworks" && targetModelId ? { fireworksModelId: targetModelId as any } : {}),
+			...(targetProvider === "mistral" && targetModelId ? { mistralModelId: targetModelId as any } : {}),
+			...(targetProvider === "xai" && targetModelId ? { xaiModelId: targetModelId as any } : {}),
+			...(targetProvider === "custom" && targetModelId ? { customModelId: targetModelId } : {}),
+			...(targetProvider === "free-router" && targetModelId ? { freeRouterModelId: targetModelId } : {}),
 		}
 
 		logger.info(

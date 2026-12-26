@@ -73,7 +73,10 @@ export class CodebaseSearchTool extends BaseTool<"codebase_search"> {
 			const searchResults: VectorStoreSearchResult[] = await manager.searchIndex(query, directoryPrefix)
 
 			if (!searchResults || searchResults.length === 0) {
-				pushToolResult(`No relevant code snippets found for the query: "${query}"`)
+				pushToolResult(
+					`No relevant code snippets found for the query: "${query}". ` +
+						`The code index may be empty or still indexing; use search_files with a specific identifier as a fallback.`,
+				)
 				return
 			}
 

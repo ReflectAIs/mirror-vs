@@ -1,16 +1,16 @@
 # Harness Turn-Economics Benchmark Report (B9–B21)
 
-Generated: 2026-12-11T08:03:03.807Z
+Generated: 2026-12-25T20:48:13.473Z
 
 | ID   | Benchmark                        | Metric                                                 | Baseline         | Improved         | Target            | Δ       | Result |
 | ---- | -------------------------------- | ------------------------------------------------------ | ---------------- | ---------------- | ----------------- | ------- | ------ |
 | B9   | Repeated identical failure       | turns before the model changes approach                | 6 turns          | 2 turns          | ≤3 turns          | -66.7%  | PASS   |
-| B10a | Fixed prompt prefix (tokens)     | tokens paid on every turn                              | 5006 tokens      | 3251 tokens      | ≤3300 tokens      | -35.1%  | PASS   |
-| B10b | Fixed prompt prefix (chars)      | characters paid on every turn                          | 20022 chars      | 13002 chars      | ≤13200 chars      | -35.1%  | PASS   |
+| B10a | Fixed prompt prefix (tokens)     | tokens paid on every turn                              | 5006 tokens      | 3271 tokens      | ≤3300 tokens      | -34.7%  | PASS   |
+| B10b | Fixed prompt prefix (chars)      | characters paid on every turn                          | 20022 chars      | 13084 chars      | ≤13200 chars      | -34.7%  | PASS   |
 | B11  | Auto-derived findings            | durable facts the model can reuse                      | 0 facts          | 2 facts          | ≥2 facts          | n/a     | PASS   |
 | B12  | Findings persistence             | facts restored after a restart                         | 0 facts          | 2 facts          | ≥2 facts          | n/a     | PASS   |
-| B13  | Browser guidance gating          | prompt characters when browser tools are absent        | 13002 chars      | 12771 chars      | ≤12802 chars      | -1.8%   | PASS   |
-| B14  | Plan gate                        | tool calls before a todo list exists                   | 8 calls          | 3 calls          | ≤4 calls          | -62.5%  | PASS   |
+| B13  | Browser guidance gating          | prompt characters when browser tools are absent        | 13084 chars      | 12883 chars      | ≤12884 chars      | -1.5%   | PASS   |
+| B14  | Plan gate                        | tool calls before a todo list exists                   | 8 calls          | 8 calls          | ≤8 calls          | 0.0%    | PASS   |
 | B15  | Task-bias guardrail              | task-specific strings left in prompt sections          | 8 matches        | 0 matches        | ≤0 matches        | -100.0% | PASS   |
 | B16  | Conditional reminders            | reminder characters on a clean task                    | 600 chars        | 0 chars          | ≤0 chars          | -100.0% | PASS   |
 | B17  | Shell inspection false positives | valid inspection commands blocked by the linter        | 7 commands       | 0 commands       | ≤0 commands       | -100.0% | PASS   |
@@ -34,18 +34,18 @@ Generated: 2026-12-11T08:03:03.807Z
 
 - Metric: tokens paid on every turn
 - Baseline: 5006 tokens
-- Improved: 3251 tokens
+- Improved: 3271 tokens
 - Target: ≤3300 tokens
-- Change: -35.1%
+- Change: -34.7%
 - Result: PASS
 
 ### B10b — Fixed prompt prefix (chars)
 
 - Metric: characters paid on every turn
 - Baseline: 20022 chars
-- Improved: 13002 chars
+- Improved: 13084 chars
 - Target: ≤13200 chars
-- Change: -35.1%
+- Change: -34.7%
 - Result: PASS
 
 ### B11 — Auto-derived findings
@@ -69,19 +69,19 @@ Generated: 2026-12-11T08:03:03.807Z
 ### B13 — Browser guidance gating
 
 - Metric: prompt characters when browser tools are absent
-- Baseline: 13002 chars
-- Improved: 12771 chars
-- Target: ≤12802 chars
-- Change: -1.8%
+- Baseline: 13084 chars
+- Improved: 12883 chars
+- Target: ≤12884 chars
+- Change: -1.5%
 - Result: PASS
 
 ### B14 — Plan gate
 
 - Metric: tool calls before a todo list exists
 - Baseline: 8 calls
-- Improved: 3 calls
-- Target: ≤4 calls
-- Change: -62.5%
+- Improved: 8 calls
+- Target: ≤8 calls
+- Change: 0.0%
 - Result: PASS
 
 ### B15 — Task-bias guardrail

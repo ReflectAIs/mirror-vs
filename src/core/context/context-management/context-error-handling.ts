@@ -4,8 +4,27 @@ export function checkContextWindowExceededError(error: unknown): boolean {
 	return (
 		checkIsOpenAIContextWindowError(error) ||
 		checkIsOpenRouterContextWindowError(error) ||
-		checkIsAnthropicContextWindowError(error)
+		checkIsAnthropicContextWindowError(error) ||
+		checkIsContextLengthExceededCode(error)
 	)
+}
+
+/**
+ * Provider-agnostic fallback: the canonical OpenAI error code
+ * `context_length_exceeded` is unambiguous on its own, even when a proxy
+ * strips the HTTP status or nests the error in a non-standard shape.
+ */
+function checkIsContextLengthExceededCode(error: unknown): boolean {
+	try {
+		if (!error || typeof error !== "object") {
+			return false
+		}
+		const err = error as Record<string, any>
+		const message = String(err.message || err.error?.message || err.error?.error?.message || "")
+		return /context_length_exceeded/i.test(message)
+	} catch {
+		return false
+	}
 }
 
 function checkIsOpenRouterContextWindowError(error: unknown): boolean {

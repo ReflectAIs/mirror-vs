@@ -557,4 +557,37 @@ describe("buildRecursiveArgs edge cases", () => {
 		expect(args).not.toContain("--no-ignore-vcs")
 		expect(args).not.toContain("--no-ignore")
 	})
+
+	it("pushes the catch-all include before directory exclusions so node_modules stays excluded", async () => {
+		const mockSpawn = vi.mocked(childProcess.spawn)
+		const mockProcess = {
+			stdout: {
+				on: vi.fn((event, callback) => {
+					if (event === "data") {
+						setTimeout(() => callback("src/index.ts\n"), 10)
+					}
+				}),
+			},
+			stderr: { on: vi.fn() },
+			on: vi.fn((event, callback) => {
+				if (event === "close") {
+					setTimeout(() => callback(0), 20)
+				}
+			}),
+			kill: vi.fn(),
+		}
+		mockSpawn.mockReturnValue(mockProcess as any)
+
+		await listFiles("/test/project", true, 100)
+
+		const [, args] = mockSpawn.mock.calls[0]
+		const globs = args.reduce<string[]>((acc, arg, i) => {
+			if (arg === "-g" && args[i + 1]) acc.push(args[i + 1])
+			return acc
+		}, [])
+		const catchAllIndex = globs.indexOf("**/*")
+		const nodeModulesIndex = globs.indexOf("!**/node_modules/**")
+		expect(catchAllIndex).toBeGreaterThanOrEqual(0)
+		expect(nodeModulesIndex).toBeGreaterThan(catchAllIndex)
+	})
 })

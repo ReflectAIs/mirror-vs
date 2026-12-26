@@ -67,7 +67,7 @@ export interface UseScrollLifecycleReturn {
 	handleRowHeightChange: (isTaller: boolean) => void
 	handleScrollToBottomClick: () => void
 	enterUserBrowsingHistory: (source: ScrollFollowDisengageSource) => void
-	followOutputCallback: () => "auto" | false
+	followOutputCallback: (isAtBottom?: boolean) => "auto" | false
 	atBottomStateChangeCallback: (isAtBottom: boolean) => void
 	scrollToBottomAuto: () => void
 	navigateToIndex: (index: number) => void
@@ -100,6 +100,8 @@ export function useScrollLifecycle({
 
 	// --- Bottom detection ---
 	const isAtBottomRef = useRef(false)
+	const lastUserScrollDirectionRef = useRef<"up" | "down" | null>(null)
+	const lastContainerScrollTopRef = useRef<number | null>(null)
 
 	// --- Hydration window ---
 	const isHydratingRef = useRef(false)
@@ -172,7 +174,6 @@ export function useScrollLifecycle({
 
 	const enterAnchoredFollowing = useCallback(() => {
 		userEscapedHydrationRef.current = false
-		scrollPhaseRef.current = "ANCHORED_FOLLOWING"
 		transitionScrollPhase("ANCHORED_FOLLOWING")
 		setShowScrollToBottom(false)
 	}, [transitionScrollPhase])
@@ -191,8 +192,8 @@ export function useScrollLifecycle({
 			if (isHydratingRef.current) {
 				userEscapedHydrationRef.current = true
 			}
-			scrollPhaseRef.current = "USER_BROWSING_HISTORY"
 			isAtBottomRef.current = false
+			lastUserScrollDirectionRef.current = "up"
 			lastUserScrollInputRef.current = performance.now()
 			clearHydrationWindow()
 			cancelReanchorFrame()
@@ -386,7 +387,7 @@ export function useScrollLifecycle({
 		if (isStreaming && !isHidden) {
 			// Don't override an in-progress programmatic navigation or explicit user scroll-up
 			if (
-				performance.now() - navigationStartedAtRef.current < 2000 ||
+				(navigationStartedAtRef.current > 0 && performance.now() - navigationStartedAtRef.current < 2000) ||
 				scrollPhaseRef.current === "USER_BROWSING_HISTORY"
 			) {
 				return
@@ -401,15 +402,20 @@ export function useScrollLifecycle({
 	// -----------------------------------------------------------------------
 
 	const followOutputCallback = useCallback(
-		(_isAtBottom?: boolean): "auto" | false => {
+		(isAtBottom?: boolean): "auto" | false => {
 			// If a programmatic navigation is in progress, NEVER follow output
-			if (performance.now() - navigationStartedAtRef.current < 2000) {
+			if (navigationStartedAtRef.current > 0 && performance.now() - navigationStartedAtRef.current < 2000) {
 				return false
 			}
 			const phase = scrollPhaseRef.current
-			const follow =
-				phase !== "USER_BROWSING_HISTORY" &&
-				(isStreaming || phase === "ANCHORED_FOLLOWING" || phase === "HYDRATING_PINNED_TO_BOTTOM")
+			if (phase === "USER_BROWSING_HISTORY") {
+				return false
+			}
+			// If Virtuoso reports the user is not at the bottom outside hydration, do not yank them down
+			if (isAtBottom === false && phase !== "HYDRATING_PINNED_TO_BOTTOM") {
+				return false
+			}
+			const follow = isStreaming || phase === "ANCHORED_FOLLOWING" || phase === "HYDRATING_PINNED_TO_BOTTOM"
 			return follow ? "auto" : false
 		},
 		[isStreaming],
@@ -424,7 +430,8 @@ export function useScrollLifecycle({
 			isAtBottomRef.current = isAtBottom
 
 			// If a programmatic navigation is in progress, don't change phase or auto-scroll
-			const navInProgress = performance.now() - navigationStartedAtRef.current < 2000
+			const navInProgress =
+				navigationStartedAtRef.current > 0 && performance.now() - navigationStartedAtRef.current < 2000
 			if (navInProgress) {
 				return
 			}
@@ -436,8 +443,17 @@ export function useScrollLifecycle({
 					}
 					return
 				}
-				// Ignore transient isAtBottom=true layout shifts right after user scrolled up
-				if (isAtBottom && performance.now() - lastUserScrollInputRef.current > 1000) {
+				// Only re-enter ANCHORED_FOLLOWING if the user actively scrolled down to the physical bottom
+				const container = scrollContainerRef.current
+				const isPhysicallyAtBottom = container
+					? container.scrollTop + container.clientHeight >= container.scrollHeight - 4
+					: isAtBottom
+				if (
+					isAtBottom &&
+					isPhysicallyAtBottom &&
+					lastUserScrollDirectionRef.current === "down" &&
+					performance.now() - lastUserScrollInputRef.current > 300
+				) {
 					enterAnchoredFollowing()
 					setShowScrollToBottom(false)
 				} else if (!isAtBottom) {
@@ -482,9 +498,18 @@ export function useScrollLifecycle({
 		(event: Event) => {
 			const wheelEvent = event as WheelEvent
 			const targetEl = wheelEvent.target as HTMLElement | null
-			// Ignore wheel events inside nested scrollable containers (e.g., expanded WorkGroupRow)
-			if (targetEl?.closest?.(".work-group-scroll")) {
-				return
+			// Only ignore wheel events inside nested scrollable containers if that container can actually scroll in this direction
+			const workScrollEl = targetEl?.closest?.(".work-group-scroll") as HTMLElement | null
+			if (workScrollEl) {
+				const canScrollNested =
+					wheelEvent.deltaY < 0
+						? workScrollEl.scrollTop > 0
+						: wheelEvent.deltaY > 0
+							? workScrollEl.scrollTop + workScrollEl.clientHeight < workScrollEl.scrollHeight - 1
+							: true
+				if (canScrollNested) {
+					return
+				}
 			}
 			const isInside =
 				scrollContainerRef.current?.contains(wheelEvent.target as Node) ||
@@ -496,7 +521,10 @@ export function useScrollLifecycle({
 
 				// Only disengage anchored follow when scrolling UP.
 				if (wheelEvent.deltaY < 0) {
+					lastUserScrollDirectionRef.current = "up"
 					enterUserBrowsingHistory("wheel-up")
+				} else if (wheelEvent.deltaY > 0) {
+					lastUserScrollDirectionRef.current = "down"
 				}
 			}
 		},
@@ -547,12 +575,33 @@ export function useScrollLifecycle({
 
 	const handlePointerActiveScroll = useCallback(
 		(event: Event) => {
-			if (!pointerScrollActiveRef.current) {
+			const scrollTarget = event.target
+			if (!(scrollTarget instanceof HTMLElement)) {
 				return
 			}
 
-			const scrollTarget = event.target
-			if (!(scrollTarget instanceof HTMLElement)) {
+			// Detect upward scroll on the main chat container even without pointerdown (e.g., scrollbar drag or momentum)
+			if (scrollContainerRef.current && scrollTarget === scrollContainerRef.current) {
+				const prevTop = lastContainerScrollTopRef.current
+				const nextTop = scrollTarget.scrollTop
+				lastContainerScrollTopRef.current = nextTop
+				if (
+					prevTop !== null &&
+					nextTop < prevTop - 2 &&
+					scrollRafIdRef.current === null &&
+					!isClickingScrollToBottomRef.current &&
+					!isHydratingRef.current
+				) {
+					lastUserScrollDirectionRef.current = "up"
+					enterUserBrowsingHistory("pointer-scroll-up")
+					return
+				} else if (prevTop !== null && nextTop > prevTop + 2) {
+					lastUserScrollDirectionRef.current = "down"
+					lastUserScrollInputRef.current = performance.now()
+				}
+			}
+
+			if (!pointerScrollActiveRef.current) {
 				return
 			}
 

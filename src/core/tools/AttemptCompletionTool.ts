@@ -271,6 +271,7 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 		// Force final token usage update before emitting TaskCompleted.
 		// This ensures the latest stats are captured regardless of throttle timer.
 		task.emitFinalTokenUsageUpdate()
+		task.lifecycleManager?.recordTelemetry("completed")
 		task.emit(MirrorVSEventName.TaskCompleted, task.taskId, task.getTokenUsage(), task.toolUsage)
 	}
 }

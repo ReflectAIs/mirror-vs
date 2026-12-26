@@ -1774,5 +1774,37 @@ describe("Context Management", () => {
 			})
 			expect(willRunWithCap).toBe(true)
 		})
+
+		it("forceContextReduction reduces the conversation even when the local token estimate is far below every threshold", async () => {
+			// A custom proxy can reject a request for exceeding its real context
+			// window while the local estimate (based on the configured window)
+			// stays tiny. The provider's error is authoritative, so the forced
+			// path must reduce regardless of the threshold gates.
+			const modelInfo = createModelInfo(200000, 30000)
+			const localMessages: ApiMessage[] = [
+				{ role: "user", content: "First message" },
+				{ role: "assistant", content: "Second message" },
+				{ role: "user", content: "Third message" },
+				{ role: "assistant", content: "Fourth message" },
+				{ role: "user", content: "Fifth message" },
+			]
+			const result = await manageContext({
+				messages: localMessages,
+				totalTokens: 100, // far below any threshold
+				contextWindow: modelInfo.contextWindow,
+				maxTokens: modelInfo.maxTokens,
+				apiHandler: mockApiHandler,
+				autoCondenseContext: false,
+				autoCondenseContextPercent: 100,
+				systemPrompt: "System prompt",
+				taskId,
+				profileThresholds: {},
+				currentProfileId: "default",
+				forceContextReduction: true,
+			})
+
+			// Either condensation or sliding-window truncation must have happened.
+			expect(result.summary.length > 0 || result.truncationId !== undefined).toBe(true)
+		})
 	})
 })

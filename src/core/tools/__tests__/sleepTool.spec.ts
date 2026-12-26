@@ -64,4 +64,29 @@ describe("SleepTool", () => {
 		await sleepTool.execute({ seconds: 1, reason: "Waiting on build" }, mockTask, mockCallbacks)
 		expect(results[0]).toContain("1 terminal process(es) still executing.")
 	})
+
+	it("wakes early on user steering message and emits work_note countdown", async () => {
+		mockTask.say = vi.fn().mockResolvedValue(undefined)
+		setTimeout(() => {
+			mockTask.inBetweenMessages = [{ text: "check now" }]
+		}, 150)
+
+		const start = Date.now()
+		await sleepTool.execute({ seconds: 10, reason: "Waiting for harness" }, mockTask, mockCallbacks)
+		const duration = Date.now() - start
+
+		expect(duration).toBeLessThan(1000)
+		expect(mockTask.say).toHaveBeenCalledWith(
+			"text",
+			expect.stringContaining("<work_note>Sleeping"),
+			undefined,
+			true,
+		)
+		expect(mockTask.say).toHaveBeenCalledWith(
+			"text",
+			expect.stringContaining("<work_note>Paused for"),
+			undefined,
+			false,
+		)
+	})
 })

@@ -7,6 +7,7 @@ import { type WebviewMessage } from "@mirror-vs/types"
 
 import { MirrorProvider } from "../MirrorProvider"
 import { openFile } from "../../../integrations/misc/open-file"
+import { streamingFileProvider } from "../../../integrations/editor/StreamingFileProvider"
 import { saveImage, openImage } from "../../../integrations/misc/image-handler"
 import { openMention } from "../../mentions"
 import { isPathOutsideWorkspace } from "../../../utils/pathUtils"
@@ -39,10 +40,16 @@ export async function handleOpenFile(provider: MirrorProvider, message: WebviewM
 		line?: number
 		endLine?: number
 		preview?: boolean
+		streaming?: boolean
 	}
 
 	const line = values.line ?? parsedLine
 	const endLine = values.endLine ?? parsedEndLine
+
+	if (values.streaming) {
+		await streamingFileProvider.open(filePath, values.content, line)
+		return
+	}
 
 	openFile(filePath, {
 		...values,

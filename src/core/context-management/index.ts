@@ -26,7 +26,7 @@ export const STUB_SNIPPET_CHARS = 300
 export interface CompactStaleToolResultsOptions {
 	/** Number of most recent messages to keep completely untouched (default: 12) */
 	keepRecentMessages?: number
-	/** Minimum character length of a tool_result before compacting (default: 1500) */
+	/** Minimum character length of a tool_result before compacting (default: 4500) */
 	minChars?: number
 	/**
 	 * Block size for quantizing the compaction cutoff index so older prefixes stay
@@ -52,7 +52,7 @@ export function compactStaleToolResults(
 	options?: CompactStaleToolResultsOptions,
 ): CompactStaleToolResultsResult {
 	const keepRecentMessages = options?.keepRecentMessages ?? 12
-	const minChars = options?.minChars ?? 1500
+	const minChars = options?.minChars ?? 4500
 	const quantizeBlockSize = Math.max(1, options?.quantizeBlockSize ?? 4)
 
 	const rawCutoff = messages.length - keepRecentMessages
@@ -150,6 +150,10 @@ export function compactStaleToolResults(
 			}
 
 			const toolLabel = typeof block.tool_use_id === "string" ? toolUseMeta.get(block.tool_use_id) : undefined
+			// Never compact active skill instructions or SKILL.md reads — compacting them forces repeated re-reads
+			if (toolLabel && (toolLabel.startsWith("skill") || /SKILL\.md/i.test(toolLabel))) {
+				return block
+			}
 			const labelPart = toolLabel ? `${toolLabel}, ` : ""
 			const snippet = snippetFromToolResultContent(block.content)
 			const stub = snippet
@@ -396,6 +400,14 @@ export type ContextManagementOptions = {
 	mirrorIgnoreController?: MirrorIgnoreController
 	/** When false, do not auto-truncate on condensation failure; return needsTruncationApproval instead */
 	allowTruncationFallback?: boolean
+	/**
+	 * When true, reduce the conversation unconditionally, ignoring the local
+	 * token estimate and threshold gates. Used after the provider itself
+	 * rejected the request for exceeding its context window — the provider's
+	 * error is authoritative, and the local estimate may be wrong (e.g. a
+	 * custom proxy whose real limit is smaller than the configured window).
+	 */
+	forceContextReduction?: boolean
 }
 
 export type ContextManagementResult = SummarizeResponse & {
@@ -432,6 +444,7 @@ export async function manageContext({
 	cwd,
 	mirrorIgnoreController,
 	allowTruncationFallback = true,
+	forceContextReduction = false,
 }: ContextManagementOptions): Promise<ContextManagementResult> {
 	let error: string | undefined
 	let errorDetails: string | undefined
@@ -482,13 +495,18 @@ export async function manageContext({
 		}
 	}
 
-	if (autoCondenseContext) {
+	if (autoCondenseContext || forceContextReduction) {
 		const contextPercent = (100 * prevContextTokens) / contextWindow
 		const exceededAbsoluteThreshold =
 			maxContextTokensBeforeCondense !== undefined && prevContextTokens >= maxContextTokensBeforeCondense
-		if (contextPercent >= effectiveThreshold || prevContextTokens > allowedTokens || exceededAbsoluteThreshold) {
+		if (
+			forceContextReduction ||
+			contextPercent >= effectiveThreshold ||
+			prevContextTokens > allowedTokens ||
+			exceededAbsoluteThreshold
+		) {
 			// Attempt to intelligently condense the context
-			const result = await summarizeConversation({
+			let result = await summarizeConversation({
 				messages: workingMessages,
 				apiHandler,
 				systemPrompt,
@@ -501,6 +519,42 @@ export async function manageContext({
 				cwd,
 				mirrorIgnoreController,
 			})
+
+			// Never accept condensation that increased context tokens — redo without
+			// optional folded-file / environment bloat, and reject if still larger.
+			if (
+				!result.error &&
+				result.newContextTokens !== undefined &&
+				prevContextTokens > 0 &&
+				result.newContextTokens >= prevContextTokens
+			) {
+				const leanResult = await summarizeConversation({
+					messages: workingMessages,
+					apiHandler,
+					systemPrompt,
+					taskId,
+					isAutomaticTrigger: true,
+					customCondensingPrompt,
+					metadata,
+					cwd,
+					mirrorIgnoreController,
+				})
+				if (
+					!leanResult.error &&
+					leanResult.newContextTokens !== undefined &&
+					leanResult.newContextTokens < prevContextTokens
+				) {
+					result = leanResult
+				} else {
+					result = {
+						messages,
+						summary: "",
+						cost: result.cost + (leanResult.cost ?? 0),
+						error: "Context condensation did not reduce token count",
+					}
+				}
+			}
+
 			if (result.error) {
 				error = result.error
 				errorDetails = result.errorDetails
@@ -512,7 +566,7 @@ export async function manageContext({
 	}
 
 	// Fall back to sliding window truncation if needed
-	if (prevContextTokens > allowedTokens) {
+	if (forceContextReduction || prevContextTokens > allowedTokens) {
 		if (!allowTruncationFallback) {
 			return {
 				messages,
@@ -525,29 +579,24 @@ export async function manageContext({
 			}
 		}
 
-		const truncationResult = truncateConversation(workingMessages, 0.5, taskId)
-
-		// Calculate new context tokens after truncation by counting non-truncated messages
-		// Messages with truncationParent are hidden, so we count only those without it
-		const effectiveMessages = truncationResult.messages.filter(
-			(msg) => !msg.truncationParent && !msg.isTruncationMarker,
+		const { accepted, truncationResult, newContextTokensAfterTruncation } = await truncateWithTokenReduction(
+			workingMessages,
+			prevContextTokens,
+			systemPrompt,
+			apiHandler,
+			taskId,
 		)
 
-		// Include system prompt tokens so this value matches what we send to the API.
-		// Note: `prevContextTokens` is computed locally here (totalTokens + lastMessageTokens).
-		// Collect every block (system prompt + visible messages) and count them in a single
-		// call: token counting is additive over blocks, and one batched call avoids N
-		// sequential worker round-trips on long conversations.
-		const blocksToCount: Array<Anthropic.Messages.ContentBlockParam> = [{ type: "text", text: systemPrompt }]
-		for (const msg of effectiveMessages) {
-			const content = msg.content
-			if (Array.isArray(content)) {
-				blocksToCount.push(...content)
-			} else if (typeof content === "string") {
-				blocksToCount.push({ type: "text", text: content })
+		if (!accepted) {
+			return {
+				messages,
+				prevContextTokens,
+				summary: "",
+				cost,
+				error,
+				errorDetails,
 			}
 		}
-		const newContextTokensAfterTruncation = await estimateTokenCount(blocksToCount, apiHandler)
 
 		return {
 			messages: truncationResult.messages,
@@ -563,4 +612,62 @@ export async function manageContext({
 	}
 	// No truncation or condensation needed (return compacted messages if any stale tool results were trimmed)
 	return { messages: workingMessages, summary: "", cost, prevContextTokens, error, errorDetails }
+}
+
+async function countEffectiveContextTokens(
+	messages: ApiMessage[],
+	systemPrompt: string,
+	apiHandler: ApiHandler,
+): Promise<number> {
+	const effectiveMessages = messages.filter((msg) => !msg.truncationParent && !msg.isTruncationMarker)
+	const blocksToCount: Array<Anthropic.Messages.ContentBlockParam> = [{ type: "text", text: systemPrompt }]
+	for (const msg of effectiveMessages) {
+		const content = msg.content
+		if (Array.isArray(content)) {
+			blocksToCount.push(...content)
+		} else if (typeof content === "string") {
+			blocksToCount.push({ type: "text", text: content })
+		}
+	}
+	return estimateTokenCount(blocksToCount, apiHandler)
+}
+
+/**
+ * Truncates conversation with a strict token-reduction guarantee: if 50%
+ * truncation still yields >= prevContextTokens, retries more aggressively
+ * (75%, 90% + micro-compaction) and never accepts a result that increases tokens.
+ */
+export async function truncateWithTokenReduction(
+	messages: ApiMessage[],
+	prevContextTokens: number,
+	systemPrompt: string,
+	apiHandler: ApiHandler,
+	taskId: string,
+): Promise<{
+	accepted: boolean
+	truncationResult: TruncationResult
+	newContextTokensAfterTruncation: number
+}> {
+	let bestResult = truncateConversation(messages, 0.5, taskId)
+	let bestTokens = await countEffectiveContextTokens(bestResult.messages, systemPrompt, apiHandler)
+
+	if (prevContextTokens <= 0 || bestTokens < prevContextTokens) {
+		return { accepted: true, truncationResult: bestResult, newContextTokensAfterTruncation: bestTokens }
+	}
+
+	for (const frac of [0.75, 0.9]) {
+		const candidate = truncateConversation(messages, frac, taskId)
+		const compacted = compactStaleToolResults(candidate.messages, { keepRecentMessages: 2, minChars: 800 })
+		const candidateMessages = compacted.compactedCount > 0 ? compacted.messages : candidate.messages
+		const candidateTokens = await countEffectiveContextTokens(candidateMessages, systemPrompt, apiHandler)
+		if (candidateTokens < bestTokens) {
+			bestResult = { ...candidate, messages: candidateMessages }
+			bestTokens = candidateTokens
+		}
+		if (bestTokens < prevContextTokens) {
+			return { accepted: true, truncationResult: bestResult, newContextTokensAfterTruncation: bestTokens }
+		}
+	}
+
+	return { accepted: false, truncationResult: bestResult, newContextTokensAfterTruncation: bestTokens }
 }

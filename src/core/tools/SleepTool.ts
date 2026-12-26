@@ -20,10 +20,18 @@ export class SleepTool extends BaseTool<"sleep"> {
 		const start = Date.now()
 		const targetMs = seconds * 1000
 		const initialBusyTerminals = TerminalRegistry.getTerminals(true, task.taskId).length
+		let lastAnnouncedSec = -1
 
-		// Sleep in short intervals (100ms) to allow prompt abort or early wake when background commands complete
+		// Sleep in short intervals (200ms) to allow prompt abort, user steering, or early wake when background commands complete
 		while (Date.now() - start < targetMs) {
 			if (task.abort || task.abandoned) {
+				break
+			}
+
+			// Wake up early if the user sent a steering/queued message while sleeping
+			const hasUserMessage =
+				(task.inBetweenMessages?.length ?? 0) > 0 || (task.messageQueueService?.messages?.length ?? 0) > 0
+			if (hasUserMessage) {
 				break
 			}
 
@@ -36,6 +44,17 @@ export class SleepTool extends BaseTool<"sleep"> {
 			}
 
 			const remainingMs = targetMs - (Date.now() - start)
+			const remainingSec = Math.max(1, Math.ceil(remainingMs / 1000))
+			if (remainingSec !== lastAnnouncedSec) {
+				lastAnnouncedSec = remainingSec
+				await task.say?.(
+					"text",
+					`<work_note>Sleeping ${remainingSec}s (${reason})...</work_note>`,
+					undefined,
+					true,
+				)
+			}
+
 			await new Promise((resolve) => setTimeout(resolve, Math.min(remainingMs, 200)))
 		}
 
@@ -49,6 +68,10 @@ export class SleepTool extends BaseTool<"sleep"> {
 			resultMsg += ` All background terminal processes for this task have finished.`
 		} else {
 			resultMsg += ` Ready for next step.`
+		}
+
+		if (lastAnnouncedSec !== -1) {
+			await task.say?.("text", `<work_note>${resultMsg}</work_note>`, undefined, false)
 		}
 
 		pushToolResult(resultMsg)

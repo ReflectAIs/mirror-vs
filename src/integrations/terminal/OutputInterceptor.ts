@@ -143,6 +143,9 @@ export class OutputInterceptor {
 	private diagnosticHighlights: string[] = []
 	private diagnosticHighlightsBytes: number = 0
 	private seenHighlights: Set<string> = new Set()
+	/** Coarse counts across the full output for the compact summary. */
+	private errorCount: number = 0
+	private warningCount: number = 0
 	private static readonly MAX_DIAGNOSTIC_HIGHLIGHTS = 15
 	private static readonly MAX_DIAGNOSTIC_BYTES = 2048
 	private static readonly DIAGNOSTIC_LINE_REGEX =
@@ -181,6 +184,14 @@ export class OutputInterceptor {
 	write(chunk: string): void {
 		const chunkBytes = Buffer.byteLength(chunk, "utf8")
 		this.totalBytes += chunkBytes
+
+		// Coarse error/warning counts for the compact summary (approximate per chunk).
+		this.errorCount += (
+			chunk.match(
+				/(?:^|\s)(?:error:|error\[|fatal:|panic:|traceback\b|uncaught\b|unhandled\b|ERR!|FAIL\b|(?:[A-Za-z]*Error|Exception):)/gim,
+			) ?? []
+		).length
+		this.warningCount += (chunk.match(/\bwarn(?:ing)?\b/gi) ?? []).length
 
 		// Always update the head/tail preview buffers
 		this.addToPreviewBuffers(chunk)
@@ -482,6 +493,18 @@ export class OutputInterceptor {
 	 */
 	getArtifactId(): string {
 		return path.basename(this.artifactPath)
+	}
+
+	/**
+	 * Compact structured summary of the full output for the model: error/warning
+	 * counts plus the key diagnostic lines captured from the omitted middle.
+	 */
+	getSummary(): { errorCount: number; warningCount: number; highlights: string[] } {
+		return {
+			errorCount: this.errorCount,
+			warningCount: this.warningCount,
+			highlights: [...this.diagnosticHighlights],
+		}
 	}
 
 	/**

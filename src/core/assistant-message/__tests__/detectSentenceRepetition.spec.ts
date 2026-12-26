@@ -134,5 +134,64 @@ I will now create a test to verify the fix, and then update the settings compone
 			const result = detectSentenceRepetition(normalText)
 			expect(result.hasLoop).toBe(false)
 		})
+
+		it("detects short-phrase hesitation loops in reasoning streams", () => {
+			const hesitationLoop = `
+Let me go.
+OK writing.
+Let me write the file.
+Let me write.
+Let me write it.
+Let me write.
+OK.
+Let me write the file.
+Let me write.
+Let me write.
+`
+			const result = detectSentenceRepetition(hesitationLoop)
+			expect(result.hasLoop).toBe(true)
+			expect(result.reason).toBe("low_diversity_tail")
+		})
+
+		it("does NOT flag distinct structured bullet lists with shared domain terms", () => {
+			const edgeList = `
+Let me zoom the image mentally. Edges visible:
+- N1-N2
+- N1-N3
+- N1 to right edge (not a node)
+- N2-N3 (horizontal line)
+- N2-N4 (diagonal down-right)
+- N2 to left edge
+- N3-N4 (diagonal down-left)
+- N4 to bottom edge
+`
+			expect(detectSentenceRepetition(edgeList).hasLoop).toBe(false)
+		})
+
+		it("does NOT flag repeated lines inside fenced code blocks", () => {
+			const codeSnippet = `
+Current params:
+\`\`\`ts
+const params = [
+  ...cohortParams,
+  ...negStatuses,
+  ...negStatuses,
+  ...posStatuses,
+  ...posStatuses,
+  ...posStatuses,
+];
+\`\`\`
+
+New:
+\`\`\`ts
+const params = [
+  ...cohortParams,
+  ...negStatuses,
+  ...posStatuses,
+];
+\`\`\`
+`
+			expect(detectSentenceRepetition(codeSnippet).hasLoop).toBe(false)
+		})
 	})
 })

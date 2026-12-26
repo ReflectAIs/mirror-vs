@@ -14,9 +14,9 @@ export function getCapabilitiesSection(
 CAPABILITIES
 
 - Tools for CLI commands, file listing, regex search, read/write files, and follow-up questions.${imageBullet}
-- \`environment_details\` provides workspace context at '${cwd}'. Use \`get_workspace_file_tree\` for full tree refresh, \`get_workspace_pulse\` for project health, and \`get_git_status\` for detailed git status when needed.
+- \`environment_details\` provides workspace context at '${cwd}'. Use \`get_workspace_file_tree\`, \`get_workspace_pulse\`, and \`get_git_status\` to refresh context when needed.
 - \`read_session_context\` retrieves shared selective context between tabs in your current session (sibling awareness, auto-extracted knowledge, user notes).
-- Commands run in the user's VSCode terminal — prefer complex CLI commands over scripts.${
+- Commands run in the user's VSCode terminal — run focused CLI commands directly (use temporary/test scripts only when multi-step verification requires them).${
 		mcpHub
 			? `
 - You have access to MCP servers that may provide additional tools and resources.

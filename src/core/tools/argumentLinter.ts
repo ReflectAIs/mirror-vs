@@ -79,6 +79,7 @@ const FAST_READ_ONLY_COMMANDS = [
 	"git branch",
 	"git ls-files",
 	"git rev-parse",
+	"unzip -l",
 	"node -e",
 	"python3 -c",
 ]
@@ -90,6 +91,21 @@ export function isFastReadOnlyCommand(stage: string): boolean {
 		.trim()
 		.toLowerCase()
 	return FAST_READ_ONLY_COMMANDS.some((cmd) => normalized === cmd || normalized.startsWith(`${cmd} `))
+}
+
+/**
+ * Peel leading `cd <dir> &&` / `VAR=value` prefixes so the real producer of a
+ * pipeline stage is inspected. Without this, `cd src && grep -n x file | head`
+ * looks like a non-fast command and gets blocked.
+ */
+function producerStage(stage: string): string {
+	let s = stage.trim()
+	for (let i = 0; i < 4; i++) {
+		const next = s.replace(/^cd\s+[^&;]+\s*(?:&&|;)\s*/, "").replace(/^[A-Za-z_][A-Za-z0-9_]*=\S+\s+/, "")
+		if (next === s) break
+		s = next
+	}
+	return s
 }
 
 /**
@@ -130,9 +146,12 @@ export const DEFAULT_ARGUMENT_LINT_RULES: ArgumentLintRule[] = [
 			const last = stages[stages.length - 1]
 			if (!/^(?:tail|head)\b/.test(last)) return null
 			if (/^tail\s+.*-f\b/.test(last)) return null
-			// Fast read-only producers (`find . | head -50`, `git diff | head -80`)
-			// keep their exit code and are a normal inspection idiom, so allow them.
-			if (isFastReadOnlyCommand(stages[0])) return null
+			// Only block when the producer is a genuinely long-running command.
+			// Reading a file or grepping a tree and limiting the preview is a
+			// normal inspection idiom and keeps its exit code under pipefail.
+			// `cd src && grep ... | head` must be judged on the real producer.
+			if (isFastReadOnlyCommand(producerStage(stages[0]))) return null
+			if (stages.slice(0, -1).every((stage) => isFastReadOnlyCommand(producerStage(stage)))) return null
 			return "long-command-piped-to-tail"
 		},
 	},

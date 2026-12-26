@@ -23,6 +23,7 @@ import { releaseDeviceOverlayForTask } from "../tools/DeviceActionTool"
 // task persistence
 import { readApiMessages } from "../task-persistence"
 import type { ApiMessage } from "../task-persistence"
+import { buildTaskTelemetry, saveTaskTelemetry, type TaskFinalStatus } from "./taskTelemetry"
 
 import type { Task } from "./Task"
 
@@ -180,6 +181,7 @@ export class TaskLifecycle {
 			) {
 				return
 			}
+			this.recordTelemetry("errored")
 			throw error
 		}
 	}
@@ -511,6 +513,27 @@ export class TaskLifecycle {
 		this.task.debouncedEmitTokenUsage.flush()
 	}
 
+	/**
+	 * Record a lightweight per-task telemetry snapshot (tokens, model calls,
+	 * tool calls, wall-clock duration, final status) next to the task files.
+	 * Best-effort: never blocks or fails task completion.
+	 */
+	public recordTelemetry(status: TaskFinalStatus): void {
+		try {
+			const telemetry = buildTaskTelemetry({
+				taskId: this.task.taskId,
+				status,
+				createdAt: this.task.createdAt,
+				messages: this.task.mirrorMessages,
+				tokenUsage: this.task.getTokenUsage(),
+				toolUsage: this.task.toolUsage,
+			})
+			void saveTaskTelemetry(telemetry, this.task.globalStoragePath)
+		} catch (error) {
+			console.error("[TaskLifecycle] Failed to record telemetry:", error)
+		}
+	}
+
 	public async abortTask(isAbandoned = false) {
 		// Aborting task
 
@@ -538,6 +561,7 @@ export class TaskLifecycle {
 
 		// Force final token usage update before abort event
 		this.emitFinalTokenUsageUpdate()
+		this.recordTelemetry(isAbandoned ? "interrupted" : "cancelled")
 
 		this.task.emit(MirrorVSEventName.TaskAborted)
 

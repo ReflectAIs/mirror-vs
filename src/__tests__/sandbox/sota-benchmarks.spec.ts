@@ -310,7 +310,9 @@ describe("Mirror VS SOTA Before-vs-After Sandboxed Suite", () => {
 				),
 			])
 
-			expect(warm.length).toBe(cold.length)
+			// The warm scan asks for a smaller limit (30 vs 50), so it returns
+			// min(cold.length, 30) files — not necessarily the same count.
+			expect(warm.length).toBe(Math.min(cold.length, 30))
 			expect(recovered).toBe(textToolSamples.length)
 			expect(skelPct).toBeGreaterThanOrEqual(70)
 

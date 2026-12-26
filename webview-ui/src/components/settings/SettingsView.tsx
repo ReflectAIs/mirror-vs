@@ -281,16 +281,27 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 	const apiConfiguration = useMemo(() => cachedState.apiConfiguration ?? {}, [cachedState.apiConfiguration])
 
 	useEffect(() => {
-		// Update only when currentApiConfigName is changed.
-		// Expected to be triggered by loadApiConfiguration/upsertApiConfiguration.
-		if (prevApiConfigName.current === currentApiConfigName) {
+		// Sync when profile changes, or when there are no unsaved edits and extensionState updates
+		// (e.g. profile edited/loaded in another tab or switched in Normal/Advanced view).
+		if (prevApiConfigName.current !== currentApiConfigName) {
+			setCachedState((prevCachedState) => ({
+				...prevCachedState,
+				...extensionState,
+				settingsMode: prevCachedState.settingsMode,
+			}))
+			prevApiConfigName.current = currentApiConfigName
+			setChangeDetected(false)
 			return
 		}
-
-		setCachedState((prevCachedState) => ({ ...prevCachedState, ...extensionState }))
-		prevApiConfigName.current = currentApiConfigName
-		setChangeDetected(false)
-	}, [currentApiConfigName, extensionState])
+		if (!isChangeDetected) {
+			setCachedState((prevCachedState) => ({
+				...prevCachedState,
+				currentApiConfigName: extensionState.currentApiConfigName,
+				listApiConfigMeta: extensionState.listApiConfigMeta,
+				apiConfiguration: extensionState.apiConfiguration,
+			}))
+		}
+	}, [currentApiConfigName, extensionState, isChangeDetected])
 
 	// Bust the cache only when settings are newly imported (not on every streaming update)
 	const prevSettingsImportedAt = useRef(settingsImportedAt)
@@ -503,6 +514,8 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 					allowedMaxCost: allowedMaxCost ?? null,
 					autoCondenseContext,
 					autoCondenseContextPercent,
+					condenseProvider: condenseProvider ?? "",
+					condenseModelId: condenseModelId ?? "",
 					soundEnabled: soundEnabled ?? true,
 					soundVolume: soundVolume ?? 0.5,
 					ttsEnabled,
@@ -892,6 +905,14 @@ const SettingsView = forwardRef<SettingsViewRef, SettingsViewProps>(({ onDone, t
 						setApiConfigurationField={setApiConfigurationField}
 						setExperimentEnabled={setExperimentEnabled}
 						onSwitchToAdvanced={() => handleSwitchMode("advanced")}
+						onSelectConfig={(configName: string) =>
+							checkUnsaveChanges(() =>
+								vscode.postMessage({
+									type: "loadApiConfiguration",
+									text: configName,
+								}),
+							)
+						}
 					/>
 				</TabContent>
 			) : (

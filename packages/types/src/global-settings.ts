@@ -311,6 +311,12 @@ export const globalSettingsSchema = z.object({
 	sessionNames: z.record(z.string(), z.string()).optional(),
 
 	/**
+	 * Per-session sticky provider profile name.
+	 * Keyed by sessionId UUID so switching chats within a session preserves the model/profile.
+	 */
+	sessionProfiles: z.record(z.string(), z.string()).optional(),
+
+	/**
 	 * User-assigned display names for individual tasks/tabs.
 	 * Keyed by taskId.
 	 */

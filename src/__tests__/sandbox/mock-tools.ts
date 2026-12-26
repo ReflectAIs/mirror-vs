@@ -232,7 +232,7 @@ function handleApplyDiff(args: Record<string, unknown>, project: SandboxProject)
 		project.files[filePath] = updatedContent
 		return `Applied ${applied} diff hunk(s) to ${filePath}.`
 	}
-	return `Error: Could not apply diff to ${filePath}. Search content not found. Ensure SEARCH block matches exact lines from the file.`
+	return `Error: Could not apply diff to ${filePath}. Search content not found. Do NOT guess the SEARCH block again — call read_file on ${filePath} to inspect exact lines before retrying apply_diff.`
 }
 
 function handleSearchReplace(args: Record<string, unknown>, project: SandboxProject): string {

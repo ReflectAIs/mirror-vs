@@ -10,6 +10,7 @@ import { formatResponse } from "../prompts/responses"
 import { RecordSource } from "../context-tracking/FileContextTrackerTypes"
 import { fileExistsAtPath } from "../../utils/fs"
 import { EXPERIMENT_IDS, experiments } from "../../shared/experiments"
+import { streamingFileProvider } from "../../integrations/editor/StreamingFileProvider"
 import { sanitizeUnifiedDiff, computeDiffStats } from "../diff/stats"
 import type { ToolUse } from "../../shared/tools"
 
@@ -510,6 +511,10 @@ export class EditFileTool extends BaseTool<"edit_file"> {
 
 		const absolutePath = path.resolve(task.cwd, relPath)
 		const isOutsideWorkspace = isPathOutsideWorkspace(absolutePath)
+
+		if (oldString === "" && typeof block.params.new_string === "string" && block.params.new_string.length > 0) {
+			streamingFileProvider.update(absolutePath, block.params.new_string)
+		}
 
 		const sharedMessageProps: MirrorSayTool = {
 			tool: "appliedDiff",

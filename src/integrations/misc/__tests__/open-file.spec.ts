@@ -288,4 +288,44 @@ describe("openFile", () => {
 			expect(mockEditor.revealRange).toHaveBeenCalledWith(expect.anything(), 1) // InCenter
 		})
 	})
+
+	describe("binary and image files", () => {
+		it("opens image files with vscode.open instead of openTextDocument", async () => {
+			vi.mocked(vscode.workspace.fs.stat).mockResolvedValue({
+				type: vscode.FileType.File,
+				ctime: 0,
+				mtime: 0,
+				size: 1024,
+			})
+
+			await openFile("/tmp/th-dark-mid.png")
+
+			expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+				"vscode.open",
+				expect.objectContaining({ fsPath: "/tmp/th-dark-mid.png" }),
+			)
+			expect(vscode.workspace.openTextDocument).not.toHaveBeenCalled()
+			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+		})
+
+		it("falls back to vscode.open when openTextDocument reports a binary file", async () => {
+			vi.mocked(vscode.workspace.fs.stat).mockResolvedValue({
+				type: vscode.FileType.File,
+				ctime: 0,
+				mtime: 0,
+				size: 512,
+			})
+			vi.mocked(vscode.workspace.openTextDocument).mockRejectedValue(
+				new Error("File seems to be binary and cannot be opened as text"),
+			)
+
+			await openFile("/tmp/custom-binary.dat")
+
+			expect(vscode.commands.executeCommand).toHaveBeenCalledWith(
+				"vscode.open",
+				expect.objectContaining({ fsPath: "/tmp/custom-binary.dat" }),
+			)
+			expect(vscode.window.showErrorMessage).not.toHaveBeenCalled()
+		})
+	})
 })
