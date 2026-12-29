@@ -633,20 +633,24 @@ export function pruneHistoricalToolResults(
 			// In the normal fold zone use the regular threshold; in the hot-only zone (still inside
 			// keepRecentTurns) only fold results above the much higher hot threshold.
 			const foldThreshold = inNormalFold ? maxToolResultChars : maxHotToolResultChars
+			// Inside keepRecentTurns (hot-only zone), do not retroactively fold moderate
+			// superseded reads — mutating an earlier message right after an edit wipes out
+			// the provider's KV prefix cache hit on the very next turn.
+			const shouldFoldSuperseded = isSuperseded && (inNormalFold || textContent.length > maxHotToolResultChars)
 
-			// If not superseded, leave results under the applicable threshold untouched
-			if (!isSuperseded && textContent.length <= foldThreshold) {
+			// If not superseded (or deferred to preserve KV cache), leave results under threshold untouched
+			if (!shouldFoldSuperseded && textContent.length <= foldThreshold) {
 				return block
 			}
 			// Never fold a tiny superseded read: the digest saves nothing and the model
 			// loses the only copy of a small file's contents.
-			if (isSuperseded && textContent.length < MIN_SUPERSEDED_FOLD_CHARS) {
+			if (shouldFoldSuperseded && textContent.length < MIN_SUPERSEDED_FOLD_CHARS) {
 				return block
 			}
 
 			didModify = true
 
-			if (isSuperseded) {
+			if (shouldFoldSuperseded) {
 				const toolMeta = toolUseMap.get(toolResult.tool_use_id)
 				const pathDisplay = toolMeta?.path ? ` for '${toolMeta.path}'` : ""
 				// Return a compact DIGEST rather than a bare "superseded" notice.

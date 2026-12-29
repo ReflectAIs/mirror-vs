@@ -852,4 +852,40 @@ describe("pruneHistoricalToolResults", () => {
 		expect(digest).toContain("L3: func HandleRequest")
 		expect(digest).toContain("L5: pub fn process_batch")
 	})
+
+	it("defers folding moderate superseded reads inside keepRecentTurns to preserve KV prefix cache", () => {
+		const moderateBody = "1 | const value = 1\n".repeat(120) // ~2.1k chars: >= MIN_SUPERSEDED_FOLD_CHARS, <= maxHotToolResultChars
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "edit file" },
+			{
+				role: "assistant",
+				content: [{ type: "tool_use", id: "r1", name: "read_file", input: { path: "app.js" } }],
+			},
+			{ role: "user", content: [{ type: "tool_result", tool_use_id: "r1", content: moderateBody }] },
+			{
+				role: "assistant",
+				content: [{ type: "tool_use", id: "e1", name: "apply_diff", input: { path: "app.js", diff: "..." } }],
+			},
+			{
+				role: "user",
+				content: [
+					{
+						type: "tool_result",
+						tool_use_id: "e1",
+						content: "Edited region of 'app.js' now reads (lines 1-10 of 120):\n1 | const value = 2",
+					},
+				],
+			},
+			{ role: "assistant", content: "done" },
+			{ role: "user", content: "follow up" },
+		]
+
+		// Inside keepRecentTurns=6: moderate superseded read MUST stay verbatim (no cache cliff)
+		const kept = pruneHistoricalToolResults(messages, { keepRecentTurns: 6, pruneBlockSize: 1 })
+		expect((kept[2].content as any[])[0].content).toBe(moderateBody)
+
+		// Outside keepRecentTurns=1: superseded read folds normally to digest
+		const folded = pruneHistoricalToolResults(messages, { keepRecentTurns: 1, pruneBlockSize: 1 })
+		expect((folded[2].content as any[])[0].content).toContain("superseded by a later edit or re-read")
+	})
 })

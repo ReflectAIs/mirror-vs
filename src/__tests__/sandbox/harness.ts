@@ -243,22 +243,6 @@ const SANDBOX_TOOLS: OpenAI.Chat.ChatCompletionTool[] = [
 	{
 		type: "function",
 		function: {
-			name: "edit_file",
-			description: "Edit an existing file by replacing exact search text with replacement text.",
-			parameters: {
-				type: "object",
-				properties: {
-					path: { type: "string", description: "File path relative to the project root." },
-					search: { type: "string", description: "Exact string or lines to find in the file." },
-					replace: { type: "string", description: "Replacement string." },
-				},
-				required: ["path", "search", "replace"],
-			},
-		},
-	},
-	{
-		type: "function",
-		function: {
 			name: "search_files",
 			description: "Search for a regex pattern across project files.",
 			parameters: {
@@ -381,7 +365,7 @@ function buildLegacySystemPrompt(
 
 ## Tool Selection
 - Read unknown/new files: \`read_file\` | Search: \`search_files\` | List dir: \`list_files\`
-- Edit existing file: \`apply_diff\` or \`edit_file\` | Create new file: \`write_to_file\` | Shell: \`execute_command\`
+- Edit existing file: \`apply_diff\` (supports multiple SEARCH/REPLACE blocks in one call) | Create new file: \`write_to_file\` | Shell: \`execute_command\`
 - Done: \`attempt_completion\`
 
 ## Batching
@@ -445,7 +429,7 @@ function buildSystemPrompt(
 
 ## Tool Selection
 - Read unknown/new files: \`read_file\` | Search: \`search_files\` | List dir: \`list_files\`
-- Edit existing file: \`apply_diff\` or \`edit_file\` | Create new file: \`write_to_file\` | Shell: \`execute_command\`
+- Edit existing file: \`apply_diff\` (supports multiple SEARCH/REPLACE blocks in one call) | Create new file: \`write_to_file\` | Shell: \`execute_command\`
 - Done: \`attempt_completion\`
 
 ## Batching

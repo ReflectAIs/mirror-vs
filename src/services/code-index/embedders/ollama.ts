@@ -8,6 +8,21 @@ import { withValidationErrorHandling, sanitizeErrorMessage } from "../shared/val
 // Timeout constants for Ollama API requests
 const OLLAMA_EMBEDDING_TIMEOUT_MS = 60000 // 60 seconds for embedding requests
 const OLLAMA_VALIDATION_TIMEOUT_MS = 30000 // 30 seconds for validation requests
+const OLLAMA_MAX_EMBED_RETRIES = 3
+const OLLAMA_RETRY_BASE_DELAY_MS = 400
+
+function isTransientOllamaError(message: string): boolean {
+	const lower = message.toLowerCase()
+	return (
+		lower.includes("eof") ||
+		lower.includes("connection reset") ||
+		lower.includes("econnreset") ||
+		lower.includes("status 500") ||
+		lower.includes("status 503") ||
+		lower.includes("500 internal server error") ||
+		lower.includes("503 service unavailable")
+	)
+}
 
 /**
  * Implements the IEmbedder interface using a local Ollama instance.
@@ -15,6 +30,8 @@ const OLLAMA_VALIDATION_TIMEOUT_MS = 30000 // 30 seconds for validation requests
 export class CodeIndexOllamaEmbedder implements IEmbedder {
 	private readonly baseUrl: string
 	private readonly defaultModelId: string
+	/** Single-flight queue: local Ollama runners crash under parallel /tokenize calls. */
+	private requestQueue: Promise<void> = Promise.resolve()
 
 	constructor(options: ApiHandlerOptions) {
 		// Ensure ollamaBaseUrl and ollamaModelId exist on ApiHandlerOptions or add defaults
@@ -62,6 +79,44 @@ export class CodeIndexOllamaEmbedder implements IEmbedder {
 				})
 			: texts
 
+		return this.enqueue(() => this.sendEmbedRequestWithRetry(url, modelToUse, processedTexts))
+	}
+
+	private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+		const run = this.requestQueue.then(fn, fn)
+		this.requestQueue = run.then(
+			() => undefined,
+			() => undefined,
+		)
+		return run
+	}
+
+	private async sendEmbedRequestWithRetry(
+		url: string,
+		modelToUse: string,
+		processedTexts: string[],
+	): Promise<EmbeddingResponse> {
+		let lastError: unknown
+		for (let attempt = 0; attempt < OLLAMA_MAX_EMBED_RETRIES; attempt++) {
+			try {
+				return await this.sendEmbedRequest(url, modelToUse, processedTexts)
+			} catch (error: any) {
+				lastError = error
+				const msg = error instanceof Error ? error.message : String(error)
+				if (!isTransientOllamaError(msg) || attempt === OLLAMA_MAX_EMBED_RETRIES - 1) {
+					throw error
+				}
+				await new Promise((resolve) => setTimeout(resolve, OLLAMA_RETRY_BASE_DELAY_MS * 2 ** attempt))
+			}
+		}
+		throw lastError
+	}
+
+	private async sendEmbedRequest(
+		url: string,
+		modelToUse: string,
+		processedTexts: string[],
+	): Promise<EmbeddingResponse> {
 		try {
 			// Note: Standard Ollama API uses 'prompt' for single text, not 'input' for array.
 			// Implementing based on user's specific request structure.

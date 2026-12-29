@@ -5,6 +5,7 @@
  */
 import type { ConversationTrace, TurnTrace } from "./harness"
 import type { ToolInvocation } from "./mock-tools"
+import { isSubstantiveFinalAnswer } from "../../core/task/plainTextCompletion"
 
 export interface PerformanceReport {
 	scenarioName: string
@@ -115,9 +116,13 @@ export function analyzeTrace(trace: ConversationTrace): PerformanceReport {
 	const crossTurnRedundantReads = computeCrossTurnRedundantReads(trace)
 	const repeatedReasoningRatio = computeRepeatedReasoningRatio(turns)
 
-	// Wasted turns: turns with no tool calls, or only redundant reads
+	// Wasted turns: turns with no tool calls (excluding completions and substantive final answers),
+	// or turns with only redundant reads
 	const wastedTurns = turns.filter((t) => {
-		if (t.toolCalls.length === 0 && !t.isCompletion) return true
+		if (t.toolCalls.length === 0 && !t.isCompletion) {
+			if (t.assistantText && isSubstantiveFinalAnswer(t.assistantText)) return false
+			return true
+		}
 		// All tool calls in this turn are redundant reads
 		if (
 			t.toolCalls.length > 0 &&
@@ -160,12 +165,14 @@ export function analyzeTrace(trace: ConversationTrace): PerformanceReport {
 	// 1. Completion: 35 points
 	const completionScore = trace.completed ? 35 : 0
 
-	// 2. Turn Efficiency: 25 points
+	// 2. Turn Efficiency: 25 points (normalized per prompt segment for multi-turn chains)
+	const segmentCount = Math.max(1, trace.segments?.length ?? 1)
+	const effectiveTurns = segmentCount > 1 ? turns.length / segmentCount : turns.length
 	let turnScore = 0
 	if (trace.completed) {
-		if (turns.length <= 2) turnScore = 25
-		else if (turns.length <= 4) turnScore = 20
-		else if (turns.length <= 6) turnScore = 15
+		if (effectiveTurns <= 2) turnScore = 25
+		else if (effectiveTurns <= 4) turnScore = 20
+		else if (effectiveTurns <= 6) turnScore = 15
 		else turnScore = 10
 	}
 
