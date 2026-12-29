@@ -9,7 +9,7 @@ interface ThinkingSelectorProps {
 	className?: string
 }
 
-export type ThinkingOption = "none" | "low" | "medium" | "high"
+export type ThinkingOption = "auto" | "none" | "low" | "medium" | "high"
 
 export const ThinkingSelector: React.FC<ThinkingSelectorProps> = ({ className }) => {
 	const { apiConfiguration, setApiConfiguration } = useExtensionState()
@@ -19,7 +19,7 @@ export const ThinkingSelector: React.FC<ThinkingSelectorProps> = ({ className })
 
 	const currentEffort: ThinkingOption = isThinkingDisabled
 		? "none"
-		: rawEffort === "low" || rawEffort === "high" || rawEffort === "medium"
+		: rawEffort === "auto" || rawEffort === "low" || rawEffort === "high" || rawEffort === "medium"
 			? rawEffort
 			: "medium"
 
@@ -32,6 +32,18 @@ export const ThinkingSelector: React.FC<ThinkingSelectorProps> = ({ className })
 					reasoningEffort: "none" as const,
 					enableReasoningEffort: false,
 					modelMaxThinkingTokens: 0,
+				}
+				setApiConfiguration(updatedConfig)
+				vscode.postMessage({
+					type: "modelChange",
+					apiConfiguration: updatedConfig,
+				})
+			} else if (value === "auto") {
+				const updatedConfig = {
+					...apiConfiguration,
+					reasoningEffort: "auto" as any,
+					enableReasoningEffort: true,
+					...(apiConfiguration?.modelMaxThinkingTokens === 0 ? { modelMaxThinkingTokens: undefined } : {}),
 				}
 				setApiConfiguration(updatedConfig)
 				vscode.postMessage({
@@ -57,6 +69,8 @@ export const ThinkingSelector: React.FC<ThinkingSelectorProps> = ({ className })
 
 	const getTooltipText = (effort: ThinkingOption) => {
 		switch (effort) {
+			case "auto":
+				return "Auto Thinking Mode: Uses Medium on initial/error turns and Low on routine edits, tests, and follow-ups"
 			case "none":
 				return "No Thinking: Reasoning disabled for instant responses and zero thinking tokens"
 			case "low":
@@ -85,6 +99,12 @@ export const ThinkingSelector: React.FC<ThinkingSelectorProps> = ({ className })
 						backgroundRepeat: "no-repeat",
 						backgroundSize: "14px 14px",
 					}}>
+					<option
+						key="auto"
+						value="auto"
+						className="bg-vscode-dropdown-background text-vscode-dropdown-foreground">
+						Auto
+					</option>
 					<option
 						key="none"
 						value="none"

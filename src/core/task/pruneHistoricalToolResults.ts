@@ -1,12 +1,27 @@
 import { Anthropic } from "@anthropic-ai/sdk"
 import { ApiMessage } from "../task-persistence/apiMessages"
+import { isShellReadCommand } from "../tools/helpers/readBudget"
 
 export interface PruneHistoricalToolResultsOptions {
 	/**
 	 * Number of recent turns (user/assistant pairs) to keep 100% unpruned in active working memory.
-	 * Default: 12 turns (preserves full working context during multi-file exploration and edits).
+	 * Default: 6 turns. A larger window means short (7-9 turn) tasks never fold the turn-0 read
+	 * and re-send it verbatim on every later request.
 	 */
 	keepRecentTurns?: number
+	/**
+	 * Size-aware hot window: a tool result larger than `maxHotToolResultChars` is folded once it is
+	 * older than this many turns, even if it still sits inside `keepRecentTurns`. One 2000-line read
+	 * is ~15k tokens, so leaving it in the window dominates the cost of every later turn.
+	 * Default: 2 turns. Set to 0 to disable the size-aware fold.
+	 */
+	hotResultTurns?: number
+	/**
+	 * Character threshold above which a tool result is considered "hot" (see `hotResultTurns`).
+	 * Kept well above `maxToolResultChars` so ordinary small outputs stay byte-identical.
+	 * Default: 8000 characters (~2000 tokens).
+	 */
+	maxHotToolResultChars?: number
 	/**
 	 * Maximum character length for a historical tool result before it is folded.
 	 * Default: 4000 characters (~1000 tokens).
@@ -37,10 +52,18 @@ export interface PruneHistoricalToolResultsOptions {
 	maxRecentScreenshots?: number
 }
 
-const DEFAULT_KEEP_RECENT_TURNS = 12
+const DEFAULT_KEEP_RECENT_TURNS = 6
 const DEFAULT_MAX_TOOL_RESULT_CHARS = 4000
-const DEFAULT_PRUNE_BLOCK_SIZE = 6
+const DEFAULT_PRUNE_BLOCK_SIZE = 2
+const DEFAULT_HOT_RESULT_TURNS = 2
+const DEFAULT_MAX_HOT_TOOL_RESULT_CHARS = 8000
 const DEFAULT_PRUNE_HISTORICAL_SCREENSHOTS = true
+/**
+ * Superseded reads below this size are kept verbatim: folding a tiny file to a
+ * digest saves ~nothing and destroys the only copy of small file contents the
+ * model may need (e.g. a 7-line test file it later overwrites).
+ */
+const MIN_SUPERSEDED_FOLD_CHARS = 1200
 
 /**
  * Prunes large, superseded historical tool results from older conversation turns.
@@ -108,12 +131,78 @@ function capRecentScreenshots(
  * it needs to re-read. Keeps the file's shape (line count, exports, key anchors)
  * without the full body.
  */
-export function buildReadDigest(content: string, maxAnchors = 12): string {
+export function buildReadDigest(content: string, maxAnchors = 12, options?: { shownThroughLine?: number }): string {
 	if (!content) return "(empty)"
-	const lines = content.split("\n")
+	const rawLines = content.split("\n")
+
+	// read_file returns line-numbered output ("123 | const x = 1") with a truncation header.
+	// Strip the "N | " prefix so symbol/anchor detection actually matches the code, and track
+	// the original line number for anchors.
+	const numbered = rawLines.some((l) => /^\s*\d+\s*\|/.test(l))
+	const lineNoRe = /^\s*(\d+)\s*\|\s?(.*)$/
+	const lines: string[] = []
+	const lineNumbers: number[] = []
+	for (const raw of rawLines) {
+		if (numbered) {
+			const m = raw.match(lineNoRe)
+			// Skip unnumbered preview headers/digests when parsing line-numbered read_file output
+			// so they don't inflate the line count or pollute symbol/anchor detection.
+			if (!m) continue
+			lines.push(m[2])
+			lineNumbers.push(Number(m[1]))
+		} else {
+			lines.push(raw)
+			lineNumbers.push(lines.length)
+		}
+	}
 	const total = lines.length
 
-	// Collect exported/declared symbols — the most useful orientation signal.
+	// Function/class declarations with their line numbers: the most actionable orientation
+	// signal (the model can jump straight to the right range instead of re-reading).
+	const allAnchors: Array<{ lineNo: number; text: string }> = []
+	const declRe =
+		/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:pub\s+)?(?:function|class|def|func|fn)\s+([A-Za-z_$][\w$]*)/
+	const jsxRe = /^\s*(?:export\s+)?(?:function|const)\s+[A-Z][\w$]*\s*[=(]/
+	const seenAnchors = new Set<string>()
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i]
+		const m = line.match(declRe)
+		const isJsx = jsxRe.test(line)
+		if (!m && !isJsx) continue
+		const name = m
+			? m[1]
+			: line
+					.trim()
+					.split(/[\s=(]+/)
+					.slice(0, 3)
+					.join(" ")
+		if (seenAnchors.has(name)) continue
+		seenAnchors.add(name)
+		allAnchors.push({ lineNo: lineNumbers[i], text: `L${lineNumbers[i]}: ${line.trim().slice(0, 80)}` })
+	}
+	// When a file has more declarations than fit, rank by SUBSTANCE (how many lines the
+	// declaration owns) instead of position. A file's biggest functions are the ones a
+	// reader is usually asked about; position-based head/tail sampling fills the outline
+	// with tiny helpers and drops the real entry points, so the model spends a whole turn
+	// searching for a symbol the outline already had in hand. One slot is reserved for the
+	// last declaration so the file's tail (exports, trailing helpers) stays visible.
+	let anchors: Array<{ lineNo: number; text: string }>
+	if (allAnchors.length > maxAnchors) {
+		const spans = allAnchors.map((a, i) => {
+			const next = allAnchors[i + 1]
+			return { ...a, span: (next ? next.lineNo : total + 1) - a.lineNo }
+		})
+		const tail = spans[spans.length - 1]
+		const ranked = spans
+			.slice(0, -1)
+			.sort((a, b) => b.span - a.span || a.lineNo - b.lineNo)
+			.slice(0, maxAnchors - 1)
+		anchors = [...ranked, tail].sort((a, b) => a.lineNo - b.lineNo)
+	} else {
+		anchors = allAnchors
+	}
+
+	// Keep the symbol list too (for files with few anchors), capped.
 	const symbols: string[] = []
 	const symbolRe =
 		/^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function|class|const|let|var|interface|type|enum)\s+([A-Za-z_$][\w$]*)/
@@ -123,20 +212,28 @@ export function buildReadDigest(content: string, maxAnchors = 12): string {
 		if (symbols.length >= maxAnchors) break
 	}
 
-	// Collect top-level section anchors (JSX components, route handlers, comments).
-	const anchors: string[] = []
-	for (let i = 0; i < lines.length; i++) {
-		const line = lines[i]
-		if (/^\s*(?:\/\/|#)\s*(?:={2,}|-{2,})/.test(line)) continue
-		if (/^\s*(?:export\s+)?(?:function|const)\s+[A-Z][\w$]*\s*[=(]/.test(line)) {
-			anchors.push(`L${i + 1}: ${line.trim().slice(0, 80)}`)
-		}
-		if (anchors.length >= maxAnchors) break
-	}
-
 	const parts = [`${total} lines.`]
 	if (symbols.length > 0) parts.push(`Symbols: ${symbols.join(", ")}.`)
-	if (anchors.length > 0) parts.push(`Anchors:\n${anchors.map((a) => `  ${a}`).join("\n")}`)
+	// When the digest is appended to a bounded preview, the model has ALREADY been shown the
+	// head of the file verbatim. Label those anchors so it does not spend a turn re-reading
+	// lines that are sitting right above the digest.
+	const shownThrough = options?.shownThroughLine ?? 0
+	if (anchors.length > 0) {
+		if (shownThrough > 0) {
+			const shown = anchors.filter((a) => a.lineNo <= shownThrough)
+			const unread = anchors.filter((a) => a.lineNo > shownThrough)
+			if (shown.length > 0) {
+				parts.push(
+					`Anchors already in the text above (do NOT re-read these lines):\n${shown.map((a) => `  ${a.text}`).join("\n")}`,
+				)
+			}
+			if (unread.length > 0) {
+				parts.push(`Anchors not yet read:\n${unread.map((a) => `  ${a.text}`).join("\n")}`)
+			}
+		} else {
+			parts.push(`Anchors:\n${anchors.map((a) => `  ${a.text}`).join("\n")}`)
+		}
+	}
 	return parts.join("\n")
 }
 
@@ -155,6 +252,8 @@ export function pruneHistoricalToolResults(
 		options.pruneBlockSize ?? Math.min(DEFAULT_PRUNE_BLOCK_SIZE, Math.max(1, keepRecentTurns)),
 	)
 	const pruneHistoricalScreenshots = options.pruneHistoricalScreenshots ?? DEFAULT_PRUNE_HISTORICAL_SCREENSHOTS
+	const hotResultTurns = options.hotResultTurns ?? DEFAULT_HOT_RESULT_TURNS
+	const maxHotToolResultChars = options.maxHotToolResultChars ?? DEFAULT_MAX_HOT_TOOL_RESULT_CHARS
 
 	// 0. Always sanitize degenerated assistant tool_use diffs across messages to prevent autoregressive priming loops
 	const sanitizedMessages = messages.map((msg) => {
@@ -201,15 +300,8 @@ export function pruneHistoricalToolResults(
 	}
 
 	const excessTurns = totalUserTurns - keepRecentTurns
-	if (excessTurns <= 0) {
-		return capRecentScreenshots(sanitizedMessages, pruneHistoricalScreenshots, maxRecentScreenshots)
-	}
-
 	// Quantize into stable blocks so historical messages stay byte-for-byte identical in prompt cache
-	const prunedTurnCount = Math.floor(excessTurns / pruneBlockSize) * pruneBlockSize
-	if (prunedTurnCount === 0) {
-		return capRecentScreenshots(sanitizedMessages, pruneHistoricalScreenshots, maxRecentScreenshots)
-	}
+	const prunedTurnCount = excessTurns <= 0 ? 0 : Math.floor(excessTurns / pruneBlockSize) * pruneBlockSize
 
 	// Find the cutoff index for prunedTurnCount starting from the beginning of the conversation.
 	// Only the first prunedTurnCount user turns will have their historical tool results folded.
@@ -226,14 +318,53 @@ export function pruneHistoricalToolResults(
 		}
 	}
 
-	if (cutoffIndex === 0) {
+	// Size-aware hot window: a single huge result (e.g. a 2000-line read) dominates the cost of
+	// every later request, so it is folded once it is older than `hotResultTurns` turns even while
+	// it still sits inside `keepRecentTurns`. Messages before this cutoff are candidates; only
+	// results larger than `maxHotToolResultChars` are actually folded.
+	let hotCutoffIndex = 0
+	if (hotResultTurns > 0 && totalUserTurns > hotResultTurns) {
+		// Quantize the hot cutoff with the same block size so the folded prefix stays
+		// byte-for-byte stable across consecutive turns (prompt-cache friendly).
+		const rawHotTurns = totalUserTurns - hotResultTurns
+		const hotTurnCount = Math.floor(rawHotTurns / pruneBlockSize) * pruneBlockSize
+		let seen = 0
+		for (let i = 0; i < sanitizedMessages.length; i++) {
+			if (sanitizedMessages[i].role === "user") {
+				seen++
+				if (seen === hotTurnCount) {
+					hotCutoffIndex = i + 1
+					break
+				}
+			}
+		}
+	}
+
+	if (cutoffIndex === 0 && hotCutoffIndex === 0) {
 		return capRecentScreenshots(sanitizedMessages, pruneHistoricalScreenshots, maxRecentScreenshots)
 	}
 
 	// Map tool_use_id to tool name and input path to detect superseded reads
-	const toolUseMap = new Map<string, { name: string; path?: string }>()
-	const readCalls: Array<{ id: string; path: string; msgIndex: number }> = []
-	const editedPaths = new Set<string>()
+	const toolUseMap = new Map<string, { name: string; path?: string; command?: string; completionResult?: string }>()
+	const readCalls: Array<{
+		id: string
+		path: string
+		msgIndex: number
+		start: number
+		end: number
+		isOutline: boolean
+	}> = []
+	// Edits per path, so supersession is time-ordered AND range-aware: a read is only
+	// superseded by an edit that happened AFTER it AND overlaps the lines it read.
+	//  - Path-only invalidation folded post-edit reads into digests, so the model re-read the
+	//    file it had just fetched (the post-edit verification loop).
+	//  - Range-only invalidation (ignoring the edit's own range) folded an untouched read of
+	//    lines 1-120 to a digest after an edit at line 2601, so the model lost the function it
+	//    was comparing against and re-read it.
+	// Each entry carries the edited region parsed from the edit tool result ("lines N-M of T");
+	// when no range is available the edit invalidates the whole path (the safe fallback).
+	const editsByPath = new Map<string, Array<{ msgIndex: number; start?: number; end?: number; full?: boolean }>>()
+	const editCallIds = new Map<string, { path: string; msgIndex: number }>()
 
 	for (let i = 0; i < sanitizedMessages.length; i++) {
 		const msg = sanitizedMessages[i]
@@ -243,11 +374,45 @@ export function pruneHistoricalToolResults(
 					const toolUse = block as Anthropic.Messages.ToolUseBlockParam
 					const input = (toolUse.input as any) || {}
 					const rawPath = typeof input.path === "string" ? input.path.trim() : undefined
-					toolUseMap.set(toolUse.id, { name: toolUse.name, path: rawPath })
+					const rawCommand =
+						toolUse.name === "execute_command" && typeof input.command === "string"
+							? input.command.trim()
+							: undefined
+					const completionResult =
+						toolUse.name === "attempt_completion" && typeof input.result === "string"
+							? input.result
+							: undefined
+					toolUseMap.set(toolUse.id, {
+						name: toolUse.name,
+						path: rawPath,
+						command: rawCommand,
+						completionResult,
+					})
 
 					if (rawPath) {
 						if (toolUse.name === "read_file") {
-							readCalls.push({ id: toolUse.id, path: rawPath, msgIndex: i })
+							// Range-aware supersession: reading lines 51-80 must NOT supersede an
+							// earlier read of lines 1-50 (disjoint ranges). Without this, alternating
+							// range reads ping-pong: each read folds the previous one, so the model
+							// re-reads forever.
+							const isOutline = input.mode === "skeleton" || input.mode === "indentation"
+							const startRaw = input.start_line ?? input.offset
+							const start =
+								startRaw !== undefined && Number.isFinite(Number(startRaw))
+									? Math.max(1, Number(startRaw))
+									: 1
+							const endRaw = input.end_line
+							const limitRaw = input.limit
+							let end = Number.POSITIVE_INFINITY
+							if (endRaw !== undefined && Number.isFinite(Number(endRaw))) {
+								end = Number(endRaw)
+							} else if (limitRaw !== undefined && Number.isFinite(Number(limitRaw))) {
+								end = start + Math.max(1, Number(limitRaw)) - 1
+							} else if (startRaw !== undefined) {
+								// Only a start was given: open-ended to EOF.
+								end = Number.POSITIVE_INFINITY
+							}
+							readCalls.push({ id: toolUse.id, path: rawPath, msgIndex: i, start, end, isOutline })
 						} else if (
 							toolUse.name === "apply_diff" ||
 							toolUse.name === "write_to_file" ||
@@ -255,7 +420,12 @@ export function pruneHistoricalToolResults(
 							toolUse.name === "edit_file" ||
 							toolUse.name === "insert_content"
 						) {
-							editedPaths.add(rawPath)
+							const edits = editsByPath.get(rawPath) ?? []
+							// write_to_file replaces the whole file, so every prior read of the path
+							// is stale regardless of line ranges.
+							edits.push({ msgIndex: i, full: toolUse.name === "write_to_file" })
+							editsByPath.set(rawPath, edits)
+							editCallIds.set(toolUse.id, { path: rawPath, msgIndex: i })
 						}
 					}
 				}
@@ -263,22 +433,87 @@ export function pruneHistoricalToolResults(
 		}
 	}
 
+	// Parse ALL edited regions out of each edit tool result ("lines N-M of T"), including
+	// secondary hunks ("Also edited — lines S2-E2 of T:"), so every hunk invalidates the
+	// prior reads it actually overlaps. Also tighten unbounded read_file calls to the actual
+	// range returned when a bounded preview header ("Showing lines 1-250 of 3345") is present.
+	const editedRangeRe = /lines (\d+)-(\d+) of \d+/g
+	const showingRangeRe = /Showing lines (\d+)-(\d+) of \d+/
+	const readCallsById = new Map(readCalls.map((c) => [c.id, c]))
+	for (const msg of sanitizedMessages) {
+		if (msg.role !== "user" || !Array.isArray(msg.content)) continue
+		for (const block of msg.content) {
+			if (block.type !== "tool_result") continue
+			const toolResult = block as Anthropic.Messages.ToolResultBlockParam
+			const text =
+				typeof toolResult.content === "string"
+					? toolResult.content
+					: Array.isArray(toolResult.content)
+						? toolResult.content.map((p: any) => (p.type === "text" ? p.text : "")).join("\n")
+						: ""
+
+			const readCall = readCallsById.get(toolResult.tool_use_id)
+			if (readCall && readCall.end === Number.POSITIVE_INFINITY) {
+				const showingMatch = text.match(showingRangeRe)
+				if (showingMatch) {
+					readCall.start = Math.max(1, Number(showingMatch[1]))
+					readCall.end = Math.max(readCall.start, Number(showingMatch[2]))
+				}
+			}
+
+			const edit = editCallIds.get(toolResult.tool_use_id)
+			if (!edit) continue
+			const matches = [...text.matchAll(editedRangeRe)]
+			if (matches.length === 0) continue
+			const existing = editsByPath.get(edit.path) ?? []
+			const idx = existing.findIndex((e) => e.msgIndex === edit.msgIndex)
+			if (idx !== -1) {
+				const isFull = existing[idx].full === true
+				const newEntries = matches.map((m) => ({
+					msgIndex: edit.msgIndex,
+					start: Number(m[1]),
+					end: Number(m[2]),
+					...(isFull ? { full: true } : {}),
+				}))
+				existing.splice(idx, 1, ...newEntries)
+				editsByPath.set(edit.path, existing)
+			}
+		}
+	}
+
 	const supersededToolUseIds = new Set<string>()
-	const latestReadByPath = new Map<string, string>()
+	// Per path, the ranges covered by later reads (only content reads, not outlines).
+	const coveredRangesByPath = new Map<string, Array<{ start: number; end: number }>>()
 
 	for (let i = readCalls.length - 1; i >= 0; i--) {
 		const call = readCalls[i]
-		if (editedPaths.has(call.path) || latestReadByPath.has(call.path)) {
+		const covered = coveredRangesByPath.get(call.path) ?? []
+		// A read is superseded when an edit AFTER it touched the lines it read, or when a later
+		// read covers its entire range. Disjoint ranges (1-50 then 51-80) stay in context
+		// together, and a read taken after the last edit is the freshest copy — never fold it.
+		// An edit whose region is unknown invalidates the whole path (safe fallback).
+		const editedAfterRead = (editsByPath.get(call.path) ?? []).some((edit) => {
+			if (edit.msgIndex <= call.msgIndex) return false
+			if (edit.full) return true
+			if (edit.start === undefined || edit.end === undefined) return true
+			return edit.start <= call.end && edit.end >= call.start
+		})
+		const coveredByLaterRead = !call.isOutline && covered.some((r) => r.start <= call.start && r.end >= call.end)
+		if (editedAfterRead || coveredByLaterRead) {
 			supersededToolUseIds.add(call.id)
 		}
-		if (!latestReadByPath.has(call.path)) {
-			latestReadByPath.set(call.path, call.id)
+		if (!call.isOutline) {
+			covered.push({ start: call.start, end: call.end })
+			coveredRangesByPath.set(call.path, covered)
 		}
 	}
 
 	const prunedMessages = sanitizedMessages.map((msg, index) => {
-		// Only prune messages that precede the active working memory window
-		if (index >= cutoffIndex || msg.role !== "user" || !Array.isArray(msg.content)) {
+		// Normal fold applies before cutoffIndex; the size-aware hot fold applies before hotCutoffIndex
+		// (and only to results larger than maxHotToolResultChars).
+		const inNormalFold = index < cutoffIndex
+		const inHotFold = index < hotCutoffIndex
+		if ((!inNormalFold && !inHotFold) || msg.role !== "user" || !Array.isArray(msg.content)) {
 			return msg
 		}
 
@@ -288,7 +523,12 @@ export function pruneHistoricalToolResults(
 			// We preserve turn 0 (initial request) to retain workspace root and baseline instructions.
 			if (block.type === "text" && typeof (block as any).text === "string") {
 				const text = (block as any).text as string
-				if (index > 0 && text.includes("<environment_details>") && text.includes("</environment_details>")) {
+				if (
+					inNormalFold &&
+					index > 0 &&
+					text.includes("<environment_details>") &&
+					text.includes("</environment_details>")
+				) {
 					const foldedText = text.replace(
 						/<environment_details>[\s\S]*?<\/environment_details>/g,
 						"<environment_details>\n[... Historical environment details folded to conserve context ...]\n</environment_details>",
@@ -367,10 +607,40 @@ export function pruneHistoricalToolResults(
 				}
 			}
 
-			const isSuperseded = supersededToolUseIds.has(toolResult.tool_use_id)
+			// attempt_completion tool results echo the assistant's own `result` argument verbatim
+			// ("[TASK_COMPLETED] <result>"), so the same text is sent twice on every later turn.
+			// Fold the echo to a pointer at the assistant message that already carries it — the
+			// information is unchanged, the duplication is not. Only fold a true echo: a result
+			// carrying user feedback or an error is a distinct message, not a duplicate.
+			const completionMeta = toolUseMap.get(toolResult.tool_use_id)
+			if (completionMeta?.name === "attempt_completion" && completionMeta.completionResult) {
+				const expected = completionMeta.completionResult.trim()
+				const trimmed = textContent.trim()
+				const echoBody = trimmed.startsWith("[TASK_COMPLETED]")
+					? trimmed.slice("[TASK_COMPLETED]".length).trim()
+					: trimmed
+				if (echoBody === expected) {
+					didModify = true
+					return {
+						...toolResult,
+						content:
+							"[TASK_COMPLETED] (earlier completion result — the full text is in the assistant's attempt_completion argument above.)",
+					}
+				}
+			}
 
-			// If not superseded, leave small results untouched
-			if (!isSuperseded && textContent.length <= maxToolResultChars) {
+			const isSuperseded = supersededToolUseIds.has(toolResult.tool_use_id)
+			// In the normal fold zone use the regular threshold; in the hot-only zone (still inside
+			// keepRecentTurns) only fold results above the much higher hot threshold.
+			const foldThreshold = inNormalFold ? maxToolResultChars : maxHotToolResultChars
+
+			// If not superseded, leave results under the applicable threshold untouched
+			if (!isSuperseded && textContent.length <= foldThreshold) {
+				return block
+			}
+			// Never fold a tiny superseded read: the digest saves nothing and the model
+			// loses the only copy of a small file's contents.
+			if (isSuperseded && textContent.length < MIN_SUPERSEDED_FOLD_CHARS) {
 				return block
 			}
 
@@ -397,11 +667,28 @@ export function pruneHistoricalToolResults(
 
 			// Keep first 3 lines (e.g. file header or command snippet)
 			const snippetHeader = lines.slice(0, 3).join("\n")
-			const foldedContent = `${snippetHeader}\n\n[... Historical Output folded (${originalLineCount} lines, ${originalCharCount} characters) to conserve context. Use the information already gathered in previous turns ...]`
+			const foldedHeader = `${snippetHeader}\n\n[... Historical Output folded (${originalLineCount} lines, ${originalCharCount} characters) to conserve context. Use the information already gathered in previous turns ...]`
+
+			// For read_file results (and large shell-read execute_command outputs like
+			// grep/sed/cat/awk/head/tail/nl), the 3-line header gives little orientation.
+			// Append the digest (symbols + line anchors) so the model can jump directly to
+			// a range instead of blindly re-reading.
+			const toolMeta = toolUseMap.get(toolResult.tool_use_id)
+			const isShellRead =
+				toolMeta?.name === "execute_command" &&
+				Boolean(toolMeta.command) &&
+				isShellReadCommand(toolMeta.command!)
+			if (toolMeta?.name === "read_file" || isShellRead) {
+				const digest = buildReadDigest(textContent)
+				return {
+					...toolResult,
+					content: `${foldedHeader}\n${digest}`,
+				}
+			}
 
 			return {
 				...toolResult,
-				content: foldedContent,
+				content: foldedHeader,
 			}
 		})
 

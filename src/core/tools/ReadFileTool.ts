@@ -35,6 +35,14 @@ import {
 	ImageMemoryTracker,
 } from "./helpers/imageHelpers"
 import { BaseTool, ToolCallbacks } from "./BaseTool"
+import {
+	READ_BUDGET_NUDGE_AT,
+	recordAndBuildReadBudgetNudge,
+	recordReadRange,
+	findCoveringReadRange,
+	type ReadBudgetTaskState,
+} from "./helpers/readBudget"
+import { buildBoundedLargeFilePreview } from "./helpers/boundedRead"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -70,7 +78,6 @@ interface FileResult {
 // ─── Tool Implementation ──────────────────────────────────────────────────────
 
 /** Number of reads of the same path before a budget nudge is appended. */
-const READ_BUDGET_NUDGE_AT = 3
 
 export class ReadFileTool extends BaseTool<"read_file"> {
 	readonly name = "read_file" as const
@@ -220,7 +227,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 					// (they become U+FFFD replacement characters instead of throwing)
 					const buffer = await fs.readFile(fullPath)
 					const fileContent = buffer.toString("utf-8")
-					const result = this.processTextFile(fileContent, entry)
+					const result = this.processTextFile(fileContent, entry, task)
 
 					await task.fileContextTracker.trackFileContext(relPath, "read_tool" as RecordSource)
 
@@ -270,7 +277,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 	/**
 	 * Process a text file according to the requested mode.
 	 */
-	private processTextFile(content: string, entry: InternalFileEntry): string {
+	private processTextFile(content: string, entry: InternalFileEntry, task?: Task): string {
 		const mode = entry.mode || "slice"
 
 		if (mode === "skeleton") {
@@ -317,7 +324,45 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		const offset0 = Math.max(0, offset1 - 1)
 		const limit = entry.limit ?? DEFAULT_LINE_LIMIT
 
+		// Short-circuit if the requested slice is already completely in context and unedited.
+		// Prevents re-reading sub-ranges of a bounded preview (e.g. lines 1-80 after 1-250).
+		const currentTurn = task?.apiConversationHistory?.length ?? 0
+		const reqStart = offset1
+		const totalLinesCount = content.split(/\r?\n/).length
+		const reqEnd =
+			entry.offset === undefined && entry.limit === undefined
+				? totalLinesCount
+				: Math.min(totalLinesCount, offset1 + limit - 1)
+		const covering = task
+			? findCoveringReadRange(task as unknown as ReadBudgetTaskState, entry.path, reqStart, reqEnd, currentTurn)
+			: undefined
+		if (covering) {
+			return `[Already in context: lines ${reqStart}-${reqEnd} of '${entry.path}' were already returned in lines ${covering.start}-${covering.end} earlier in this task with no intervening edit. Use that content directly and do NOT fall back to shell commands (cat/sed/head/tail/grep) to re-read these lines — proceed to your edit or answer now.]`
+		}
+
+		// Bounded default: an unbounded read of a large file would dump thousands of lines
+		// into context (~15k tokens, re-sent on every later turn until folded). Return a
+		// preview + declaration anchors instead, so the model asks for the exact range it needs.
+		if (entry.offset === undefined && entry.limit === undefined) {
+			const preview = buildBoundedLargeFilePreview(content, { path: entry.path })
+			if (preview) {
+				if (task) {
+					recordReadRange(task as unknown as ReadBudgetTaskState, entry.path, 1, preview.endLine, currentTurn)
+				}
+				return preview.content
+			}
+		}
+
 		const result = readWithSlice(content, offset0, limit)
+		if (task) {
+			recordReadRange(
+				task as unknown as ReadBudgetTaskState,
+				entry.path,
+				offset1,
+				offset1 + Math.max(0, result.returnedLines - 1),
+				currentTurn,
+			)
+		}
 
 		let output = result.content
 
@@ -608,29 +653,28 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 	/**
 	 * Track how many times each path has been read in this task and return a nudge
 	 * once the budget is exceeded. The baseline session read one file ~40 times.
+	 * Also passes the requested line ranges so overlapping re-reads are named.
 	 */
 	private buildReadBudgetNudge(task: Task, fileResults: FileResult[]): string {
-		const counts = ((task as any).readCounts as Map<string, number> | undefined) ?? new Map<string, number>()
-		;(task as any).readCounts = counts
-
-		const nudges: string[] = []
-		for (const r of fileResults) {
-			const path = (r as any).path as string | undefined
-			if (!path) continue
-			const next = (counts.get(path) ?? 0) + 1
-			counts.set(path, next)
-			if (next === READ_BUDGET_NUDGE_AT) {
-				nudges.push(
-					`[Read budget: you have read '${path}' ${next} times in this task. Its content is already in context — ` +
-						`use the earlier result or a targeted offset/limit read instead of re-reading the whole file.]`,
-				)
-			} else if (next > READ_BUDGET_NUDGE_AT && next % READ_BUDGET_NUDGE_AT === 0) {
-				nudges.push(
-					`[Read budget: '${path}' has now been read ${next} times. Stop re-reading it; record what you need with record_finding.]`,
-				)
-			}
-		}
-		return nudges.join("\n")
+		const paths = fileResults
+			.map((r) => (r as any).path as string | undefined)
+			.filter((p): p is string => Boolean(p))
+		const ranges = fileResults
+			.map((r) => {
+				const entry = (r as any).entry as InternalFileEntry | undefined
+				if (!entry || entry.mode === "skeleton") return null
+				const start = entry.offset ?? 1
+				const limit = entry.limit ?? DEFAULT_LINE_LIMIT
+				return { path: r.path, start, end: start + limit - 1 }
+			})
+			.filter((x): x is { path: string; start: number; end: number } => Boolean(x))
+		return recordAndBuildReadBudgetNudge(
+			task as unknown as { readCounts?: Map<string, number>; readRanges?: Map<string, Array<[number, number]>> },
+			paths,
+			"read_file",
+			READ_BUDGET_NUDGE_AT,
+			ranges,
+		)
 	}
 
 	private buildAndPushResult(task: Task, fileResults: FileResult[], pushToolResult: PushToolResult): void {

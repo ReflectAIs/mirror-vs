@@ -1,0 +1,212 @@
+/**
+ * Unified per-task read budget shared by `read_file` and shell-based reads
+ * (`sed -n`, `awk`, `grep`, `rg`, `cat`, `head`, `tail`, `nl`, `wc`).
+ *
+ * Strictly dynamic and extension-agnostic: tracks read counts per path across
+ * the task so shell reads cannot bypass the nudge that discourages redundant
+ * re-reading and repeated investigation loops.
+ */
+
+export const READ_BUDGET_NUDGE_AT = 3
+
+export interface ReadRangeEntry {
+	start: number
+	end: number
+	turn: number
+}
+
+export interface ReadBudgetTaskState {
+	readCounts?: Map<string, number>
+	inContextRanges?: Map<string, ReadRangeEntry[]>
+}
+
+const DEFAULT_IN_CONTEXT_WINDOW_TURNS = 12
+
+/**
+ * Records a returned line range for `filePath` so later overlapping reads can be
+ * short-circuited when the lines are still fresh in context and unedited.
+ */
+export function recordReadRange(
+	task: ReadBudgetTaskState,
+	filePath: string,
+	start: number,
+	end: number,
+	turn: number,
+): void {
+	if (!filePath || start < 1 || end < start) return
+	const map = task.inContextRanges ?? new Map<string, ReadRangeEntry[]>()
+	task.inContextRanges = map
+	const list = map.get(filePath) ?? []
+	list.push({ start, end, turn })
+	// Keep list bounded per file
+	if (list.length > 24) list.splice(0, list.length - 24)
+	map.set(filePath, list)
+}
+
+/**
+ * Returns the covering entry when `[start, end]` of `filePath` is already fully
+ * present in context (within `windowTurns`) with no intervening edit.
+ */
+export function findCoveringReadRange(
+	task: ReadBudgetTaskState,
+	filePath: string,
+	start: number,
+	end: number,
+	currentTurn: number,
+	windowTurns: number = DEFAULT_IN_CONTEXT_WINDOW_TURNS,
+): ReadRangeEntry | undefined {
+	const list = task.inContextRanges?.get(filePath)
+	if (!list || list.length === 0) return undefined
+	for (let i = list.length - 1; i >= 0; i--) {
+		const entry = list[i]
+		if (currentTurn - entry.turn > windowTurns) continue
+		if (entry.start <= start && entry.end >= end) {
+			return entry
+		}
+	}
+	return undefined
+}
+
+/**
+ * Invalidates cached read ranges for `filePath` that overlap `[editStart, editEnd]`
+ * (or the entire path when no range is provided).
+ */
+export function invalidateReadRanges(
+	task: ReadBudgetTaskState,
+	filePath: string,
+	editStart?: number,
+	editEnd?: number,
+): void {
+	const map = task.inContextRanges
+	if (!map || !map.has(filePath)) return
+	if (editStart === undefined || editEnd === undefined) {
+		map.delete(filePath)
+		return
+	}
+	const filtered = (map.get(filePath) ?? []).filter((r) => r.end < editStart || r.start > editEnd)
+	if (filtered.length === 0) {
+		map.delete(filePath)
+	} else {
+		map.set(filePath, filtered)
+	}
+}
+
+const SHELL_READ_CMD_RE = /\b(?:sed\s+-n|awk\b|grep\b|rg\b|cat\b|head\b|tail\b|nl\b|wc\b)/i
+const FILE_TOKEN_RE = /(?:^|[\s'"=(])((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:[A-Za-z0-9]{1,8}))(?=$|[\s'"|;&),:])/g
+
+/**
+ * Returns true if a shell command primarily inspects/reads file contents.
+ */
+export function isShellReadCommand(command: string): boolean {
+	return SHELL_READ_CMD_RE.test(command ?? "")
+}
+
+/**
+ * Extracts unique candidate file paths referenced by a shell read command.
+ * Returns an empty array for non-read commands.
+ */
+export function extractShellReadPaths(command: string): string[] {
+	if (!command || !isShellReadCommand(command)) {
+		return []
+	}
+	const paths = new Set<string>()
+	FILE_TOKEN_RE.lastIndex = 0
+	let match: RegExpExecArray | null
+	while ((match = FILE_TOKEN_RE.exec(command)) !== null) {
+		const raw = match[1].replace(/^\.\//, "")
+		// Skip obvious URLs/domains/version tokens without a directory or file extension
+		if (raw && !raw.startsWith("http") && !/^\d+\.\d+$/.test(raw)) {
+			paths.add(raw)
+		}
+	}
+	return [...paths]
+}
+
+/** A line range inspected by a read call (1-indexed, inclusive). */
+export interface ReadRange {
+	path: string
+	start?: number
+	end?: number
+}
+
+type ReadBudgetState = {
+	readCounts?: Map<string, number>
+	readRanges?: Map<string, Array<[number, number]>>
+}
+
+/** Fraction of a newly-read range that must already have been read to nudge. */
+const RANGE_OVERLAP_NUDGE = 0.5
+
+/**
+ * Increments the shared per-task read counter for each path and returns a
+ * concise nudge whenever a path hits `threshold` (or a multiple of it).
+ *
+ * When `ranges` are supplied, also detects overlapping re-reads of the same
+ * lines (e.g. reading lines 1-50, then 30-75, then 1-50 again) and names the
+ * exact overlap so the model knows the content is already in context.
+ */
+export function recordAndBuildReadBudgetNudge(
+	task: ReadBudgetState,
+	paths: string[],
+	source: "read_file" | "execute_command",
+	threshold: number = READ_BUDGET_NUDGE_AT,
+	ranges?: ReadRange[],
+): string {
+	if (!paths || paths.length === 0) {
+		return ""
+	}
+	const counts = task.readCounts ?? new Map<string, number>()
+	task.readCounts = counts
+
+	const uniquePaths = [...new Set(paths.map((p) => p.trim()).filter(Boolean))]
+	const nudges: string[] = []
+	const viaHint = source === "execute_command" ? " (including shell reads)" : ""
+
+	for (const filePath of uniquePaths) {
+		const next = (counts.get(filePath) ?? 0) + 1
+		counts.set(filePath, next)
+
+		if (next === threshold) {
+			nudges.push(
+				`[Read budget: you have inspected '${filePath}' ${next} times in this task${viaHint}. Its content is already in context — ` +
+					`use the earlier result or record key facts with record_finding before deciding your edit instead of re-reading it.]`,
+			)
+		} else if (next > threshold && next % threshold === 0) {
+			nudges.push(
+				`[Read budget: '${filePath}' has now been inspected ${next} times${viaHint}. Stop re-reading it; act on the evidence already in context or save what you need with record_finding.]`,
+			)
+		}
+	}
+
+	// Range-aware overlap detection: only when both bounds are known.
+	if (ranges && ranges.length > 0) {
+		const seen = task.readRanges ?? new Map<string, Array<[number, number]>>()
+		task.readRanges = seen
+		for (const r of ranges) {
+			const filePath = (r.path || "").trim()
+			if (!filePath || r.start === undefined || r.end === undefined) continue
+			if (r.end < r.start) continue
+			const intervals = seen.get(filePath) ?? []
+			const span = r.end - r.start + 1
+			let bestOverlap = 0
+			let bestPrior: [number, number] | undefined
+			for (const [a, b] of intervals) {
+				const overlap = Math.min(r.end, b) - Math.max(r.start, a) + 1
+				if (overlap > bestOverlap) {
+					bestOverlap = overlap
+					bestPrior = [a, b]
+				}
+			}
+			if (bestPrior && bestOverlap / span >= RANGE_OVERLAP_NUDGE) {
+				nudges.push(
+					`[Read budget: lines ${r.start}-${r.end} of '${filePath}' overlap content you already read (lines ${bestPrior[0]}-${bestPrior[1]}) in this task. ` +
+						`Those lines are already in context — use the earlier result instead of re-reading them.]`,
+				)
+			}
+			intervals.push([r.start, r.end])
+			seen.set(filePath, intervals)
+		}
+	}
+
+	return nudges.join("\n")
+}

@@ -248,15 +248,29 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 
 	useEvent("message", onMessage)
 
-	const isRunning = status?.status === "started"
 	const isSuccess = status?.status === "exited" && status.exitCode === 0
 	const isFailed = status?.status === "exited" && status.exitCode !== 0
 
 	const outputStats = useMemo(() => getOutputStats(output), [output])
 
+	const isMatchedInActiveTerminals = useMemo(() => {
+		if (status?.status === "exited" || status?.status === "timeout") {
+			return false
+		}
+		const currentCmd = command.trim()
+		return activeTerminals.some((t) => {
+			if (status?.status === "started" && status.terminalId !== undefined && t.id === status.terminalId) {
+				return true
+			}
+			const termCmd = t.command?.trim()
+			if (!termCmd || !currentCmd) return false
+			return termCmd === currentCmd || currentCmd.includes(termCmd) || termCmd.includes(currentCmd)
+		})
+	}, [status, command, activeTerminals])
+
 	// Check whether this command is currently waiting for a background callback
 	const isWaiting = useMemo(() => {
-		if (status?.status === "exited") {
+		if (status?.status === "exited" || status?.status === "timeout") {
 			return false
 		}
 
@@ -282,17 +296,32 @@ export const CommandExecution = ({ executionId, text, icon, title }: CommandExec
 		}
 
 		// 4. Command is registered in activeTerminals
-		if (
-			activeTerminals.some((t) => {
-				const termCmd = t.command?.trim()
-				return termCmd && (termCmd === command.trim() || command.trim().includes(termCmd))
-			})
-		) {
+		if (isMatchedInActiveTerminals) {
 			return true
 		}
 
 		return false
-	}, [status?.status, output, isWaitingForCallback, waitingForCallbackCommand, command, activeTerminals])
+	}, [status?.status, output, isWaitingForCallback, waitingForCallbackCommand, command, isMatchedInActiveTerminals])
+
+	// Guard against stale "started" status when an exit event was missed (e.g. after interrupt,
+	// tab reload, or dropped shell-integration exit). Wait briefly so newly started commands
+	// never flicker while activeTerminals state is propagating from the extension host.
+	const [isStaleRunning, setIsStaleRunning] = useState(false)
+
+	useEffect(() => {
+		if (status?.status !== "started" || isMatchedInActiveTerminals || isWaiting) {
+			setIsStaleRunning(false)
+			return
+		}
+
+		const timer = setTimeout(() => {
+			setIsStaleRunning(true)
+		}, 3000)
+
+		return () => clearTimeout(timer)
+	}, [status?.status, isMatchedInActiveTerminals, isWaiting])
+
+	const isRunning = status?.status === "started" && !isStaleRunning
 
 	useEffect(() => {
 		if (!isRunning && !isWaiting) return

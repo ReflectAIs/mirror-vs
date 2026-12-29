@@ -2,7 +2,7 @@ import type OpenAI from "openai"
 
 const SLEEP_DESCRIPTION = `Pause once so a background process can make progress.
 Use this tool when you have started a background terminal command, dev server, build, or long-running process and need to give it a short, bounded head start. This is the \`sleep\` TOOL — never use the shell command \`sleep 5\` or an \`echo\` loop inside \`execute_command\`.
-Make at most ONE call per wait. Do not call it repeatedly to poll: the terminal callback and the 90-second progress notice tell you when the process finishes, so end your turn instead of looping.
+Make at most ONE call per wait. Do not call it repeatedly in a blind polling loop. After waking, check the process status or output once and report progress or continue.
 
 Parameters:
 - seconds: (optional) Number of seconds to pause (between 1 and 300). Defaults to 5.

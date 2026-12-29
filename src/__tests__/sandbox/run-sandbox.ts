@@ -26,6 +26,8 @@ import { ALL_SCENARIOS, type TestScenario } from "./scenarios"
 import { MIRROR_VS_SCENARIOS } from "./scenarios-mirror-vs"
 import { DOCKET_SCENARIOS } from "./scenarios-docket"
 import { KOKO_SCENARIOS } from "./scenarios-koko"
+import { CONTEXT_SCENARIOS } from "./scenarios-context"
+import { LONG_SCENARIOS } from "./scenarios-long"
 
 // Combine all scenarios (mirror-vs real-project scenarios run separately via SANDBOX_TAG=mirror-vs)
 const EXTENDED_SCENARIOS: TestScenario[] = [
@@ -33,6 +35,8 @@ const EXTENDED_SCENARIOS: TestScenario[] = [
 	...MIRROR_VS_SCENARIOS,
 	...DOCKET_SCENARIOS,
 	...KOKO_SCENARIOS,
+	...CONTEXT_SCENARIOS,
+	...LONG_SCENARIOS,
 ]
 
 // ────────────────────────────────────────────────────────────
@@ -44,7 +48,13 @@ const BASE_URL = process.env.BASE_URL || "https://openrouter.ai/api/v1"
 const MODEL = process.env.MODEL || "deepseek/deepseek-v4-flash-0731"
 const MAX_TURNS = parseInt(process.env.MAX_TURNS || "15", 10)
 
-const OUTPUT_DIR = path.join(__dirname, "output")
+const OUTPUT_DIR = process.env.SANDBOX_OUTPUT_DIR || path.join(__dirname, "output")
+/** Optional filename suffix for summary artifacts, e.g. SANDBOX_RUN_LABEL=before → summary_before.md */
+const RUN_LABEL = process.env.SANDBOX_RUN_LABEL || ""
+/** Force the pre-change prompt on every scenario (before/after baseline runs). */
+const FORCE_LEGACY_PROMPT = process.env.SANDBOX_LEGACY === "1"
+/** Ablation: keep the current prompt but disable the product's turn-economics mechanisms. */
+const DISABLE_ECONOMICS = process.env.SANDBOX_NO_ECONOMICS === "1"
 
 // ────────────────────────────────────────────────────────────
 //  Runner
@@ -63,7 +73,12 @@ async function runSingleScenario(
 	console.log(`  Sandbox: ${project.rootDir}`)
 
 	try {
-		const trace = await harness.runScenario(scenario.name, scenario.userPrompt, project, scenario)
+		const hooks = {
+			...scenario,
+			...(FORCE_LEGACY_PROMPT ? { legacyPrompt: true } : {}),
+			...(DISABLE_ECONOMICS ? { productHarness: false } : {}),
+		}
+		const trace = await harness.runScenario(scenario.name, scenario.userPrompt, project, hooks)
 		const report = analyzeTrace(trace)
 
 		// Run optional post-scenario verifier
@@ -150,12 +165,14 @@ async function main() {
 			reports.push(report)
 			projects.push(project)
 
+			const artifactSuffix = RUN_LABEL ? `_${RUN_LABEL}` : ""
+
 			// Save individual trace
-			const traceFile = path.join(OUTPUT_DIR, `${scenario.name}_trace.json`)
+			const traceFile = path.join(OUTPUT_DIR, `${scenario.name}${artifactSuffix}_trace.json`)
 			fs.writeFileSync(traceFile, JSON.stringify(trace, null, 2))
 
 			// Save individual report
-			const reportFile = path.join(OUTPUT_DIR, `${scenario.name}_report.md`)
+			const reportFile = path.join(OUTPUT_DIR, `${scenario.name}${artifactSuffix}_report.md`)
 			fs.writeFileSync(reportFile, formatReport(report))
 
 			console.log(`  → Saved: ${traceFile}`)
@@ -176,6 +193,10 @@ async function main() {
 				toolCallBreakdown: {},
 				redundantReads: 0,
 				wrongToolAttempts: 0,
+				turnsBeforeFirstEdit: -1,
+				shellReadCount: 0,
+				crossTurnRedundantReads: 0,
+				repeatedReasoningRatio: 0,
 				totalLatencyMs: 0,
 				avgLatencyPerTurnMs: 0,
 				fastestTurnMs: 0,
@@ -197,14 +218,14 @@ async function main() {
 	}
 
 	// Generate summary report
-	const summaryFile = path.join(OUTPUT_DIR, "summary.md")
+	const summaryFile = path.join(OUTPUT_DIR, RUN_LABEL ? `summary_${RUN_LABEL}.md` : "summary.md")
 	const summaryContent = [formatSummaryTable(reports), "", "---", "", ...reports.map((r) => formatReport(r))].join(
 		"\n\n",
 	)
 	fs.writeFileSync(summaryFile, summaryContent)
 
 	// Generate HTML report
-	const htmlFile = path.join(OUTPUT_DIR, "report.html")
+	const htmlFile = path.join(OUTPUT_DIR, RUN_LABEL ? `report_${RUN_LABEL}.html` : "report.html")
 	fs.writeFileSync(htmlFile, generateHtmlReport(reports, MODEL))
 
 	console.log(`\n${"═".repeat(60)}`)

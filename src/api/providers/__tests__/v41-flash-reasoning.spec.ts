@@ -39,6 +39,7 @@ describe("CustomHandler v4.1-flash reasoning & prompt_cache_key", () => {
 		expect(mockCreate).toHaveBeenCalledWith(
 			expect.objectContaining({
 				reasoning: { effort: "low" },
+				reasoning_effort: "low",
 			}),
 		)
 	})
@@ -54,6 +55,7 @@ describe("CustomHandler v4.1-flash reasoning & prompt_cache_key", () => {
 		expect(mockCreate).toHaveBeenCalledWith(
 			expect.objectContaining({
 				reasoning: { effort: "high" },
+				reasoning_effort: "high",
 			}),
 		)
 	})

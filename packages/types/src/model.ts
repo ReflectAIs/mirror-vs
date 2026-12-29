@@ -30,9 +30,18 @@ export const reasoningEffortExtendedSchema = z.enum(reasoningEffortsExtended)
 export type ReasoningEffortExtended = z.infer<typeof reasoningEffortExtendedSchema>
 
 /**
- * Reasoning Effort user setting (includes "disable")
+ * Reasoning Effort user setting (includes "disable" and "auto")
  */
-export const reasoningEffortSettingValues = ["disable", "none", "minimal", "low", "medium", "high", "xhigh"] as const
+export const reasoningEffortSettingValues = [
+	"auto",
+	"disable",
+	"none",
+	"minimal",
+	"low",
+	"medium",
+	"high",
+	"xhigh",
+] as const
 export const reasoningEffortSettingSchema = z.enum(reasoningEffortSettingValues)
 
 /**

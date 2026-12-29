@@ -16,9 +16,25 @@
  */
 
 import { looksLikeFailure } from "./findings"
+import { isShellReadCommand } from "../tools/helpers/readBudget"
 
 /** How many identical failed calls before the harness escalates. */
 export const ESCALATION_THRESHOLD = 2
+
+/** Consecutive read-only calls before firing a one-shot action-pacing reminder. */
+export const ACTION_PACING_THRESHOLD = 6
+
+const READ_ONLY_TOOLS = new Set([
+	"read_file",
+	"search_files",
+	"list_files",
+	"codebase_search",
+	"code_graph",
+	"read_command_output",
+	"get_workspace_file_tree",
+	"get_workspace_pulse",
+	"get_git_status",
+])
 
 /**
  * Tool calls allowed before the harness asks for a todo list.
@@ -36,6 +52,8 @@ export interface ToolCallTracker {
 	identicalFailures: number
 	/** Short, already-sanitized signature for the reminder text. */
 	lastLabel: string
+	/** Consecutive read-only/inspection calls with no edit in between. */
+	consecutiveReadOnly?: number
 }
 
 export const EMPTY_TOOL_CALL_TRACKER: ToolCallTracker = {
@@ -43,6 +61,7 @@ export const EMPTY_TOOL_CALL_TRACKER: ToolCallTracker = {
 	lastSignature: "",
 	identicalFailures: 0,
 	lastLabel: "",
+	consecutiveReadOnly: 0,
 }
 
 /** Stable, order-independent signature for a tool call. */
@@ -101,21 +120,31 @@ export function trackToolCall(
 	const identicalFailures =
 		failed && previous.lastSignature === signature ? previous.identicalFailures + 1 : failed ? 1 : 0
 
+	const isReadOnly =
+		READ_ONLY_TOOLS.has(toolName) ||
+		(toolName === "execute_command" && isShellReadCommand(String((input as any)?.command ?? "")))
+	const consecutiveReadOnly = isReadOnly ? (previous.consecutiveReadOnly ?? 0) + 1 : 0
+
 	return {
 		total: previous.total + 1,
 		lastSignature: signature,
 		identicalFailures,
 		lastLabel: labelForToolCall(toolName, input),
+		consecutiveReadOnly,
 	}
 }
 
 /**
  * Build the harness reminder block. Returns an empty string when nothing applies,
  * so a well-behaved task adds zero tokens.
+ *
+ * The plan gate is asked ONCE per task: repeating it every turn after the
+ * threshold measured 5-10 identical injections in a single run, all ignored,
+ * while still paying their tokens on every request.
  */
 export function buildEscalationReminder(
 	tracker: ToolCallTracker | undefined,
-	options: { hasTodoList: boolean } = { hasTodoList: true },
+	options: { hasTodoList: boolean; planGateAnnounced?: boolean; hasEdited?: boolean } = { hasTodoList: true },
 ): string {
 	if (!tracker) return ""
 	const blocks: string[] = []
@@ -126,9 +155,26 @@ export function buildEscalationReminder(
 		)
 	}
 
-	if (!options.hasTodoList && tracker.total >= PLAN_GATE_TOOL_CALLS) {
+	// Only gate a task that is still investigating: once files are being edited the
+	// model has already committed to a plan, so asking for a todo list is ceremony.
+	if (
+		!options.hasTodoList &&
+		!options.planGateAnnounced &&
+		!options.hasEdited &&
+		tracker.total >= PLAN_GATE_TOOL_CALLS
+	) {
 		blocks.push(
 			`PLAN GATE — ${tracker.total} tool calls and still no todo list. Call update_todo_list now with the concrete remaining steps and keep it current.`,
+		)
+	}
+
+	// Action pacing: nudge once per streak of consecutive read-only calls (including
+	// shell reads). This also applies after an edit — a long post-edit read streak is
+	// the verification loop where the model re-reads slices it already has in context.
+	const readStreak = tracker.consecutiveReadOnly ?? 0
+	if (readStreak >= ACTION_PACING_THRESHOLD && readStreak % ACTION_PACING_THRESHOLD === 0) {
+		blocks.push(
+			`ACTION PACING — ${readStreak} consecutive read-only calls with no edit. Stop exploring/re-verifying and act now: apply the smallest targeted change, answer directly if read-only, or save the key fact with record_finding.`,
 		)
 	}
 

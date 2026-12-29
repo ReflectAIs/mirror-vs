@@ -63,6 +63,14 @@ describe("SleepTool", () => {
 
 		await sleepTool.execute({ seconds: 1, reason: "Waiting on build" }, mockTask, mockCallbacks)
 		expect(results[0]).toContain("1 terminal process(es) still executing.")
+		expect(results[0]).toContain("Check the running command's current status/output now")
+	})
+
+	it("still emits tool result cleanly if task.say throws mid-sleep", async () => {
+		mockTask.say = vi.fn().mockRejectedValue(new Error("aborted"))
+		await sleepTool.execute({ seconds: 5, reason: "Waiting" }, mockTask, mockCallbacks)
+		expect(mockCallbacks.pushToolResult).toHaveBeenCalledTimes(1)
+		expect(results[0]).toContain("Paused for")
 	})
 
 	it("wakes early on user steering message and emits work_note countdown", async () => {

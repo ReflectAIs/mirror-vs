@@ -16,6 +16,7 @@ import { AskIgnoredError } from "../task/AskIgnoredError"
 import { Task } from "../task/Task"
 import { deriveFindingFromToolResult, type Finding } from "../environment/findings"
 import { trackToolCall } from "../environment/escalation"
+import { invalidateReadRanges, type ReadBudgetTaskState } from "../tools/helpers/readBudget"
 
 import { listFilesTool } from "../tools/ListFilesTool"
 import { readFileTool } from "../tools/ReadFileTool"
@@ -718,6 +719,20 @@ export async function presentAssistantMessage(mirror: Task) {
 						(block as any).params,
 						resultContent,
 					)
+					// Invalidate cached in-context read ranges when an edit tool modifies a file.
+					const toolNameForRanges = String((block as any).name ?? "")
+					if (
+						toolNameForRanges === "apply_diff" ||
+						toolNameForRanges === "write_to_file" ||
+						toolNameForRanges === "edit_file" ||
+						toolNameForRanges === "search_and_replace" ||
+						toolNameForRanges === "insert_content"
+					) {
+						const editedPath = String((block as any).params?.path ?? (block as any).params?.file_path ?? "")
+						if (editedPath) {
+							invalidateReadRanges(mirror as unknown as ReadBudgetTaskState, editedPath)
+						}
+					}
 				} catch {
 					// Bookkeeping must never break a tool result.
 				}

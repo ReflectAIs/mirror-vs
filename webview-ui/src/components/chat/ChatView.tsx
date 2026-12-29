@@ -221,10 +221,28 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		isAtBottomRef: isAtBottomRef2,
 		scrollPhaseRef: scrollPhaseRef2,
 	} = scrollLifecycle
+	// ── Anchor newly sent user_feedback at the top of the viewport with clean space below ──
+	const [footerMinHeight, setFooterMinHeight] = useState<number>(16)
+	const manualTailExpansionRef = useRef(false)
+	const footerMinHeightRef = useRef(footerMinHeight)
+	footerMinHeightRef.current = footerMinHeight
+	const anchoredPromptIndexRef = useRef<number | null>(null)
+
 	// ── Wrap scroll-to-bottom to integrate hook + scroll lifecycle ──
 	const handleScrollToBottomAndResetCheckpointCursor = useCallback(() => {
+		// Collapse any tail spacer before jumping to the bottom so clicking "Working..."
+		// never scrolls past an open WorkGroupRow panel into an empty black spacer.
+		if (footerMinHeightRef.current > 16) {
+			anchoredPromptIndexRef.current = null
+			manualTailExpansionRef.current = false
+			footerMinHeightRef.current = 16
+			setFooterMinHeight(16)
+		}
 		_handleScrollToBottomAndResetCheckpointCursor()
 		handleScrollToBottomClick2()
+		requestAnimationFrame(() => {
+			handleScrollToBottomClick2()
+		})
 	}, [_handleScrollToBottomAndResetCheckpointCursor, handleScrollToBottomClick2])
 
 	// ── Auto-scroll to bottom when task completes (completion_result arrives) ──
@@ -245,8 +263,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 	}, [isTaskCompleted, lastDisplayedMessage?.ts, resetToBottom2, scrollToBottomAuto2])
 
-	// ── Anchor newly sent user_feedback at the top of the viewport with clean space below ──
-	const [footerMinHeight, setFooterMinHeight] = useState<number>(16)
 	const latestUserFeedback = useMemo(() => {
 		for (let i = displayedMessages.length - 1; i >= 0; i--) {
 			const m = displayedMessages[i]
@@ -263,15 +279,6 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	const latestUserFeedbackTs = latestUserFeedback?.ts
 	const latestUserFeedbackIndex = latestUserFeedback?.index
 	const prevUserFeedbackKeyRef = useRef<{ taskId?: string; ts?: number }>({})
-	const anchoredPromptIndexRef = useRef<number | null>(null)
-
-	// ── On-demand tail spacer ──
-	// Keeps the newest prompt reachable at the top of the viewport even when the
-	// turn is shorter than the viewport. Growth is user-triggered (wheel-down at
-	// the very end) so an idle transcript never shows a blank gap.
-	const manualTailExpansionRef = useRef(false)
-	const footerMinHeightRef = useRef(footerMinHeight)
-	footerMinHeightRef.current = footerMinHeight
 
 	useEffect(() => {
 		const activeKey = activeTabId || currentTaskId || currentTaskItem?.id
@@ -296,7 +303,13 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			pendingAnchorNewPromptRef.current = false
 			anchoredPromptIndexRef.current = latestUserFeedbackIndex
 			manualTailExpansionRef.current = false
-			setFooterMinHeight(16)
+			// Size the tail spacer to the viewport so the newly sent user message can
+			// immediately scroll to the top of the viewport instead of dead-ending near
+			// the bottom while the response is still short.
+			const viewportHeight = scrollContainerRef.current?.clientHeight ?? 0
+			const initialSpacer = viewportHeight > 120 ? Math.max(16, viewportHeight - 100) : 16
+			footerMinHeightRef.current = initialSpacer
+			setFooterMinHeight(initialSpacer)
 
 			// Route through the scroll lifecycle so the navigation lock and
 			// USER_BROWSING_HISTORY phase suppress followOutput. A raw scrollToIndex
@@ -378,7 +391,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		const lastEl = container.querySelector<HTMLElement>(`[data-index="${lastIdx}"]`)
 		if (!lastEl) return
 		const turnHeight = lastEl.getBoundingClientRect().bottom - promptTop
-		const remainingSpacer = Math.max(16, Math.min(160, containerRect.height - 140 - turnHeight))
+		const remainingSpacer = Math.max(16, containerRect.height - 140 - turnHeight)
 		if (turnHeight >= containerRect.height - 60 || remainingSpacer <= 16) {
 			anchoredPromptIndexRef.current = null
 			setFooterMinHeight(16)

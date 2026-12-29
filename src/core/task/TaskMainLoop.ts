@@ -741,6 +741,7 @@ export class TaskMainLoop {
 				})
 				let assistantMessage = ""
 				let reasoningMessage = ""
+				let streamHitMaxTokens = false
 				let reasoningStartTime: number | undefined
 				let reasoningEndTime: number | undefined
 				let reasoningFinalized = false
@@ -833,6 +834,9 @@ export class TaskMainLoop {
 								cacheWriteTokens += chunk.cacheWriteTokens ?? 0
 								cacheReadTokens += chunk.cacheReadTokens ?? 0
 								totalCost = chunk.totalCost
+								if (chunk.stopReason === "length") {
+									streamHitMaxTokens = true
+								}
 								break
 							case "grounding":
 								// Handle grounding sources separately from regular content
@@ -1100,9 +1104,8 @@ export class TaskMainLoop {
 								break
 							}
 
-							// Guard against runaway reasoning timeout (> 10m of continuous thinking without tools/text)
-							// Deep thinking models (Claude 3.7 Thinking, o1/o3, DeepSeek-R1) legitimately think for several minutes on complex tasks.
-							const MAX_REASONING_DURATION_MS = 600_000
+							// Guard against runaway reasoning timeout (> 3m of continuous thinking without tools/text)
+							const MAX_REASONING_DURATION_MS = 180_000
 							if (
 								reasoningStartTime !== undefined &&
 								Date.now() - reasoningStartTime > MAX_REASONING_DURATION_MS
@@ -1111,7 +1114,7 @@ export class TaskMainLoop {
 									`[TaskMainLoop] Thinking exceeded max duration (${MAX_REASONING_DURATION_MS}ms), interrupting.`,
 								)
 								reasoningMessage +=
-									"\n\n[Thinking interrupted: maximum reasoning duration reached (10m). Proceeding to action.]"
+									"\n\n[Thinking interrupted: maximum reasoning duration reached (3m). Proceeding to action.]"
 								await finalizeReasoning()
 								if (this.task.assistantMessageContent.length === 0) {
 									this.task.assistantMessageContent.push({
@@ -1122,6 +1125,10 @@ export class TaskMainLoop {
 									})
 									presentAssistantMessage(this.task)
 								}
+								this.task.userMessageContent.push({
+									type: "text",
+									text: "<recovery_guidance>\nYour previous reasoning exceeded the time limit without emitting a tool call or answer. Do NOT re-analyze from scratch; commit to your best hypothesis and emit your next tool call or concise answer immediately.\n</recovery_guidance>",
+								})
 								break
 							}
 						}
@@ -1536,7 +1543,15 @@ export class TaskMainLoop {
 						// of nudging for a tool call or silently dropping it on the second turn.
 						const pendingTodos = (this.task.todoList ?? []).filter((todo) => todo.status !== "completed")
 						const plainText = assistantMessage.trim()
-						if (
+						if (streamHitMaxTokens && !this.task.isPaused) {
+							// Output token limit was reached mid-response — continue cleanly in the next turn
+							// instead of falsely completing with a truncated answer or throwing a no-tools error.
+							this.task.consecutiveNoToolUseCount = 0
+							this.task.userMessageContent.push({
+								type: "text",
+								text: "<recovery_guidance>\nYour previous response exhausted the output token limit before finishing. Continue directly from where you stopped—do NOT repeat what you already wrote. Complete your next concrete tool call or remaining answer concisely.\n</recovery_guidance>",
+							})
+						} else if (
 							!isBackgroundRunning &&
 							!this.task.isPaused &&
 							pendingTodos.length === 0 &&
@@ -1613,9 +1628,19 @@ export class TaskMainLoop {
 						}
 					}
 
+					const hadReasoningOnly = reasoningMessage.trim().length > 0
+					const isOutputExhausted = hadReasoningOnly || streamHitMaxTokens
+					if (isOutputExhausted) {
+						console.warn(
+							`[Task#${this.task.taskId}.${this.task.instanceId}] Output token limit or reasoning-only exhaustion (${reasoningMessage.length} reasoning chars, stopReason=length=${streamHitMaxTokens}); retrying with continuation nudge.`,
+						)
+					}
+
 					// Only show error and count toward mistake limit after 2 consecutive failures
-					// This provides a "grace retry" - first failure retries silently
-					if (this.task.consecutiveNoAssistantMessagesCount >= 2) {
+					// (3 for reasoning-only / max_tokens exhaustion, since the provider streamed normally).
+					// This provides a "grace retry" - first failure(s) retry silently.
+					const errorThreshold = isOutputExhausted ? 3 : 2
+					if (this.task.consecutiveNoAssistantMessagesCount >= errorThreshold) {
 						await this.task.say("error", "MODEL_NO_ASSISTANT_MESSAGES")
 					}
 
@@ -1635,14 +1660,33 @@ export class TaskMainLoop {
 
 					// Check if we should auto-retry or prompt the user
 					// Reuse the state variable from above
+					const reasoningRecoveryNudge = streamHitMaxTokens
+						? "<recovery_guidance>\nYour previous response exhausted the output token limit before emitting a tool call or final answer. Please continue in this turn directly—do NOT repeat your analysis from scratch. Emit your next concrete tool call or concise answer now.\n</recovery_guidance>"
+						: "<recovery_guidance>\nYour previous response spent its output inside reasoning without emitting any text or tool call. Do NOT repeat your reasoning or analysis from scratch. Emit your next concrete tool call or concise final answer immediately.\n</recovery_guidance>"
+					const hasRecoveryNudge = currentUserContent.some(
+						(block) => block.type === "text" && block.text?.includes("<recovery_guidance>"),
+					)
+					const retryUserContent =
+						isOutputExhausted && !hasRecoveryNudge
+							? [...currentUserContent, { type: "text" as const, text: reasoningRecoveryNudge }]
+							: currentUserContent
+
 					if (state?.autoApprovalEnabled) {
-						// Auto-retry with backoff - don't persist failure message when retrying
-						await this.task.backoffAndAnnounce(
-							currentItem.retryAttempt ?? 0,
-							new Error(
-								"Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
-							),
-						)
+						// For reasoning-only / max_tokens exhaustion the provider is healthy (it just
+						// streamed real tokens), so skip the long exponential Provider Error backoff
+						// on the first two recoveries and retry promptly with <recovery_guidance>.
+						if (isOutputExhausted && this.task.consecutiveNoAssistantMessagesCount < errorThreshold) {
+							await new Promise((resolve) => setTimeout(resolve, 1000))
+						} else {
+							await this.task.backoffAndAnnounce(
+								currentItem.retryAttempt ?? 0,
+								new Error(
+									isOutputExhausted
+										? "Unexpected API Response: The model exhausted its output token limit before emitting text or tool calls. Retrying with a directive to continue now."
+										: "Unexpected API Response: The language model did not provide any assistant messages. This may indicate an issue with the API or the model's output.",
+								),
+							)
+						}
 
 						// Check if task was aborted during the backoff
 						if (this.task.abort) {
@@ -1652,10 +1696,10 @@ export class TaskMainLoop {
 							break
 						}
 
-						// Push the same content back onto the stack to retry, incrementing the retry attempt counter
+						// Push the content back onto the stack to retry, incrementing the retry attempt counter
 						// Mark that user message was removed so it gets re-added on retry
 						stack.push({
-							userContent: currentUserContent,
+							userContent: retryUserContent,
 							includeFileDetails: false,
 							retryAttempt: (currentItem.retryAttempt ?? 0) + 1,
 							userMessageWasRemoved: true,

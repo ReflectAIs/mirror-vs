@@ -13,6 +13,7 @@ import type { SingleCompletionHandler, ApiHandlerCreateMessageMetadata } from ".
 import { DEFAULT_HEADERS } from "./constants"
 import { BaseProvider } from "./base-provider"
 import { handleOpenAIError } from "./utils/openai-error-handler"
+import { resolveAutoReasoningEffort } from "./utils/autoReasoningEffort"
 import { calculateApiCostOpenAI } from "../../shared/cost"
 import { getApiRequestTimeout } from "./utils/timeout-config"
 
@@ -79,10 +80,18 @@ export class CustomHandler extends BaseProvider implements SingleCompletionHandl
 			;(params as any).prompt_cache_key = metadata.taskId
 		}
 
-		// Default v4.1-flash reasoning effort to "low" when unset to avoid
-		// Turn-1 reasoning blowouts and max_tokens exhaustion inside <think>.
-		if (model.toLowerCase().includes("v4.1-flash")) {
-			;(params as any).reasoning = { effort: this.options.reasoningEffort ?? "low" }
+		// Resolve dynamic "auto" reasoning effort, or default v4.1-flash to "low" when unset
+		// to avoid Turn-1 reasoning blowouts and max_tokens exhaustion inside <think>.
+		// Send both `reasoning` (OpenRouter-style) and `reasoning_effort` (OpenAI-style).
+		const configuredEffort = this.options.reasoningEffort
+		if (configuredEffort === "auto") {
+			const resolved = resolveAutoReasoningEffort(messages)
+			;(params as any).reasoning = { effort: resolved }
+			;(params as any).reasoning_effort = resolved
+		} else if (model.toLowerCase().includes("v4.1-flash")) {
+			const effort = configuredEffort ?? "low"
+			;(params as any).reasoning = { effort }
+			;(params as any).reasoning_effort = effort
 		}
 
 		// Add thinking parameter if reasoning is enabled and model supports it
@@ -109,11 +118,15 @@ export class CustomHandler extends BaseProvider implements SingleCompletionHandl
 		)
 
 		let lastUsage: OpenAI.CompletionUsage | undefined
+		let lastFinishReason: string | undefined
 		const activeToolCallIds = new Set<string>()
 
 		for await (const chunk of stream) {
 			const delta = chunk.choices?.[0]?.delta
 			const finishReason = chunk.choices?.[0]?.finish_reason
+			if (finishReason) {
+				lastFinishReason = finishReason
+			}
 
 			if (delta?.content) {
 				for (const processedChunk of matcher.update(delta.content)) {
@@ -163,7 +176,18 @@ export class CustomHandler extends BaseProvider implements SingleCompletionHandl
 		}
 
 		if (lastUsage) {
-			yield this.processUsageMetrics(lastUsage, this.getModel().info)
+			const usageChunk = this.processUsageMetrics(lastUsage, this.getModel().info)
+			if (lastFinishReason) {
+				usageChunk.stopReason = lastFinishReason
+			}
+			yield usageChunk
+		} else if (lastFinishReason === "length") {
+			yield {
+				type: "usage",
+				inputTokens: 0,
+				outputTokens: 0,
+				stopReason: "length",
+			}
 		}
 
 		for (const processedChunk of matcher.final()) {

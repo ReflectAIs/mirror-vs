@@ -252,6 +252,7 @@ const BUNDLED_SKILLS: Array<{ pack: string; names: string[] }> = [
 	},
 	{ pack: "agent-reach", names: ["agent-reach"] },
 	{ pack: "cloudflare-security-audit", names: ["cloudflare-security-audit"] },
+	{ pack: "web-security-audit", names: ["web-security-audit"] },
 ]
 
 const PREDEFINED_SKILL_NAMES_ALL = new Set([...PREDEFINED_SKILL_NAMES, ...BUNDLED_SKILLS.flatMap((pack) => pack.names)])

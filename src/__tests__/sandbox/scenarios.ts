@@ -17,6 +17,12 @@ export interface TestScenario {
 	selfCorrectionNudge?: (files: Record<string, string>, attemptCount: number) => string | null
 	/** Optional post-run verifier: receives final file contents and returns null on pass or an error string on fail */
 	verifyFn?: (files: Record<string, string>) => string | null
+	/** Follow-up user prompts sent in the SAME conversation after the first task completes. */
+	followUpPrompts?: string[]
+	/** When true, file contents are not embedded in the system prompt — the model must read them. */
+	hideFileContents?: boolean
+	/** Baseline mode: use the pre-change prompt (all file contents embedded) for before/after runs. */
+	legacyPrompt?: boolean
 }
 
 export const simpleEdit: TestScenario = {

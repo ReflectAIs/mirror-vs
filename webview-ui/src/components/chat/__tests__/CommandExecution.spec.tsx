@@ -754,5 +754,91 @@ Output:
 			expect(screen.getByText("All 42 specs passed")).toBeInTheDocument()
 			expect(screen.queryByText("Executing in background...")).not.toBeInTheDocument()
 		})
+
+		it("should clear stale 'Running' state when command is not in activeTerminals after grace period", async () => {
+			vi.useFakeTimers()
+			try {
+				const { useEvent } = await import("react-use")
+				;(useEvent as any).mockClear()
+
+				render(
+					<ExtensionStateWrapper>
+						<CommandExecution executionId="test-stale-1" text="ssh repzo-server 'ls'" />
+					</ExtensionStateWrapper>,
+				)
+
+				const messageHandler = (useEvent as any).mock.calls.find((c: any[]) => c[0] === "message")?.[1]
+				expect(typeof messageHandler).toBe("function")
+
+				act(() => {
+					messageHandler({
+						data: {
+							type: "commandExecutionStatus",
+							text: JSON.stringify({
+								executionId: "test-stale-1",
+								status: "started",
+								terminalId: 42,
+								command: "ssh repzo-server 'ls'",
+							}),
+						},
+					})
+				})
+
+				expect(screen.getByText("Running")).toBeInTheDocument()
+				expect(screen.getByTitle("Abort command")).toBeInTheDocument()
+
+				act(() => {
+					vi.advanceTimersByTime(3100)
+				})
+
+				expect(screen.queryByText("Running")).not.toBeInTheDocument()
+				expect(screen.queryByTitle("Abort command")).not.toBeInTheDocument()
+				expect(screen.getByText("Ran")).toBeInTheDocument()
+			} finally {
+				vi.useRealTimers()
+			}
+		})
+
+		it("should match activeTerminals by terminalId even when command is shell-wrapped", async () => {
+			const { useEvent } = await import("react-use")
+			;(useEvent as any).mockClear()
+
+			const customState = {
+				...mockExtensionState,
+				activeTerminals: [
+					{
+						id: 99,
+						command: "set -o pipefail; ssh repzo-server 'echo ok'",
+						cwd: "/tmp",
+						type: "terminal" as const,
+					},
+				],
+			}
+
+			render(
+				<ExtensionStateContext.Provider value={customState as any}>
+					<CommandExecution executionId="test-tid-match" text="ssh repzo-server 'echo ok'" />
+				</ExtensionStateContext.Provider>,
+			)
+
+			const messageHandler = (useEvent as any).mock.calls.find((c: any[]) => c[0] === "message")?.[1]
+			expect(typeof messageHandler).toBe("function")
+
+			act(() => {
+				messageHandler({
+					data: {
+						type: "commandExecutionStatus",
+						text: JSON.stringify({
+							executionId: "test-tid-match",
+							status: "started",
+							terminalId: 99,
+							command: "ssh repzo-server 'echo ok'",
+						}),
+					},
+				})
+			})
+
+			expect(screen.getByText("Waiting...")).toBeInTheDocument()
+		})
 	})
 })

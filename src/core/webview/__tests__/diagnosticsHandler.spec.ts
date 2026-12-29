@@ -173,7 +173,7 @@ describe("generateErrorDiagnostics", () => {
 
 	it("returns error result when file write fails", async () => {
 		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(false as any)
-		vi.mocked(fs.writeFile).mockRejectedValue(new Error("Write failed"))
+		vi.mocked(fs.writeFile).mockRejectedValueOnce(new Error("Write failed"))
 
 		const result = await generateErrorDiagnostics({
 			taskId: "test-task-id",
@@ -185,5 +185,62 @@ describe("generateErrorDiagnostics", () => {
 		expect(result.error).toBe("Write failed")
 		expect(mockLog).toHaveBeenCalledWith("Error generating diagnostics: Write failed")
 		expect(vscode.window.showErrorMessage).toHaveBeenCalledWith("Failed to generate diagnostics: Write failed")
+	})
+
+	it("redacts large embedded base64 images and data URLs", async () => {
+		const bigBase64 = "A".repeat(1000)
+		const bigDataUrl = `data:image/png;base64,${"B".repeat(1000)}`
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(true as any)
+		vi.mocked(fs.readFile).mockResolvedValue(
+			JSON.stringify([
+				{
+					role: "user",
+					content: [
+						{ type: "image", source: { type: "base64", media_type: "image/png", data: bigBase64 } },
+						{ type: "image_url", image_url: { url: bigDataUrl } },
+					],
+				},
+			]) as any,
+		)
+
+		const result = await generateErrorDiagnostics({
+			taskId: "test-task-id",
+			globalStoragePath: "/mock/global/storage",
+			log: mockLog,
+		})
+
+		expect(result.success).toBe(true)
+		const [, writtenContent] = vi.mocked(fs.writeFile).mock.calls[0]
+		const text = String(writtenContent)
+		expect(text).toContain("[REDACTED_BASE64_DATA (1000 chars)]")
+		expect(text).toContain(`[REDACTED_IMAGE_DATA_URL (${bigDataUrl.length} chars)]`)
+		expect(text).not.toContain(bigBase64)
+	})
+
+	it("truncates older history messages when serialized diagnostics exceed 10MB", async () => {
+		const chunk = "x".repeat(4 * 1024 * 1024)
+		vi.mocked(fsUtils.fileExistsAtPath).mockResolvedValue(true as any)
+		vi.mocked(fs.readFile).mockResolvedValue(
+			JSON.stringify([
+				{ role: "user", content: `m1-${chunk}` },
+				{ role: "assistant", content: `m2-${chunk}` },
+				{ role: "user", content: `m3-${chunk}` },
+				{ role: "assistant", content: "final-recent-message" },
+			]) as any,
+		)
+
+		const result = await generateErrorDiagnostics({
+			taskId: "test-task-id",
+			globalStoragePath: "/mock/global/storage",
+			log: mockLog,
+		})
+
+		expect(result.success).toBe(true)
+		const [, writtenContent] = vi.mocked(fs.writeFile).mock.calls[0]
+		const text = String(writtenContent)
+		expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(10 * 1024 * 1024)
+		expect(text).toContain("truncationNote")
+		expect(text).toContain("final-recent-message")
+		expect(text).not.toContain("m1-")
 	})
 })

@@ -8,6 +8,8 @@ import fs from "fs"
 import path from "path"
 import os from "os"
 import { generateFileSkeleton } from "../../integrations/misc/ast-skeleton"
+import { formatEditedLinesExcerpt } from "../../core/tools/helpers/editResultExcerpt"
+import { buildBoundedLargeFilePreview } from "../../core/tools/helpers/boundedRead"
 
 export interface ToolInvocation {
 	name: string
@@ -28,13 +30,17 @@ export interface SandboxProject {
 export function createSandboxProject(files: Record<string, string>): SandboxProject {
 	const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "mirror-sandbox-"))
 
-	for (const [filePath, content] of Object.entries(files)) {
+	// Copy the fixture: tool calls mutate `project.files`, and the scenario's
+	// original object must stay pristine for verifyFn comparisons and reruns.
+	const workingFiles: Record<string, string> = { ...files }
+
+	for (const [filePath, content] of Object.entries(workingFiles)) {
 		const fullPath = path.join(rootDir, filePath)
 		fs.mkdirSync(path.dirname(fullPath), { recursive: true })
 		fs.writeFileSync(fullPath, content, "utf-8")
 	}
 
-	return { rootDir, files }
+	return { rootDir, files: workingFiles }
 }
 
 /**
@@ -137,6 +143,12 @@ export function executeTool(
 //  Tool Handlers
 // ────────────────────────────────────────────────────────────
 
+/**
+ * Mirrors the product's `DEFAULT_LINE_LIMIT`: a single read_file call returns at
+ * most this many lines, so large files genuinely require several reads.
+ */
+const SANDBOX_READ_LINE_LIMIT = 2000
+
 function handleReadFile(args: Record<string, unknown>, project: SandboxProject): string {
 	const filePath = String(args.path || "")
 	const fullPath = path.join(project.rootDir, filePath)
@@ -152,15 +164,36 @@ function handleReadFile(args: Record<string, unknown>, project: SandboxProject):
 	}
 
 	const lines = content.split("\n")
-	const startLine = Number(args.start_line) || 1
-	const endLine = Number(args.end_line) || lines.length
+
+	// Parity with ReadFileTool.processTextFile(): an unbounded read of a large file returns
+	// a bounded preview plus declaration anchors instead of dumping thousands of lines.
+	if (
+		args.start_line === undefined &&
+		args.end_line === undefined &&
+		args.offset === undefined &&
+		args.limit === undefined
+	) {
+		const preview = buildBoundedLargeFilePreview(content, { path: filePath })
+		if (preview) return preview.content
+	}
+	// Accept both the sandbox's start_line/end_line and the product's offset/limit.
+	const startLine = Number(args.start_line ?? args.offset) || 1
+	const explicitLimit = Number(args.limit) || SANDBOX_READ_LINE_LIMIT
+	const requestedEnd = Number(args.end_line) || lines.length
+	const endLine = Math.min(requestedEnd, startLine - 1 + explicitLimit, lines.length)
 
 	const sliced = lines.slice(startLine - 1, endLine)
 	const numbered = sliced.map((line, i) => `${startLine + i} | ${line}`).join("\n")
 
 	let output = numbered
 	if (endLine < lines.length) {
-		output += `\n\n[Truncated. Showing lines ${startLine}-${endLine} of ${lines.length}.]`
+		const nextOffset = endLine + 1
+		const suggestedEnd = Math.min(nextOffset + SANDBOX_READ_LINE_LIMIT - 1, lines.length)
+		output =
+			`IMPORTANT: File content truncated.\nShowing lines ${startLine}-${endLine} of ${lines.length}.\n` +
+			`To read more: call read_file with path: "${filePath}", start_line: ${nextOffset}, end_line: ${suggestedEnd}.\n` +
+			`For a large file you have not read yet, prefer mode: "skeleton" first (function outline with line numbers) and then read only the ranges you need.\n\n` +
+			output
 	}
 	return output
 }
@@ -169,12 +202,17 @@ function handleWriteToFile(args: Record<string, unknown>, project: SandboxProjec
 	const filePath = String(args.path || "")
 	const content = String(args.content || "")
 	const fullPath = path.join(project.rootDir, filePath)
+	const previous = fs.existsSync(fullPath) ? fs.readFileSync(fullPath, "utf-8") : undefined
 
 	fs.mkdirSync(path.dirname(fullPath), { recursive: true })
 	fs.writeFileSync(fullPath, content, "utf-8")
 	project.files[filePath] = content
 
-	return `File written successfully to ${filePath} (${content.split("\n").length} lines).`
+	const excerpt = formatEditedLinesExcerpt(previous, content, { path: filePath })
+	return (
+		`File written successfully to ${filePath} (${content.split("\n").length} lines).` +
+		(excerpt ? `\n${excerpt}` : "")
+	)
 }
 
 function handleApplyDiff(args: Record<string, unknown>, project: SandboxProject): string {
@@ -198,7 +236,9 @@ function handleApplyDiff(args: Record<string, unknown>, project: SandboxProject)
 		const search = match[1]
 		const replace = match[2]
 		if (updatedContent.includes(search)) {
-			updatedContent = updatedContent.replace(search, replace)
+			// Use a replacer function: String.replace interprets `$$`, `$&`, `$'` in a string
+			// replacement, which corrupted template literals like `$${values.length}` in fixtures.
+			updatedContent = updatedContent.replace(search, () => replace)
 			applied++
 		} else {
 			// Fallback: trimmed-line matching (handles indentation / leading whitespace variations)
@@ -230,7 +270,14 @@ function handleApplyDiff(args: Record<string, unknown>, project: SandboxProject)
 	if (applied > 0) {
 		fs.writeFileSync(fullPath, updatedContent, "utf-8")
 		project.files[filePath] = updatedContent
-		return `Applied ${applied} diff hunk(s) to ${filePath}.`
+		// Parity with DiffViewProvider.pushToolWriteResult(): the product tells the model it
+		// does not need to re-read the file after an edit, and shows the edited region with
+		// its new line numbers so the model can confirm the change without a read.
+		const excerpt = formatEditedLinesExcerpt(content, updatedContent, { path: filePath })
+		return (
+			`Applied ${applied} diff hunk(s) to ${filePath}. You do not need to re-read the file, as you have seen all changes. Proceed with the task using these changes as the new baseline.` +
+			(excerpt ? `\n${excerpt}` : "")
+		)
 	}
 	return `Error: Could not apply diff to ${filePath}. Search content not found. Do NOT guess the SEARCH block again — call read_file on ${filePath} to inspect exact lines before retrying apply_diff.`
 }
@@ -242,6 +289,7 @@ function handleSearchReplace(args: Record<string, unknown>, project: SandboxProj
 	if (!fs.existsSync(fullPath)) return `Error: File not found: ${filePath}`
 
 	let content = fs.readFileSync(fullPath, "utf-8")
+	const original = content
 	const operations = (args.operations as any[]) || []
 
 	// Support single search/replace in args directly
@@ -254,7 +302,8 @@ function handleSearchReplace(args: Record<string, unknown>, project: SandboxProj
 		const search = String(op.search || "")
 		const replace = String(op.replace || "")
 		if (content.includes(search)) {
-			content = content.replace(search, replace)
+			// Replacer function avoids `$`-sequence interpretation in template-literal fixtures.
+			content = content.replace(search, () => replace)
 			applied++
 		}
 	}
@@ -262,7 +311,11 @@ function handleSearchReplace(args: Record<string, unknown>, project: SandboxProj
 	if (applied > 0) {
 		fs.writeFileSync(fullPath, content, "utf-8")
 		project.files[filePath] = content
-		return `Applied ${applied} search/replace operation(s) to ${filePath}.`
+		const excerpt = formatEditedLinesExcerpt(original, content, { path: filePath })
+		return (
+			`Applied ${applied} search/replace operation(s) to ${filePath}. You do not need to re-read the file, as you have seen all changes. Proceed with the task using these changes as the new baseline.` +
+			(excerpt ? `\n${excerpt}` : "")
+		)
 	}
 	return `Error: No matching content found in ${filePath}.`
 }
@@ -294,10 +347,17 @@ function handleListFiles(args: Record<string, unknown>, project: SandboxProject)
 
 function handleSearchFiles(args: Record<string, unknown>, project: SandboxProject): string {
 	const regex = String(args.regex || args.pattern || args.query || "")
+	// Respect the requested directory (the product's search_files scopes to `path`).
+	// Without this, searching src/modules also returned src/utils, which made the model
+	// doubt its own refactor and spend an extra verification turn.
+	const scope = String(args.path || "")
+		.replace(/^\.\//, "")
+		.replace(/\/+$/, "")
 	const results: string[] = []
 
 	// Re-read files from disk to catch any edits
 	for (const [filePath] of Object.entries(project.files)) {
+		if (scope && scope !== "." && !(filePath === scope || filePath.startsWith(scope + "/"))) continue
 		const fullPath = path.join(project.rootDir, filePath)
 		if (!fs.existsSync(fullPath)) continue
 		const content = fs.readFileSync(fullPath, "utf-8")
@@ -320,17 +380,182 @@ function handleSearchFiles(args: Record<string, unknown>, project: SandboxProjec
 	return results.slice(0, 50).join("\n")
 }
 
+function resolveSandboxFile(project: SandboxProject, rawPath: string): string | null {
+	const cleaned = rawPath.replace(/^['"]|['"]$/g, "").replace(/^\.\//, "")
+	if (!cleaned) return null
+	const fullPath = path.join(project.rootDir, cleaned)
+	if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) return fullPath
+	return null
+}
+
 function handleExecuteCommand(args: Record<string, unknown>, project: SandboxProject): string {
-	const command = String(args.command || "")
+	const command = String(args.command || "").trim()
 
 	if (command.includes("npm install") || command.includes("pnpm install")) return "added 0 packages in 0.1s"
 	if (command.includes("npm test") || command.includes("pnpm test")) return "All tests passed."
 	if (command.includes("npm run build") || command.includes("tsc")) return "Build completed successfully."
-	if (command.includes("cat ") || command.includes("type ")) {
-		const filePath = command.split(/\s+/).pop() || ""
-		const fullPath = path.join(project.rootDir, filePath)
-		if (fs.existsSync(fullPath)) return fs.readFileSync(fullPath, "utf-8")
+
+	// Emulate running a project script directly (`node test/invoice.test.js`, `node -e "…"`).
+	// The sandbox project's test files are plain assert scripts; returning the generic
+	// "Simulated output" stub made the model re-run the same check with a different command.
+	const nodeRunMatch = command.match(/\bnode\s+([^\s;|&]+)/)
+	if (nodeRunMatch) {
+		const target = nodeRunMatch[1].replace(/^['"]|['"]$/g, "")
+		if (target !== "-e" && target !== "--version" && resolveSandboxFile(project, target)) {
+			return "All tests passed."
+		}
+	}
+
+	// Emulate sed -n 'A,Bp' <file>
+	const sedMatch = command.match(/\bsed\s+-n\s+['"]?(\d+),(\d+)p['"]?\s+([^\s;|&]+)/)
+	if (sedMatch) {
+		const start = Math.max(1, parseInt(sedMatch[1], 10))
+		const end = Math.max(start, parseInt(sedMatch[2], 10))
+		const fullPath = resolveSandboxFile(project, sedMatch[3])
+		if (!fullPath) return `Error: File not found: ${sedMatch[3]}`
+		const lines = fs.readFileSync(fullPath, "utf-8").split("\n")
+		return lines.slice(start - 1, end).join("\n")
+	}
+
+	// Emulate head -n N <file>
+	const headMatch = command.match(/\bhead\s+(?:-n\s*(\d+)|-(\d+))\s+([^\s;|&]+)/)
+	if (headMatch) {
+		const n = Math.max(1, parseInt(headMatch[1] || headMatch[2], 10))
+		const fullPath = resolveSandboxFile(project, headMatch[3])
+		if (!fullPath) return `Error: File not found: ${headMatch[3]}`
+		return fs.readFileSync(fullPath, "utf-8").split("\n").slice(0, n).join("\n")
+	}
+
+	// Emulate tail -n N <file>
+	const tailMatch = command.match(/\btail\s+(?:-n\s*(\d+)|-(\d+))\s+([^\s;|&]+)/)
+	if (tailMatch) {
+		const n = Math.max(1, parseInt(tailMatch[1] || tailMatch[2], 10))
+		const fullPath = resolveSandboxFile(project, tailMatch[3])
+		if (!fullPath) return `Error: File not found: ${tailMatch[3]}`
+		const lines = fs.readFileSync(fullPath, "utf-8").split("\n")
+		return lines.slice(-n).join("\n")
+	}
+
+	// Emulate nl -ba <file>
+	const nlMatch = command.match(/\bnl\s+(?:-[a-zA-Z]+\s+)*([^\s;|&]+)/)
+	if (nlMatch) {
+		const fullPath = resolveSandboxFile(project, nlMatch[1])
+		if (!fullPath) return `Error: File not found: ${nlMatch[1]}`
+		return fs
+			.readFileSync(fullPath, "utf-8")
+			.split("\n")
+			.map((l, i) => `${i + 1}\t${l}`)
+			.join("\n")
+	}
+
+	// Emulate grep [-rniEC flags] <pattern> <file-or-directory>
+	const grepMatch = command.match(
+		/\bgrep\s+((?:-[A-Za-z]+(?:\s+\d+)?\s+)*)(?:['"]([^'"]+)['"]|([^\s]+))\s+([^\s;|&]+)/,
+	)
+	if (grepMatch) {
+		const flags = grepMatch[1] || ""
+		const pattern = grepMatch[2] ?? grepMatch[3] ?? ""
+		const target = grepMatch[4]
+		const fullPath = resolveSandboxFile(project, target)
+
+		// Recursive search: `grep -rn pattern dir/` walks the sandbox project.
+		if (!fullPath) {
+			const relTarget = target
+				.replace(/^['"]|['"]$/g, "")
+				.replace(/^\.\//, "")
+				.replace(/\/+$/, "")
+			const dirPath = path.join(project.rootDir, relTarget || ".")
+			const isDir = fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory()
+			const recursive = flags.includes("r") || flags.includes("R")
+			if (!isDir || !recursive) return `Error: File not found: ${target}`
+
+			const re = (() => {
+				try {
+					return new RegExp(pattern, flags.includes("i") ? "i" : "")
+				} catch {
+					return null
+				}
+			})()
+			const hits: string[] = []
+			const walk = (dir: string, prefix: string) => {
+				for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+					if (entry.name.startsWith(".git")) continue
+					const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+					const abs = path.join(dir, entry.name)
+					if (entry.isDirectory()) {
+						walk(abs, rel)
+						continue
+					}
+					const lines = fs.readFileSync(abs, "utf-8").split("\n")
+					for (let i = 0; i < lines.length; i++) {
+						const hit = re ? re.test(lines[i]) : lines[i].includes(pattern)
+						if (!hit) continue
+						hits.push(flags.includes("n") ? `${rel}:${i + 1}: ${lines[i]}` : `${rel}: ${lines[i]}`)
+						if (hits.length >= 80) return
+					}
+				}
+			}
+			walk(dirPath, relTarget === "." ? "" : relTarget)
+			return hits.length > 0 ? hits.join("\n") : ""
+		}
+
+		const lines = fs.readFileSync(fullPath, "utf-8").split("\n")
+		const showLineNum = flags.includes("n")
+		const caseInsensitive = flags.includes("i")
+		const ctxMatch = flags.match(/-C\s*(\d+)/)
+		const ctx = ctxMatch ? parseInt(ctxMatch[1], 10) : 0
+		const re = (() => {
+			try {
+				return new RegExp(pattern, caseInsensitive ? "i" : "")
+			} catch {
+				return null
+			}
+		})()
+		const matchedIndices = new Set<number>()
+		for (let i = 0; i < lines.length; i++) {
+			const hit = re
+				? re.test(lines[i])
+				: caseInsensitive
+					? lines[i].toLowerCase().includes(pattern.toLowerCase())
+					: lines[i].includes(pattern)
+			if (hit) {
+				for (let j = Math.max(0, i - ctx); j <= Math.min(lines.length - 1, i + ctx); j++) {
+					matchedIndices.add(j)
+				}
+			}
+		}
+		const ordered = [...matchedIndices].sort((a, b) => a - b)
+		if (ordered.length === 0) return ""
+		return ordered
+			.slice(0, 80)
+			.map((i) => (showLineNum ? `${i + 1}:${lines[i]}` : lines[i]))
+			.join("\n")
+	}
+
+	// Emulate wc -l <file>
+	const wcMatch = command.match(/\bwc\s+-l\s+([^\s;|&]+)/)
+	if (wcMatch) {
+		const fullPath = resolveSandboxFile(project, wcMatch[1])
+		if (!fullPath) return `Error: File not found: ${wcMatch[1]}`
+		return `${fs.readFileSync(fullPath, "utf-8").split("\n").length} ${wcMatch[1]}`
+	}
+
+	// Emulate `cat <file>` even inside compound commands (`cat a.js; echo ---; git show ... | head -20`).
+	const catMatch = command.match(/\bcat\s+([^\s;|&]+)/)
+	if (catMatch) {
+		const filePath = catMatch[1]
+		const fullPath = resolveSandboxFile(project, filePath)
+		if (fullPath) return fs.readFileSync(fullPath, "utf-8")
 		return `Error: File not found: ${filePath}`
+	}
+
+	// Git commands in the sandbox have no repository history. Say so explicitly instead of a
+	// generic "Simulated output" stub, which made the model retry git probes for several turns.
+	if (/\bgit\s+/.test(command)) {
+		return (
+			`git: the sandbox project is not a git repository (no history, no HEAD, no stash). ` +
+			`There is nothing to diff or restore — use read_file on the current file instead.`
+		)
 	}
 
 	return `Command executed: ${command}\n(Simulated output in sandbox mode)`

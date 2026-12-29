@@ -34,6 +34,7 @@ import { getModels } from "./fetchers/modelCache"
 import { getModelEndpoints } from "./fetchers/modelEndpointCache"
 
 import { DEFAULT_HEADERS } from "./constants"
+import { resolveAutoReasoningEffort } from "./utils/autoReasoningEffort"
 import { BaseProvider } from "./base-provider"
 import type { ApiHandlerCreateMessageMetadata, SingleCompletionHandler } from "../index"
 import { handleOpenAIError } from "./utils/openai-error-handler"
@@ -246,11 +247,14 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			reasoning = { exclude: true }
 		}
 
-		// Default v4.1-flash reasoning effort to "low" when unset to avoid
-		// Turn-1 reasoning blowouts and max_tokens exhaustion inside <think>.
-		if (modelId.toLowerCase().includes("v4.1-flash") && typeof reasoning === "undefined") {
-			const effort = this.options.reasoningEffort
-			reasoning = effort === "disable" ? { exclude: true } : { effort: effort ?? "low" }
+		// Handle dynamic "auto" reasoning effort and default v4.1-flash to "low" when unset.
+		const configuredEffort = this.options.reasoningEffort
+		if (typeof reasoning === "undefined") {
+			if (configuredEffort === "auto") {
+				reasoning = { effort: resolveAutoReasoningEffort(messages) }
+			} else if (modelId.toLowerCase().includes("v4.1-flash")) {
+				reasoning = configuredEffort === "disable" ? { exclude: true } : { effort: configuredEffort ?? "low" }
+			}
 		}
 
 		// Convert Anthropic messages to OpenAI format.
@@ -413,6 +417,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 		// When reasoning_details has displayable content (reasoning.text or reasoning.summary),
 		// we skip yielding the top-level reasoning field to avoid duplicate display.
 		let hasYieldedReasoningFromDetails = false
+		let lastFinishReason: string | undefined
 
 		// Token-level degeneration detector (catches fastest loops at API layer)
 		const degenerationDetector = new StreamDegenerationDetector()
@@ -561,6 +566,7 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 			// Process finish_reason to emit tool_call_end events
 			// This ensures tool calls are finalized even if the stream doesn't properly close
 			if (finishReason) {
+				lastFinishReason = finishReason
 				const endEvents = NativeToolCallParser.processFinishReason(finishReason)
 				for (const event of endEvents) {
 					yield event
@@ -587,6 +593,14 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 				cacheReadTokens: getOpenRouterCacheReadTokens(lastUsage),
 				reasoningTokens: lastUsage.completion_tokens_details?.reasoning_tokens,
 				totalCost: (lastUsage.cost_details?.upstream_inference_cost || 0) + (lastUsage.cost || 0),
+				...(lastFinishReason ? { stopReason: lastFinishReason } : {}),
+			}
+		} else if (lastFinishReason === "length") {
+			yield {
+				type: "usage",
+				inputTokens: 0,
+				outputTokens: 0,
+				stopReason: "length",
 			}
 		}
 	}

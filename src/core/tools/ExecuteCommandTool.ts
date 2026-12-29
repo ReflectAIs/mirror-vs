@@ -37,6 +37,7 @@ import {
 	type CheckpointSnapshot,
 } from "./destructiveActionCheckpoint"
 import { lintCommand } from "./argumentLinter"
+import { extractShellReadPaths, recordAndBuildReadBudgetNudge } from "./helpers/readBudget"
 import { diagnoseStall } from "../../integrations/terminal/stallDiagnostics"
 import {
 	buildCommandEnvelope,
@@ -740,6 +741,17 @@ export async function executeCommandInTerminal(
 
 	let hasEmittedBackgroundCompletion = false
 	let didReturnBackgroundStatus = false
+	let hasEmittedExitedStatus = false
+	const emitExitedStatus = (exitCode?: number) => {
+		if (hasEmittedExitedStatus) return
+		hasEmittedExitedStatus = true
+		const status: CommandExecutionStatus = {
+			executionId,
+			status: "exited",
+			exitCode: exitCode ?? 0,
+		}
+		provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
+	}
 	// Fallback interval: 90 seconds (1.5 minutes) to notify and wake model if terminal has not returned callback
 	// Fallback interval: 90 seconds (1.5 minutes) to notify and wake model if terminal has not returned callback
 	const BACKGROUND_NOTICE_INTERVAL_MS = 90 * 1000
@@ -799,6 +811,7 @@ export async function executeCommandInTerminal(
 							? String(underlyingSubprocess.signalCode)
 							: undefined,
 					}
+				emitExitedStatus(exitDetails?.exitCode)
 				provider?.postStateToWebviewWithoutTaskHistory?.()
 				task.supersedePendingAsk?.()
 				resolveOnCompleted?.()
@@ -848,6 +861,7 @@ export async function executeCommandInTerminal(
 					}
 					task.terminalProcess = undefined
 					exitDetails = exitDetails ?? proc?.exitDetails ?? { exitCode: underlyingSubprocess?.exitCode ?? 0 }
+					emitExitedStatus(exitDetails?.exitCode)
 					provider?.postStateToWebviewWithoutTaskHistory?.()
 					emitBackgroundNotification()
 					return
@@ -1029,6 +1043,7 @@ export async function executeCommandInTerminal(
 					terminal.running = false
 				}
 				task.terminalProcess = undefined
+				emitExitedStatus(exitDetails?.exitCode)
 				provider?.postStateToWebviewWithoutTaskHistory?.()
 				// Immediately dismiss any pending command_output ask and signal completion
 				task.supersedePendingAsk?.()
@@ -1050,9 +1065,8 @@ export async function executeCommandInTerminal(
 			provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
 		},
 		onShellExecutionComplete: (details: ExitCodeDetails) => {
-			const status: CommandExecutionStatus = { executionId, status: "exited", exitCode: details.exitCode }
-			provider?.postMessageToWebview({ type: "commandExecutionStatus", text: JSON.stringify(status) })
 			exitDetails = details
+			emitExitedStatus(details.exitCode)
 			// If onCompleted has already processed the output stream, notify immediately.
 			// Otherwise, wait for onCompleted to drain and format the final output.
 			if (completed) {
@@ -1068,6 +1082,7 @@ export async function executeCommandInTerminal(
 						terminal.running = false
 					}
 					task.terminalProcess = undefined
+					emitExitedStatus(exitDetails?.exitCode)
 					provider?.postStateToWebviewWithoutTaskHistory?.()
 					resolveOnCompleted?.()
 					checkAndNotifyBackgroundCompletion()
@@ -1178,6 +1193,7 @@ export async function executeCommandInTerminal(
 					} catch {}
 				}
 			}
+			emitExitedStatus(exitDetails?.exitCode)
 			provider?.postStateToWebviewWithoutTaskHistory?.()
 		}
 	}
@@ -1303,9 +1319,16 @@ export async function executeCommandInTerminal(
 			? `\nLogs: Artifact ID: ${artifactId} (Full output saved on disk; use read_command_output to search or read omitted lines).`
 			: ""
 
+		const shellReadNudge = recordAndBuildReadBudgetNudge(
+			task as unknown as { readCounts?: Map<string, number> },
+			extractShellReadPaths(command),
+			"execute_command",
+		)
+		const nudgeSuffix = shellReadNudge ? `\n\n${shellReadNudge}` : ""
+
 		return [
 			false,
-			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}${logLine}\nOutput:\n${outputText}${diskHint}${envelopeSuffix}`,
+			`Command executed in terminal within working directory '${currentWorkingDir}'. ${exitStatus}${logLine}\nOutput:\n${outputText}${diskHint}${envelopeSuffix}${nudgeSuffix}`,
 		]
 	} else {
 		didReturnBackgroundStatus = true

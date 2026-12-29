@@ -12,10 +12,10 @@ export const customDefaultModelId = "gpt-4o"
  * when the user does not provide custom model info.
  */
 export const customDefaultModelInfo: ModelInfo = {
-    maxTokens: 8192,
-    contextWindow: 128_000,
-    supportsImages: true,
-    supportsPromptCache: false,
-    inputPrice: 0,
-    outputPrice: 0,
+	maxTokens: 16384,
+	contextWindow: 128_000,
+	supportsImages: true,
+	supportsPromptCache: false,
+	inputPrice: 0,
+	outputPrice: 0,
 }

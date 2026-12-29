@@ -464,7 +464,9 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 					}
 
 					if (matchIndex === -1) {
-						// No match found with either method
+						// No match found with either method. Bound the Original Content snippet so a
+						// failed apply_diff on a large file never dumps thousands of tokens into context.
+						const MAX_FALLBACK_LINES = 80
 						const originalContentSection =
 							startLine !== undefined && endLine !== undefined
 								? `\n\nOriginal Content:\n${addLineNumbers(
@@ -476,10 +478,15 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 											.join("\n"),
 										Math.max(1, startLine - this.bufferLines),
 									)}`
-								: `\n\nOriginal Content:\n${addLineNumbers(resultLines.join("\n"))}`
+								: resultLines.length <= MAX_FALLBACK_LINES
+									? `\n\nOriginal Content:\n${addLineNumbers(resultLines.join("\n"))}`
+									: `\n\nOriginal Content (bounded — showing first ${MAX_FALLBACK_LINES} of ${resultLines.length} lines; use read_file with offset/limit to inspect the target region):\n${addLineNumbers(
+											resultLines.slice(0, MAX_FALLBACK_LINES).join("\n"),
+											1,
+										)}`
 
 						const bestMatchSection = bestMatchContent
-							? `\n\nBest Match Found:\n${addLineNumbers(bestMatchContent, matchIndex + 1)}`
+							? `\n\nBest Match Found:\n${addLineNumbers(bestMatchContent, Math.max(1, matchIndex + 1))}`
 							: `\n\nBest Match Found:\n(no match)`
 
 						const lineRange = startLine ? ` at line: ${startLine}` : ""

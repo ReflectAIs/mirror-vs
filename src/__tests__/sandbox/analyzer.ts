@@ -29,6 +29,12 @@ export interface PerformanceReport {
 	redundantReads: number // Reading same file multiple times
 	wrongToolAttempts: number // Tool calls that returned errors
 
+	// Context-retention & investigation-loop metrics
+	turnsBeforeFirstEdit: number // Turns strictly before first edit (-1 if never edited)
+	shellReadCount: number // execute_command calls reading files via sed/awk/grep/cat/head/tail/nl/wc
+	crossTurnRedundantReads: number // Re-reading a file in a follow-up prompt segment already read earlier
+	repeatedReasoningRatio: number // Fraction (0-1) of turns with high reasoning overlap vs an earlier turn
+
 	// Latency
 	totalLatencyMs: number
 	avgLatencyPerTurnMs: number
@@ -90,6 +96,24 @@ export function analyzeTrace(trace: ConversationTrace): PerformanceReport {
 
 	// Wrong tool attempts: tool calls that returned errors
 	const wrongToolAttempts = allToolCalls.filter((tc) => tc.result.startsWith("Error:")).length
+
+	// Investigation & context-retention metrics
+	const EDIT_TOOLS = new Set(["apply_diff", "edit_file", "search_replace", "write_to_file"])
+	const firstEditTurnIdx = turns.findIndex((t) => t.toolCalls.some((tc) => EDIT_TOOLS.has(tc.name)))
+	const turnsBeforeFirstEdit = firstEditTurnIdx === -1 ? -1 : firstEditTurnIdx
+
+	let shellReadCount = 0
+	for (const tc of allToolCalls) {
+		if (tc.name === "execute_command") {
+			const cmd = String(tc.args.command || "")
+			if (isShellReadCommand(cmd)) {
+				shellReadCount++
+			}
+		}
+	}
+
+	const crossTurnRedundantReads = computeCrossTurnRedundantReads(trace)
+	const repeatedReasoningRatio = computeRepeatedReasoningRatio(turns)
 
 	// Wasted turns: turns with no tool calls, or only redundant reads
 	const wastedTurns = turns.filter((t) => {
@@ -185,6 +209,20 @@ export function analyzeTrace(trace: ConversationTrace): PerformanceReport {
 	if (redundantReads > 0) {
 		signals.push(`⚠️ Read the same file ${redundantReads} extra time(s) — wasted tokens`)
 	}
+	if (shellReadCount > 0) {
+		signals.push(`🐚 ${shellReadCount} shell read command(s) (sed/awk/grep/cat/head/tail)`)
+	}
+	if (turnsBeforeFirstEdit > 3) {
+		signals.push(`⏳ ${turnsBeforeFirstEdit} turn(s) of investigation before first edit`)
+	}
+	if (crossTurnRedundantReads > 0) {
+		signals.push(`🔁 ${crossTurnRedundantReads} cross-turn redundant read(s) across follow-up prompts`)
+	}
+	if (repeatedReasoningRatio >= 0.35) {
+		signals.push(
+			`🧠 High repeated-reasoning ratio: ${(repeatedReasoningRatio * 100).toFixed(0)}% of turns overlapped earlier reasoning`,
+		)
+	}
 	if (wrongToolAttempts > 0) {
 		signals.push(`❌ ${wrongToolAttempts} tool call(s) returned errors`)
 	}
@@ -256,6 +294,10 @@ export function analyzeTrace(trace: ConversationTrace): PerformanceReport {
 		toolCallBreakdown,
 		redundantReads,
 		wrongToolAttempts,
+		turnsBeforeFirstEdit,
+		shellReadCount,
+		crossTurnRedundantReads,
+		repeatedReasoningRatio,
 		totalLatencyMs: Math.round(trace.totalLatencyMs),
 		avgLatencyPerTurnMs: turns.length > 0 ? Math.round(trace.totalLatencyMs / turns.length) : 0,
 		fastestTurnMs: Math.round(fastestTurnMs),
@@ -268,6 +310,128 @@ export function analyzeTrace(trace: ConversationTrace): PerformanceReport {
 		avgReasoningCharsPerTurn: turns.length > 0 ? Math.round(totalReasoningChars / turns.length) : 0,
 		signals,
 	}
+}
+
+/** Returns true if a shell command primarily reads/searches file contents. */
+export function isShellReadCommand(command: string): boolean {
+	return /\b(?:sed\s+-n|awk\b|grep\b|rg\b|cat\b|head\b|tail\b|nl\b|wc\b)/i.test(command)
+}
+
+/** Extracts candidate file paths referenced by a shell read command. */
+export function extractShellReadTargets(command: string): string[] {
+	const matches = command.match(
+		/(?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:js|jsx|ts|tsx|mjs|cjs|json|md|py|go|rs|java|css|html|yml|yaml|sql|sh)\b/g,
+	)
+	return matches ? [...new Set(matches)] : []
+}
+
+/**
+ * Counts reads in follow-up prompt segments that target files already read
+ * in an earlier segment (measuring whether context survived across turns).
+ */
+export function computeCrossTurnRedundantReads(trace: ConversationTrace): number {
+	const segments = trace.segments
+	if (!segments || segments.length <= 1) return 0
+
+	const seenInEarlierSegments = new Set<string>()
+	let crossTurnRepeats = 0
+
+	for (const seg of segments) {
+		const seenThisSegment = new Set<string>()
+		for (let i = seg.startTurn; i <= seg.endTurn && i < trace.turns.length; i++) {
+			for (const tc of trace.turns[i].toolCalls) {
+				const targets: string[] = []
+				if (tc.name === "read_file") {
+					const p = String(tc.args.path || "").trim()
+					if (p) targets.push(p)
+				} else if (tc.name === "execute_command") {
+					const cmd = String(tc.args.command || "")
+					if (isShellReadCommand(cmd)) {
+						targets.push(...extractShellReadTargets(cmd))
+					}
+				}
+				for (const target of targets) {
+					if (seenInEarlierSegments.has(target)) {
+						crossTurnRepeats++
+					}
+					seenThisSegment.add(target)
+				}
+			}
+		}
+		for (const t of seenThisSegment) seenInEarlierSegments.add(t)
+	}
+
+	return crossTurnRepeats
+}
+
+function tokenizeForSimilarity(text: string): Set<string> {
+	const stop = new Set([
+		"the",
+		"and",
+		"for",
+		"that",
+		"this",
+		"with",
+		"from",
+		"have",
+		"will",
+		"not",
+		"but",
+		"are",
+		"was",
+		"were",
+		"been",
+		"being",
+		"can",
+		"could",
+		"should",
+		"would",
+		"let",
+		"now",
+		"then",
+		"also",
+		"just",
+		"only",
+		"more",
+	])
+	const tokens = text
+		.toLowerCase()
+		.replace(/[^a-z0-9_./:-]+/g, " ")
+		.split(/\s+/)
+		.filter((w) => w.length >= 4 && !stop.has(w))
+	return new Set(tokens)
+}
+
+/**
+ * Computes the fraction (0-1) of reasoning turns whose content significantly
+ * overlaps (>= 0.45 Jaccard similarity) with an earlier turn's reasoning.
+ * Catches paraphrased re-derivation that literal sentence matching misses.
+ */
+export function computeRepeatedReasoningRatio(turns: TurnTrace[]): number {
+	const reasoningSets = turns.map((t) => tokenizeForSimilarity(t.reasoningText || "")).filter((s) => s.size >= 8)
+
+	if (reasoningSets.length <= 1) return 0
+
+	let repeated = 0
+	for (let i = 1; i < reasoningSets.length; i++) {
+		const curr = reasoningSets[i]
+		let maxSim = 0
+		for (let j = 0; j < i; j++) {
+			const prev = reasoningSets[j]
+			let inter = 0
+			for (const tok of curr) {
+				if (prev.has(tok)) inter++
+			}
+			const union = curr.size + prev.size - inter
+			const sim = union > 0 ? inter / union : 0
+			if (sim > maxSim) maxSim = sim
+		}
+		if (maxSim >= 0.45) {
+			repeated++
+		}
+	}
+
+	return Math.round((repeated / reasoningSets.length) * 1000) / 1000
 }
 
 function checkReadBeforeEdit(turns: TurnTrace[]): string[] {
@@ -336,6 +500,10 @@ export function formatReport(report: PerformanceReport): string {
 		`| Unique Tools Used | ${report.uniqueToolsUsed.join(", ")} |`,
 		`| Redundant Reads | ${report.redundantReads} |`,
 		`| Failed Tool Calls | ${report.wrongToolAttempts} |`,
+		`| Turns Before First Edit | ${report.turnsBeforeFirstEdit === -1 ? "N/A" : report.turnsBeforeFirstEdit} |`,
+		`| Shell Read Commands | ${report.shellReadCount} |`,
+		`| Cross-Turn Redundant Reads | ${report.crossTurnRedundantReads} |`,
+		`| Repeated Reasoning Ratio | ${(report.repeatedReasoningRatio * 100).toFixed(1)}% |`,
 		"",
 		"### Tool Call Breakdown",
 		`| Tool | Count |`,

@@ -8,6 +8,7 @@ import delay from "delay"
 import { type MirrorSayTool, DEFAULT_WRITE_DELAY_MS } from "@mirror-vs/types"
 
 import { createDirectoriesForFile } from "../../utils/fs"
+import { formatEditedLinesExcerpt } from "../../core/tools/helpers/editResultExcerpt"
 import { arePathsEqual, getReadablePath } from "../../utils/path"
 import { formatResponse } from "../../core/prompts/responses"
 import { diagnosticsToProblemsString, getNewDiagnostics } from "../diagnostics"
@@ -338,16 +339,28 @@ export class DiffViewProvider {
 				: []),
 		]
 
+		// Evidence of the new state: the edited region with its current line numbers.
+		// Without this the model verifies the edit by re-reading the file (an extra
+		// round-trip per edit, and a full re-read on large files).
+		const editedLines = formatEditedLinesExcerpt(this.originalContent, this.newContent, {
+			path: this.relPath,
+		})
+
 		const result: {
 			path: string
 			operation: "created" | "modified"
 			notice: string
+			edited_lines?: string
 			user_edits?: string
 			problems?: string
 		} = {
 			path: this.relPath,
 			operation: isNewFile ? "created" : "modified",
 			notice: notices.join(" "),
+		}
+
+		if (editedLines) {
+			result.edited_lines = editedLines
 		}
 
 		if (this.userEdits) {

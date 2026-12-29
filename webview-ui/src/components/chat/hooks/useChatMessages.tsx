@@ -1103,7 +1103,11 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 				}
 
 				handleChatReset()
-				virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" })
+				// Do not scroll to LAST here — ChatView anchors newly sent user messages
+				// to the top of the viewport via navigateToIndex.
+				if (!onSendMessage) {
+					virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" })
+				}
 			}
 		},
 		[
@@ -1114,6 +1118,7 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 			messageQueue.length,
 			apiConfiguration?.apiProvider,
 			currentTabId,
+			onSendMessage,
 		],
 	)
 
@@ -1242,9 +1247,11 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 			setEnableButtons(false)
 			setPrimaryButtonText(undefined)
 			setSecondaryButtonText(undefined)
-			virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" })
+			if (!onSendMessage) {
+				virtuosoRef.current?.scrollToIndex({ index: "LAST", align: "end", behavior: "auto" })
+			}
 		},
-		[mirrorAsk, currentTaskItem?.parentTaskId, currentTabId],
+		[mirrorAsk, currentTaskItem?.parentTaskId, currentTabId, onSendMessage],
 	)
 
 	const handleSecondaryButtonClick = useCallback(

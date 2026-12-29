@@ -181,6 +181,7 @@ describe("SkillsManager", () => {
 			expect(disabledNames).toContain("ponytail")
 			expect(disabledNames).toContain("egm-review")
 			expect(disabledNames).toContain("cloudflare-security-audit")
+			expect(disabledNames).toContain("web-security-audit")
 			expect(disabledNames).not.toContain("agent-reach")
 			expect(state.predefinedSkillCatalogNames).toContain("agent-reach")
 		})

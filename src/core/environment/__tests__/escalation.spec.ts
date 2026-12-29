@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
 	buildEscalationReminder,
+	ACTION_PACING_THRESHOLD,
 	EMPTY_TOOL_CALL_TRACKER,
 	ESCALATION_THRESHOLD,
 	labelForToolCall,
@@ -115,11 +116,55 @@ describe("buildEscalationReminder", () => {
 		expect(reminder).toContain("update_todo_list")
 	})
 
+	it("asks for a todo list only once per task", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		for (let i = 0; i < PLAN_GATE_TOOL_CALLS + 6; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
+		}
+		expect(buildEscalationReminder(tracker, { hasTodoList: false, planGateAnnounced: true })).toBe("")
+	})
+
+	it("stops gating once files have been edited", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		for (let i = 0; i < PLAN_GATE_TOOL_CALLS + 4; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
+		}
+		// PLAN GATE is suppressed after an edit, but a long post-edit read streak still
+		// triggers ACTION PACING (the verification loop).
+		const reminder = buildEscalationReminder(tracker, { hasTodoList: false, hasEdited: true })
+		expect(reminder).not.toContain("PLAN GATE")
+		expect(reminder).toContain("ACTION PACING")
+	})
+
+	it("fires ACTION PACING on a post-edit verification read loop", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		tracker = trackToolCall(tracker, "apply_diff", { path: "a.ts", diff: "" }, OK_OUTPUT)
+		for (let i = 0; i < ACTION_PACING_THRESHOLD; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: "a.ts", start_line: i * 10 + 1 }, OK_OUTPUT)
+		}
+		expect(buildEscalationReminder(tracker, { hasTodoList: true, hasEdited: true })).toContain("ACTION PACING")
+	})
+
 	it("stays quiet once a todo list exists", () => {
 		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
 		for (let i = 0; i < PLAN_GATE_TOOL_CALLS + 2; i++) {
 			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
 		}
 		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toBe("")
+	})
+
+	it("fires ACTION PACING at multiples of ACTION_PACING_THRESHOLD for read-only & shell-read streaks", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		for (let i = 0; i < ACTION_PACING_THRESHOLD - 1; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
+		}
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toBe("")
+
+		tracker = trackToolCall(tracker, "execute_command", { command: "sed -n '1,20p' a.js" }, OK_OUTPUT)
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toContain("ACTION PACING")
+
+		// Resets on edit
+		tracker = trackToolCall(tracker, "apply_diff", { path: "a.js", diff: "" }, OK_OUTPUT)
+		expect(tracker.consecutiveReadOnly).toBe(0)
 	})
 })

@@ -47,12 +47,17 @@ export class SleepTool extends BaseTool<"sleep"> {
 			const remainingSec = Math.max(1, Math.ceil(remainingMs / 1000))
 			if (remainingSec !== lastAnnouncedSec) {
 				lastAnnouncedSec = remainingSec
-				await task.say?.(
-					"text",
-					`<work_note>Sleeping ${remainingSec}s (${reason})...</work_note>`,
-					undefined,
-					true,
-				)
+				try {
+					await task.say?.(
+						"text",
+						`<work_note>Sleeping ${remainingSec}s (${reason})...</work_note>`,
+						undefined,
+						true,
+					)
+				} catch {
+					// If task.say fails (e.g. aborted mid-sleep), stop sleeping and still emit pushToolResult cleanly
+					break
+				}
 			}
 
 			await new Promise((resolve) => setTimeout(resolve, Math.min(remainingMs, 200)))
@@ -63,15 +68,19 @@ export class SleepTool extends BaseTool<"sleep"> {
 
 		let resultMsg = `Paused for ${elapsedSeconds}s (${reason}).`
 		if (currentBusy > 0) {
-			resultMsg += ` ${currentBusy} terminal process(es) still executing.`
+			resultMsg += ` ${currentBusy} terminal process(es) still executing. Check the running command's current status/output now before deciding whether to continue waiting or respond.`
 		} else if (initialBusyTerminals > 0) {
-			resultMsg += ` All background terminal processes for this task have finished.`
+			resultMsg += ` All background terminal processes for this task have finished. Check the completed command result and proceed.`
 		} else {
 			resultMsg += ` Ready for next step.`
 		}
 
 		if (lastAnnouncedSec !== -1) {
-			await task.say?.("text", `<work_note>${resultMsg}</work_note>`, undefined, false)
+			try {
+				await task.say?.("text", `<work_note>${resultMsg}</work_note>`, undefined, false)
+			} catch {
+				// Best effort — never swallow pushToolResult on completion/abort
+			}
 		}
 
 		pushToolResult(resultMsg)

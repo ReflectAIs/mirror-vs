@@ -1,5 +1,6 @@
 import path from "path"
 import os from "os"
+import fs from "fs/promises"
 
 import * as vscode from "vscode"
 import pWaitFor from "p-wait-for"
@@ -22,6 +23,7 @@ import { formatFindings } from "./findings"
 import { formatDiskSpaceLine, formatDiskSpaceWarning, isDiskSpaceLow, readDiskSpace } from "./diskSpace"
 import { formatPitfalls, pitfallsFingerprint } from "./pitfalls"
 import { buildWorkspacePulse } from "./workspacePulse"
+import { buildCompactRepoMap } from "./repoMap"
 
 export interface EnvironmentDetailsOptions {
 	isIntermediateTurn?: boolean
@@ -93,6 +95,46 @@ export async function getEnvironmentDetails(
 					showMirrorIgnoredFiles,
 				)
 				details += result
+			}
+		}
+
+		// 2b. Compact Project Manifest Snapshot (semi-static, Turn-1 only, cached across turns)
+		// Saves 1-2 discovery turns spent reading package.json / manifests just to learn scripts & deps.
+		if (!isIntermediate) {
+			const manifestCandidates = ["package.json", "pyproject.toml", "Cargo.toml", "go.mod"]
+			const snippets: string[] = []
+			let remainingChars = 1500
+			for (const rel of manifestCandidates) {
+				if (remainingChars <= 100) break
+				try {
+					const fullPath = path.join(mirror.cwd, rel)
+					const raw = await fs.readFile(fullPath, "utf8")
+					const trimmed = raw.trim()
+					if (!trimmed) continue
+					const slice =
+						trimmed.length > remainingChars
+							? `${trimmed.slice(0, remainingChars)}\n... (truncated)`
+							: trimmed
+					snippets.push(`### ${rel}\n${slice}`)
+					remainingChars -= slice.length
+				} catch {
+					// Manifest absent or unreadable — skip silently
+				}
+			}
+			if (snippets.length > 0) {
+				details += `\n\n# Project Manifest Snapshot\n${snippets.join("\n\n")}`
+			}
+
+			// 2c. Compact Export/Route Map (semi-static, Turn-1 only, <=1500 chars, cached across turns)
+			try {
+				const [mapFiles] = await listFiles(mirror.cwd, true, Math.min(maxWorkspaceFiles ?? 200, 120))
+				const relMapFiles = mapFiles.map((abs) => path.relative(mirror.cwd, abs))
+				const repoMap = await buildCompactRepoMap(mirror.cwd, relMapFiles, { maxChars: 1500 })
+				if (repoMap) {
+					details += `\n\n# Export & Route Map\n${repoMap}`
+				}
+			} catch {
+				// Best effort — never block environment details
 			}
 		}
 	}
@@ -340,9 +382,15 @@ export async function getEnvironmentDetails(
 
 	// 10c. Harness-enforced reminders — repeated identical failures and a missing
 	// todo list. Empty for a well-behaved task, so this costs nothing normally.
+	const hasTodoList = (mirror.todoList?.length ?? 0) > 0
 	const escalationSection = buildEscalationReminder((mirror as any).toolCallTracker, {
-		hasTodoList: (mirror.todoList?.length ?? 0) > 0,
+		hasTodoList,
+		planGateAnnounced: Boolean((mirror as any).planGateAnnounced),
+		hasEdited: mirror.didEditFile,
 	})
+	if (escalationSection.includes("PLAN GATE")) {
+		;(mirror as any).planGateAnnounced = true
+	}
 
 	// 11. Reminder Section (moderately volatile)
 	const todoListEnabled =

@@ -27,6 +27,92 @@ export interface GenerateDiagnosticsResult {
 	error?: string
 }
 
+const MAX_DIAGNOSTICS_BYTES = 10 * 1024 * 1024 // Stay comfortably below VS Code's 50MB openTextDocument limit
+
+/**
+ * Redacts embedded base64 image payloads so diagnostics files stay small and readable
+ * while preserving message structure and error context.
+ */
+function redactLargeMediaPayloads(value: unknown): unknown {
+	if (typeof value === "string") {
+		if (value.length > 256 && /^data:image\/[^;]+;base64,/i.test(value)) {
+			return `[REDACTED_IMAGE_DATA_URL (${value.length} chars)]`
+		}
+		return value
+	}
+
+	if (Array.isArray(value)) {
+		return value.map(redactLargeMediaPayloads)
+	}
+
+	if (value && typeof value === "object") {
+		const obj = value as Record<string, unknown>
+		const result: Record<string, unknown> = {}
+		for (const [key, val] of Object.entries(obj)) {
+			if (key === "data" && typeof val === "string" && val.length > 256 && obj.type === "base64") {
+				result[key] = `[REDACTED_BASE64_DATA (${val.length} chars)]`
+			} else {
+				result[key] = redactLargeMediaPayloads(val)
+			}
+		}
+		return result
+	}
+
+	return value
+}
+
+/**
+ * Serializes diagnostics safely under `maxBytes`, keeping the most recent history messages
+ * if redacting embedded media is still not enough to stay below VS Code's 50MB editor limit.
+ */
+function serializeDiagnosticsWithinLimit(
+	headerComment: string,
+	errorMeta: Record<string, unknown>,
+	rawHistory: unknown,
+	maxBytes: number = MAX_DIAGNOSTICS_BYTES,
+): string {
+	const sanitizedHistory = redactLargeMediaPayloads(rawHistory)
+	const headerBytes = Buffer.byteLength(headerComment, "utf8")
+
+	const pretty = JSON.stringify({ error: errorMeta, history: sanitizedHistory }, null, 2)
+	if (headerBytes + Buffer.byteLength(pretty, "utf8") <= maxBytes) {
+		return headerComment + pretty
+	}
+
+	const compact = JSON.stringify({ error: errorMeta, history: sanitizedHistory })
+	if (headerBytes + Buffer.byteLength(compact, "utf8") <= maxBytes) {
+		return headerComment + compact
+	}
+
+	if (Array.isArray(sanitizedHistory) && sanitizedHistory.length > 0) {
+		const total = sanitizedHistory.length
+		let keep = Math.min(total, Math.max(1, Math.floor(total / 2)))
+		while (keep >= 1) {
+			const tail = sanitizedHistory.slice(total - keep)
+			const candidate = JSON.stringify({
+				error: errorMeta,
+				truncationNote: `History truncated to the last ${keep} of ${total} messages to stay below VS Code's 50MB file limit.`,
+				history: tail,
+			})
+			if (headerBytes + Buffer.byteLength(candidate, "utf8") <= maxBytes) {
+				return headerComment + candidate
+			}
+			if (keep === 1) break
+			keep = Math.max(1, Math.floor(keep / 2))
+		}
+	}
+
+	return (
+		headerComment +
+		JSON.stringify({
+			error: errorMeta,
+			truncationNote:
+				"Conversation history was omitted because even the most recent message exceeded the diagnostics size limit.",
+			history: [],
+		})
+	)
+}
+
 /**
  * Generates an error diagnostics file containing error metadata and API conversation history.
  * The file is created in the system temp directory and opened in VS Code for the user to review
@@ -52,23 +138,19 @@ export async function generateErrorDiagnostics(params: GenerateDiagnosticsParams
 			}
 		}
 
-		const diagnostics = {
-			error: {
-				timestamp: values?.timestamp ?? new Date().toISOString(),
-				version: values?.version ?? "",
-				provider: values?.provider ?? "",
-				model: values?.model ?? "",
-				details: values?.details ?? "",
-			},
-			history,
+		const errorMeta = {
+			timestamp: values?.timestamp ?? new Date().toISOString(),
+			version: values?.version ?? "",
+			provider: values?.provider ?? "",
+			model: values?.model ?? "",
+			details: values?.details ?? "",
 		}
 
 		// Prepend human-readable guidance comments before the JSON payload
 		const headerComment =
 			"// Please attach this file to a GitHub issue if it helps diagnose the problem faster\n" +
 			"// Just make sure you're OK sharing the contents of the conversation below.\n\n"
-		const jsonContent = JSON.stringify(diagnostics, null, 2)
-		const fullContent = headerComment + jsonContent
+		const fullContent = serializeDiagnosticsWithinLimit(headerComment, errorMeta, history)
 
 		// Create a temporary diagnostics file
 		const tmpDir = os.tmpdir()

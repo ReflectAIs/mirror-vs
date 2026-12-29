@@ -1,7 +1,6 @@
 import type OpenAI from "openai"
 import accessMcpResource from "./access_mcp_resource"
 import { apply_diff } from "./apply_diff"
-import applyPatch from "./apply_patch"
 import askFollowupQuestion from "./ask_followup_question"
 import attemptCompletion from "./attempt_completion"
 import browserClick from "./browser_click"
@@ -14,7 +13,6 @@ import browserType from "./browser_type"
 import deviceAction from "./device_action"
 import codebaseSearch from "./codebase_search"
 import docsSearch from "./docs_search"
-import editTool from "./edit"
 import executeCommand from "./execute_command"
 import { createGenerateImageTool } from "./generate_image"
 import githubSearch from "./github_search"
@@ -29,7 +27,6 @@ import runSlashCommand from "./run_slash_command"
 import sshSession from "./ssh_session"
 import sleep from "./sleep"
 import skill from "./skill"
-import searchReplace from "./search_replace"
 import edit_file from "./edit_file"
 import searchFiles from "./search_files"
 import switchMode from "./switch_mode"
@@ -75,7 +72,6 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 	return [
 		accessMcpResource,
 		apply_diff,
-		applyPatch,
 		askFollowupQuestion,
 		attemptCompletion,
 		browserClick,
@@ -102,9 +98,7 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		sleep,
 		runSlashCommand,
 		skill,
-		searchReplace,
 		edit_file,
-		editTool,
 		searchFiles,
 		switchMode,
 		updateTodoList,

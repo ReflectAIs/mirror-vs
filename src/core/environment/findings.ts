@@ -153,6 +153,19 @@ export function deriveFindingFromToolResult(
 			if (next.some((f) => f.key === normalizedKey)) {
 				next = removeFinding(next, key)
 			}
+
+			// Capture concise diff/stat summaries so comparisons don't get re-derived every turn.
+			const isDiffStat = /\bgit\s+diff\s+--(?:stat|shortstat|name-only)\b/i.test(command)
+			if (isDiffStat && text.trim().length > 0) {
+				const summaryLine = text
+					.split("\n")
+					.map((line) => line.trim())
+					.filter(Boolean)
+					.slice(-1)[0]
+				if (summaryLine) {
+					next = recordFinding(next, "last-diff-summary", `Diff summary: ${summaryLine.slice(0, 140)}`, now)
+				}
+			}
 		}
 	}
 

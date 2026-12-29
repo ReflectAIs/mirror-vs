@@ -63,6 +63,8 @@ export interface ApiStreamUsageChunk {
 	cacheReadTokens?: number
 	reasoningTokens?: number
 	totalCost?: number
+	/** Optional provider finish/stop reason (e.g. "length" when output tokens were exhausted). */
+	stopReason?: string
 }
 
 export interface ApiStreamGroundingChunk {

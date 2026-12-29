@@ -45,7 +45,7 @@ function readDocketFile(relPath: string): string {
 	}
 }
 
-function loadDocketFiles(): Record<string, string> {
+export function loadDocketFiles(): Record<string, string> {
 	const files: Record<string, string> = {}
 	for (const rel of DOCKET_FILES) {
 		files[rel] = readDocketFile(rel)

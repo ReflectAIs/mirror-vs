@@ -8,7 +8,7 @@
 export interface SentenceRepetitionResult {
 	hasLoop: boolean
 	repeatedContent?: string
-	reason?: "consecutive_lines" | "consecutive_sentences" | "tail_cycle" | "low_diversity_tail"
+	reason?: "consecutive_lines" | "consecutive_sentences" | "tail_cycle" | "low_diversity_tail" | "paraphrased_cycle"
 }
 
 /**
@@ -220,6 +220,78 @@ export function detectSentenceRepetition(text: string): SentenceRepetitionResult
 					.map((l) => l.raw)
 					.join("\n"),
 				reason: "low_diversity_tail",
+			}
+		}
+	}
+
+	// -------------------------------------------------------------
+	// Check 4: Paraphrased paragraph re-derivation (token-set Jaccard)
+	// Catches loops that re-derive the same conclusion in slightly
+	// different wording across 3+ paragraphs without exact repeats.
+	// -------------------------------------------------------------
+	const stopWords = new Set([
+		"the",
+		"and",
+		"for",
+		"that",
+		"this",
+		"with",
+		"from",
+		"have",
+		"will",
+		"not",
+		"but",
+		"are",
+		"was",
+		"were",
+		"been",
+		"being",
+		"can",
+		"could",
+		"should",
+		"would",
+		"let",
+		"now",
+		"then",
+		"also",
+		"just",
+		"only",
+		"more",
+	])
+	const paragraphs = inspectText
+		.split(/\r?\n\s*\r?\n/)
+		.map((p) => p.trim())
+		.filter((p) => p.length >= 120 && !isTableOrFormattingLine(p))
+
+	if (paragraphs.length >= 3) {
+		const paraSets = paragraphs.map((p) => {
+			const words = normalizeSentence(p)
+				.split(" ")
+				.filter((w) => w.length >= 4 && !stopWords.has(w))
+			return new Set(words)
+		})
+		const lastIdx = paraSets.length - 1
+		const lastSet = paraSets[lastIdx]
+		if (lastSet.size >= 15) {
+			let matchingEarlier = 0
+			for (let i = 0; i < lastIdx; i++) {
+				const prevSet = paraSets[i]
+				if (prevSet.size < 15) continue
+				let inter = 0
+				for (const tok of lastSet) {
+					if (prevSet.has(tok)) inter++
+				}
+				const union = lastSet.size + prevSet.size - inter
+				if (union > 0 && inter / union >= 0.65) {
+					matchingEarlier++
+				}
+			}
+			if (matchingEarlier >= 2) {
+				return {
+					hasLoop: true,
+					repeatedContent: paragraphs[lastIdx].slice(0, 180),
+					reason: "paraphrased_cycle",
+				}
 			}
 		}
 	}
