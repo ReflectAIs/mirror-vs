@@ -4,6 +4,7 @@ import {
 	recordAndBuildReadBudgetNudge,
 	recordReadRange,
 	findCoveringReadRange,
+	shouldShortCircuitReadRange,
 	invalidateReadRanges,
 } from "../helpers/readBudget"
 import { detectSentenceRepetition } from "../../assistant-message/detectSentenceRepetition"
@@ -93,6 +94,47 @@ describe("Unified read budget (read_file + shell reads)", () => {
 		expect(findCoveringReadRange(task, "server/analyticsService.js", 1, 80, 4)).toBeDefined()
 		invalidateReadRanges(task, "server/analyticsService.js", 10, 20)
 		expect(findCoveringReadRange(task, "server/analyticsService.js", 1, 80, 4)).toBeUndefined()
+	})
+
+	it("short-circuits only once per covering entry then gracefully serves follow-up re-fetch", () => {
+		const task: { inContextRanges?: Map<string, any[]> } = {}
+		recordReadRange(task, "server/analyticsService.js", 1, 250, 2)
+
+		// First redundant sub-range read is short-circuited and marked reminded
+		const first = shouldShortCircuitReadRange(task, "server/analyticsService.js", 1, 76, 3)
+		expect(first).toBeDefined()
+		expect(first?.start).toBe(1)
+		expect(first?.end).toBe(250)
+		expect(first?.reminded).toBe(true)
+
+		// Second explicit request against the same covering entry is allowed through (no range-shifting loop)
+		expect(shouldShortCircuitReadRange(task, "server/analyticsService.js", 51, 75, 4)).toBeUndefined()
+		expect(shouldShortCircuitReadRange(task, "server/analyticsService.js", 1, 76, 5)).toBeUndefined()
+
+		// Once re-fetched and recorded as a fresh entry, the new entry gets its own one-shot reminder
+		recordReadRange(task, "server/analyticsService.js", 51, 75, 4)
+		const afterRefetch = shouldShortCircuitReadRange(task, "server/analyticsService.js", 51, 75, 5)
+		expect(afterRefetch).toBeDefined()
+		expect(afterRefetch?.start).toBe(51)
+		expect(afterRefetch?.end).toBe(75)
+		expect(shouldShortCircuitReadRange(task, "server/analyticsService.js", 51, 75, 6)).toBeUndefined()
+	})
+
+	it("expires hot reads (>8000 chars) after the hot-fold window so pruned reads are never claimed in context", () => {
+		const task: { inContextRanges?: Map<string, any[]> } = {}
+		recordReadRange(task, "server/analyticsService.js", 1, 250, 3, 12000)
+
+		// Immediately after (T1, messages.length = 5): still in context (5 - 3 = 2 <= 3)
+		expect(findCoveringReadRange(task, "server/analyticsService.js", 1, 75, 5)).toBeDefined()
+		// Once hot-folded (T2, messages.length = 7): 7 - 3 = 4 > 3 -> must NOT claim already in context
+		expect(findCoveringReadRange(task, "server/analyticsService.js", 1, 75, 7)).toBeUndefined()
+		expect(shouldShortCircuitReadRange(task, "server/analyticsService.js", 1, 75, 7)).toBeUndefined()
+
+		// A small read (<= 8000 chars) keeps the full 12-message window
+		recordReadRange(task, "server/routes.js", 1, 40, 3, 1200)
+		expect(findCoveringReadRange(task, "server/routes.js", 1, 40, 7)).toBeDefined()
+		expect(findCoveringReadRange(task, "server/routes.js", 1, 40, 15)).toBeDefined()
+		expect(findCoveringReadRange(task, "server/routes.js", 1, 40, 16)).toBeUndefined()
 	})
 })
 

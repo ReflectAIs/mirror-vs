@@ -39,7 +39,7 @@ import {
 	READ_BUDGET_NUDGE_AT,
 	recordAndBuildReadBudgetNudge,
 	recordReadRange,
-	findCoveringReadRange,
+	shouldShortCircuitReadRange,
 	type ReadBudgetTaskState,
 } from "./helpers/readBudget"
 import { buildBoundedLargeFilePreview } from "./helpers/boundedRead"
@@ -334,10 +334,16 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				? totalLinesCount
 				: Math.min(totalLinesCount, offset1 + limit - 1)
 		const covering = task
-			? findCoveringReadRange(task as unknown as ReadBudgetTaskState, entry.path, reqStart, reqEnd, currentTurn)
+			? shouldShortCircuitReadRange(
+					task as unknown as ReadBudgetTaskState,
+					entry.path,
+					reqStart,
+					reqEnd,
+					currentTurn,
+				)
 			: undefined
 		if (covering) {
-			return `[Already in context: lines ${reqStart}-${reqEnd} of '${entry.path}' were already returned in lines ${covering.start}-${covering.end} earlier in this task with no intervening edit. Use that content directly and do NOT fall back to shell commands (cat/sed/head/tail/grep) to re-read these lines — proceed to your edit or answer now.]`
+			return `[Already in context: lines ${reqStart}-${reqEnd} of '${entry.path}' were already returned in lines ${covering.start}-${covering.end} earlier in this task with no intervening edit. Use that content directly (call read_file once more only if those lines are no longer visible in context) and do NOT fall back to shell commands (cat/sed/head/tail/grep) to re-read these lines.]`
 		}
 
 		// Bounded default: an unbounded read of a large file would dump thousands of lines
@@ -347,7 +353,14 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 			const preview = buildBoundedLargeFilePreview(content, { path: entry.path })
 			if (preview) {
 				if (task) {
-					recordReadRange(task as unknown as ReadBudgetTaskState, entry.path, 1, preview.endLine, currentTurn)
+					recordReadRange(
+						task as unknown as ReadBudgetTaskState,
+						entry.path,
+						1,
+						preview.endLine,
+						currentTurn,
+						preview.content.length,
+					)
 				}
 				return preview.content
 			}
@@ -361,6 +374,7 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 				offset1,
 				offset1 + Math.max(0, result.returnedLines - 1),
 				currentTurn,
+				result.content.length,
 			)
 		}
 

@@ -15,7 +15,7 @@ import {
 	extractShellReadPaths,
 	recordAndBuildReadBudgetNudge,
 	recordReadRange,
-	findCoveringReadRange,
+	shouldShortCircuitReadRange,
 	invalidateReadRanges,
 	type ReadBudgetTaskState,
 } from "../../core/tools/helpers/readBudget"
@@ -862,7 +862,7 @@ export class SandboxHarness {
 							: totalLinesCount)
 					const covering =
 						p && totalLinesCount > 0
-							? findCoveringReadRange(
+							? shouldShortCircuitReadRange(
 									economics as unknown as ReadBudgetTaskState,
 									p,
 									reqStart,
@@ -871,7 +871,7 @@ export class SandboxHarness {
 								)
 							: undefined
 					if (covering) {
-						result = `[Already in context: lines ${reqStart}-${reqEnd} of '${p}' were already returned in lines ${covering.start}-${covering.end} earlier in this task with no intervening edit. Use that content directly and do NOT fall back to shell commands (cat/sed/head/tail/grep) to re-read these lines — proceed to your edit or answer now.]`
+						result = `[Already in context: lines ${reqStart}-${reqEnd} of '${p}' were already returned in lines ${covering.start}-${covering.end} earlier in this task with no intervening edit. Use that content directly (call read_file once more only if those lines are no longer visible in context) and do NOT fall back to shell commands (cat/sed/head/tail/grep) to re-read these lines.]`
 						invocation = {
 							name: toolName,
 							args: toolArgs,
@@ -895,6 +895,7 @@ export class SandboxHarness {
 								actualStart,
 								actualEnd,
 								messages.length,
+								result.length,
 							)
 						}
 					}

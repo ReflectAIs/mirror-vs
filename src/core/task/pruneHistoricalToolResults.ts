@@ -55,8 +55,8 @@ export interface PruneHistoricalToolResultsOptions {
 const DEFAULT_KEEP_RECENT_TURNS = 6
 const DEFAULT_MAX_TOOL_RESULT_CHARS = 4000
 const DEFAULT_PRUNE_BLOCK_SIZE = 2
-const DEFAULT_HOT_RESULT_TURNS = 2
-const DEFAULT_MAX_HOT_TOOL_RESULT_CHARS = 8000
+export const DEFAULT_HOT_RESULT_TURNS = 2
+export const DEFAULT_MAX_HOT_TOOL_RESULT_CHARS = 8000
 const DEFAULT_PRUNE_HISTORICAL_SCREENSHOTS = true
 /**
  * Superseded reads below this size are kept verbatim: folding a tiny file to a

@@ -7,12 +7,18 @@
  * re-reading and repeated investigation loops.
  */
 
+import { DEFAULT_HOT_RESULT_TURNS, DEFAULT_MAX_HOT_TOOL_RESULT_CHARS } from "../../task/pruneHistoricalToolResults"
+
 export const READ_BUDGET_NUDGE_AT = 3
 
 export interface ReadRangeEntry {
 	start: number
 	end: number
 	turn: number
+	/** Character length of the returned tool result; hot reads (>8k) fold earlier in pruneHistoricalToolResults. */
+	charCount?: number
+	/** Set after the first one-shot short-circuit reminder so a follow-up request serves the slice. */
+	reminded?: boolean
 }
 
 export interface ReadBudgetTaskState {
@@ -32,12 +38,13 @@ export function recordReadRange(
 	start: number,
 	end: number,
 	turn: number,
+	charCount?: number,
 ): void {
 	if (!filePath || start < 1 || end < start) return
 	const map = task.inContextRanges ?? new Map<string, ReadRangeEntry[]>()
 	task.inContextRanges = map
 	const list = map.get(filePath) ?? []
-	list.push({ start, end, turn })
+	list.push({ start, end, turn, ...(charCount !== undefined ? { charCount } : {}) })
 	// Keep list bounded per file
 	if (list.length > 24) list.splice(0, list.length - 24)
 	map.set(filePath, list)
@@ -45,7 +52,8 @@ export function recordReadRange(
 
 /**
  * Returns the covering entry when `[start, end]` of `filePath` is already fully
- * present in context (within `windowTurns`) with no intervening edit.
+ * present in context (within `windowTurns`, or the tighter hot-fold window for
+ * large results that `pruneHistoricalToolResults` folds early) with no intervening edit.
  */
 export function findCoveringReadRange(
 	task: ReadBudgetTaskState,
@@ -59,12 +67,39 @@ export function findCoveringReadRange(
 	if (!list || list.length === 0) return undefined
 	for (let i = list.length - 1; i >= 0; i--) {
 		const entry = list[i]
-		if (currentTurn - entry.turn > windowTurns) continue
+		const isHot = entry.charCount !== undefined && entry.charCount > DEFAULT_MAX_HOT_TOOL_RESULT_CHARS
+		const effectiveWindow = isHot ? Math.min(windowTurns, DEFAULT_HOT_RESULT_TURNS * 2 - 1) : windowTurns
+		if (currentTurn - entry.turn > effectiveWindow) continue
 		if (entry.start <= start && entry.end >= end) {
 			return entry
 		}
 	}
 	return undefined
+}
+
+/**
+ * One-shot short-circuit check for overlapping re-reads:
+ * - First request covering an already-in-context, unedited range returns the
+ *   covering entry and marks it `reminded = true` so the caller can return a
+ *   compact "[Already in context]" reminder.
+ * - A second explicit request against the same covering entry returns
+ *   `undefined` so the slice is served immediately, preventing multi-turn
+ *   range-shifting loops when the model genuinely needs to re-inspect a block.
+ */
+export function shouldShortCircuitReadRange(
+	task: ReadBudgetTaskState,
+	filePath: string,
+	start: number,
+	end: number,
+	currentTurn: number,
+	windowTurns: number = DEFAULT_IN_CONTEXT_WINDOW_TURNS,
+): ReadRangeEntry | undefined {
+	const covering = findCoveringReadRange(task, filePath, start, end, currentTurn, windowTurns)
+	if (!covering || covering.reminded) {
+		return undefined
+	}
+	covering.reminded = true
+	return covering
 }
 
 /**

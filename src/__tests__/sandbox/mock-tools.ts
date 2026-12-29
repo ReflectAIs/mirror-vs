@@ -120,6 +120,9 @@ export function executeTool(
 			case "update_todo_list":
 				result = "Todo list updated."
 				break
+			case "record_finding":
+				result = "Finding recorded."
+				break
 			case "switch_mode":
 				result = "Mode switched."
 				break
