@@ -189,6 +189,140 @@ export function buildEditedLinesExcerpt(
 	return { text: blocks.join("\n\n"), startLine: firstStart, endLine: firstEnd, totalLines: newLines.length }
 }
 
+const BRACE_CHECK_EXT_RE = /\.(?:[cm]?[jt]sx?|go|rs|java|c|cc|cpp|h|hpp|cs)$/i
+
+/**
+ * Fast, zero-dependency syntax sanity check executed after every file edit.
+ * - JSON files: validates with JSON.parse.
+ * - Brace-delimited source files: checks balanced (), [], {} while skipping
+ *   line comments, block comments, single/double-quoted strings, and backticks.
+ * Returns a concise error string if broken, or `undefined` when valid/unsupported.
+ */
+export function checkEditedSyntax(content: string | undefined, filePath?: string): string | undefined {
+	if (content === undefined || !filePath) return undefined
+	const lower = filePath.toLowerCase()
+
+	if (lower.endsWith(".json")) {
+		try {
+			JSON.parse(content)
+			return undefined
+		} catch (err) {
+			return err instanceof Error ? err.message : "Invalid JSON"
+		}
+	}
+
+	if (!BRACE_CHECK_EXT_RE.test(lower)) return undefined
+
+	const stack: Array<{ ch: string; line: number }> = []
+	const pairs: Record<string, string> = { ")": "(", "]": "[", "}": "{" }
+	let line = 1
+	let i = 0
+	const len = content.length
+	let inSingle = false
+	let inDouble = false
+	let inBacktick = false
+	let inLineComment = false
+	let inBlockComment = false
+
+	while (i < len) {
+		const ch = content[i]
+		const next = i + 1 < len ? content[i + 1] : ""
+
+		if (ch === "\n") {
+			line++
+			inLineComment = false
+			i++
+			continue
+		}
+
+		if (inLineComment) {
+			i++
+			continue
+		}
+		if (inBlockComment) {
+			if (ch === "*" && next === "/") {
+				inBlockComment = false
+				i += 2
+				continue
+			}
+			i++
+			continue
+		}
+		if (inSingle) {
+			if (ch === "\\") {
+				i += 2
+				continue
+			}
+			if (ch === "'") inSingle = false
+			i++
+			continue
+		}
+		if (inDouble) {
+			if (ch === "\\") {
+				i += 2
+				continue
+			}
+			if (ch === '"') inDouble = false
+			i++
+			continue
+		}
+		if (inBacktick) {
+			if (ch === "\\") {
+				i += 2
+				continue
+			}
+			if (ch === "`") inBacktick = false
+			i++
+			continue
+		}
+
+		if (ch === "/" && next === "/") {
+			inLineComment = true
+			i += 2
+			continue
+		}
+		if (ch === "/" && next === "*") {
+			inBlockComment = true
+			i += 2
+			continue
+		}
+		if (ch === "'") {
+			inSingle = true
+			i++
+			continue
+		}
+		if (ch === '"') {
+			inDouble = true
+			i++
+			continue
+		}
+		if (ch === "`") {
+			inBacktick = true
+			i++
+			continue
+		}
+
+		if (ch === "(" || ch === "[" || ch === "{") {
+			stack.push({ ch, line })
+		} else if (ch === ")" || ch === "]" || ch === "}") {
+			const top = stack.pop()
+			if (!top || top.ch !== pairs[ch]) {
+				return (
+					`Unmatched '${ch}' at line ${line}` +
+					(top ? ` (expected closing for '${top.ch}' opened at line ${top.line})` : "")
+				)
+			}
+		}
+		i++
+	}
+
+	if (stack.length > 0) {
+		const unclosed = stack[stack.length - 1]
+		return `Unclosed '${unclosed.ch}' opened at line ${unclosed.line}`
+	}
+	return undefined
+}
+
 /** One-line summary + excerpt, ready to append to a tool result. */
 export function formatEditedLinesExcerpt(
 	originalContent: string | undefined,
@@ -196,7 +330,10 @@ export function formatEditedLinesExcerpt(
 	options?: { contextLines?: number; maxLines?: number; path?: string },
 ): string {
 	const excerpt = buildEditedLinesExcerpt(originalContent, newContent, options)
-	return excerpt
-		? `${excerpt.text}\n\n[Applied cleanly — proceed directly to the next edit, test, or final answer without re-reading or re-analyzing these lines.]`
-		: ""
+	if (!excerpt) return ""
+	const syntaxError = checkEditedSyntax(newContent, options?.path)
+	if (syntaxError) {
+		return `${excerpt.text}\n\n[SYNTAX ERROR in ${options?.path ?? "file"}: ${syntaxError} — fix this immediately before running builds/tests or completing the task.]`
+	}
+	return `${excerpt.text}\n\n[Applied cleanly — proceed directly to the next edit, test, or final answer without re-reading or re-analyzing these lines.]`
 }

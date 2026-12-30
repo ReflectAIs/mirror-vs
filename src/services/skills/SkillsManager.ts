@@ -757,10 +757,62 @@ export class SkillsManager {
 		const full = await this.getSkillContent(name, currentMode)
 		if (!full) return null
 
-		const extracted = extractSkillSection(full.instructions, section)
+		const trimmedSection = section.trim()
+		const extracted = extractSkillSection(full.instructions, trimmedSection)
+		if (extracted) {
+			return {
+				...full,
+				instructions: extracted,
+			}
+		}
+
+		// Try resolving a relative reference file inside the skill directory (e.g. "signs.md", "references/signs.md")
+		const skillDir = path.dirname(full.path)
+		const candidateRelPaths = [trimmedSection, path.join("references", trimmedSection)]
+		for (const rel of candidateRelPaths) {
+			if (!rel || path.isAbsolute(rel)) continue
+			const resolved = path.resolve(skillDir, rel)
+			if (!resolved.startsWith(skillDir + path.sep)) continue
+			try {
+				const stat = await fs.stat(resolved)
+				if (stat.isFile()) {
+					const refContent = await fs.readFile(resolved, "utf-8")
+					return {
+						...full,
+						instructions: `# ${name} — ${path.relative(skillDir, resolved)}\n\n${refContent}`,
+					}
+				}
+			} catch {
+				// Not found; continue checking other candidates
+			}
+		}
+
+		// Never re-emit the entire 32 KB SKILL.md when a requested section/file does not exist.
+		const headings = full.instructions
+			.split(/\r?\n/)
+			.filter((line) => /^#{1,3}\s+/.test(line.trim()))
+			.map((line) => line.trim().replace(/^#+\s+/, ""))
+			.slice(0, 20)
+
+		const refFiles: string[] = []
+		try {
+			const refsDir = path.join(skillDir, "references")
+			const entries = await fs.readdir(refsDir)
+			for (const entry of entries.slice(0, 20)) {
+				refFiles.push(`references/${entry}`)
+			}
+		} catch {
+			// No references directory
+		}
+
+		const parts = [`Section or reference '${trimmedSection}' not found in skill '${name}'.`]
+		if (headings.length > 0) parts.push(`Available sections: ${headings.join(", ")}`)
+		if (refFiles.length > 0) parts.push(`Available references: ${refFiles.join(", ")}`)
+		parts.push("Pass one of the names above as `section`, or `full: true` to load the whole skill.")
+
 		return {
 			...full,
-			instructions: extracted ?? full.instructions,
+			instructions: parts.join("\n"),
 		}
 	}
 

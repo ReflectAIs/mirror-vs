@@ -874,6 +874,18 @@ export async function executeCommandInTerminal(
 				const idleMs = isOutputStalled ? BACKGROUND_NOTICE_INTERVAL_MS : 0
 				const diagnosis = await diagnoseStall(command, rawOutput, pid, elapsedMs, idleMs)
 
+				// Silence idle healthy dev servers (e.g. Vite/Next/Express "ready in 331 ms")
+				// so they do not inject identical [Terminal Notice] wakeups every 90s.
+				const isHealthyIdleServer =
+					isOutputStalled &&
+					!diagnosis.blocked &&
+					/\b(?:ready in \d+\s*(?:ms|s)|listening on|started server on|local:\s*https?:\/\/|server running at|compiled successfully)\b/i.test(
+						rawOutput,
+					)
+				if (isHealthyIdleServer) {
+					return
+				}
+
 				const noticeLines = [
 					`[Terminal Notice: Background process for '${command}' in '${currentWorkingDir}' is still running (Elapsed: ${elapsedStr}).`,
 					`Progress: ${lineCount} lines (${formatBytes(byteCount)}) logged so far.${isOutputStalled ? " (No new output in last 90 seconds)" : ""}`,

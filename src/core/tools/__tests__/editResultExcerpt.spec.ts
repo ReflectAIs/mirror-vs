@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { buildEditedLinesExcerpt, formatEditedLinesExcerpt } from "../helpers/editResultExcerpt"
+import { buildEditedLinesExcerpt, checkEditedSyntax, formatEditedLinesExcerpt } from "../helpers/editResultExcerpt"
 
 describe("editResultExcerpt", () => {
 	it("returns undefined when there is no new content", () => {
@@ -112,5 +112,27 @@ describe("editResultExcerpt", () => {
 	it("formatEditedLinesExcerpt returns a string", () => {
 		expect(formatEditedLinesExcerpt("a\nb", "a\nB")).toContain("2 | B")
 		expect(formatEditedLinesExcerpt(undefined, undefined)).toBe("")
+	})
+
+	it("checkEditedSyntax flags broken JSON and unbalanced braces while ignoring strings/comments", () => {
+		expect(checkEditedSyntax('{"a": 1}', "config.json")).toBeUndefined()
+		expect(checkEditedSyntax('{"a": 1,}', "config.json")).toBeDefined()
+
+		const validJs = `
+		// unmatched { in comment
+		/* also } in block comment */
+		const s = "({[";
+		const t = \`hello } world\`;
+		export function ok() { return [1, (2 + 3)] }
+		`
+		expect(checkEditedSyntax(validJs, "src/ok.ts")).toBeUndefined()
+
+		expect(checkEditedSyntax("export function bad() {\n  return 1\n", "src/bad.ts")).toContain("Unclosed '{'")
+		expect(checkEditedSyntax("const x = [1, 2)\n", "src/bad.js")).toContain("Unmatched ')'")
+
+		// formatEditedLinesExcerpt surfaces the syntax error inline instead of "Applied cleanly"
+		const formatted = formatEditedLinesExcerpt("function bad() {}", "function bad() {", { path: "src/bad.ts" })
+		expect(formatted).toContain("SYNTAX ERROR")
+		expect(formatted).not.toContain("Applied cleanly")
 	})
 })

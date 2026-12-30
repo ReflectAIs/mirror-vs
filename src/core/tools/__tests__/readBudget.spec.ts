@@ -166,15 +166,16 @@ describe("Paraphrased reasoning re-derivation guard", () => {
 })
 
 describe("deriveFindingFromToolResult diff summary", () => {
-	it("records a compact finding for successful git diff --stat output", () => {
+	it("records a compact finding for successful git diff --stat output and strips injected shell footers", () => {
 		const findings = deriveFindingFromToolResult(
 			[],
 			"execute_command",
 			{ command: "git diff --stat" },
-			"Exit code: 0\nOutput:\n server/a.js | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)",
+			"Exit code: 0\nOutput:\n server/a.js | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)\nNote: Pipeline runs with set -o pipefail enabled.",
 		)
 		expect(findings).toHaveLength(1)
 		expect(findings[0].key).toBe("last-diff-summary")
 		expect(findings[0].text).toContain("1 file changed")
+		expect(findings[0].text).not.toContain("pipefail")
 	})
 })

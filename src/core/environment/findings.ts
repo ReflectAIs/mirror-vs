@@ -160,7 +160,13 @@ export function deriveFindingFromToolResult(
 				const summaryLine = text
 					.split("\n")
 					.map((line) => line.trim())
-					.filter(Boolean)
+					.filter(
+						(line) =>
+							Boolean(line) &&
+							!/^(?:Note:\s*Pipeline runs|Exit code:|Output:|\[Read budget:|\[Terminal Notice:|\[Already in context:|FINDINGS\s*\(|\[\.\.\.)/i.test(
+								line,
+							),
+					)
 					.slice(-1)[0]
 				if (summaryLine) {
 					next = recordFinding(next, "last-diff-summary", `Diff summary: ${summaryLine.slice(0, 140)}`, now)

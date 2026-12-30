@@ -27,7 +27,6 @@ import runSlashCommand from "./run_slash_command"
 import sshSession from "./ssh_session"
 import sleep from "./sleep"
 import skill from "./skill"
-import edit_file from "./edit_file"
 import searchFiles from "./search_files"
 import switchMode from "./switch_mode"
 import updateTodoList from "./update_todo_list"
@@ -98,7 +97,6 @@ export function getNativeTools(options: NativeToolsOptions = {}): OpenAI.Chat.Ch
 		sleep,
 		runSlashCommand,
 		skill,
-		edit_file,
 		searchFiles,
 		switchMode,
 		updateTodoList,

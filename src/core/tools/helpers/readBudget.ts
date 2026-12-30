@@ -203,12 +203,12 @@ export function recordAndBuildReadBudgetNudge(
 
 		if (next === threshold) {
 			nudges.push(
-				`[Read budget: you have inspected '${filePath}' ${next} times in this task${viaHint}. Its content is already in context — ` +
-					`use the earlier result or record key facts with record_finding before deciding your edit instead of re-reading it.]`,
+				`[Read budget: you have inspected '${filePath}' ${next} times in this task${viaHint}. Earlier large slices may have been folded — ` +
+					`use offset/limit to read only the exact range you need, or save key facts with record_finding instead of repeating broad reads.]`,
 			)
 		} else if (next > threshold && next % threshold === 0) {
 			nudges.push(
-				`[Read budget: '${filePath}' has now been inspected ${next} times${viaHint}. Stop re-reading it; act on the evidence already in context or save what you need with record_finding.]`,
+				`[Read budget: '${filePath}' has now been inspected ${next} times${viaHint}. Avoid broad re-reads; use targeted offset/limit only for lines no longer visible in context, or save what you need with record_finding.]`,
 			)
 		}
 	}
