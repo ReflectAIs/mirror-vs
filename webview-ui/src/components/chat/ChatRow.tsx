@@ -556,7 +556,7 @@ export const ChatRowContent = ({
 				// Regular single file diff / write
 				const editFileName = tool.path ? tool.path.split(/[\/\\]/).pop() : "file"
 				const isNewFile = tool.tool === "newFileCreated"
-				const isEditInProgress = Boolean(message.partial || (isLast && isStreaming && !message.isAnswered))
+				const isEditInProgress = Boolean(!message.isAnswered && (message.partial || (isLast && isStreaming)))
 				const editVerb = isEditInProgress
 					? isNewFile
 						? "Creating"
@@ -647,7 +647,7 @@ export const ChatRowContent = ({
 				)
 			case "insertContent": {
 				const insertFileName = tool.path ? tool.path.split(/[\/\\]/).pop() : "file"
-				const isInsertInProgress = (isLast && isStreaming) || message.partial
+				const isInsertInProgress = Boolean(!message.isAnswered && ((isLast && isStreaming) || message.partial))
 				return (
 					<ToolDisclosure
 						title={isInsertInProgress ? `Editing ${insertFileName}` : `Edited ${insertFileName}`}
