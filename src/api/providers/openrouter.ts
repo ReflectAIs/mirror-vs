@@ -249,7 +249,9 @@ export class OpenRouterHandler extends BaseProvider implements SingleCompletionH
 
 		// Handle dynamic "auto" reasoning effort and default v4.1-flash to "low" when unset.
 		const configuredEffort = this.options.reasoningEffort
-		if (typeof reasoning === "undefined") {
+		if (reasoning && (reasoning as { effort?: string }).effort === "auto") {
+			reasoning = { ...reasoning, effort: resolveAutoReasoningEffort(messages) }
+		} else if (typeof reasoning === "undefined") {
 			if (configuredEffort === "auto") {
 				reasoning = { effort: resolveAutoReasoningEffort(messages) }
 			} else if (modelId.toLowerCase().includes("v4.1-flash")) {

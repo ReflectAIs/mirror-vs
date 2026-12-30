@@ -53,7 +53,7 @@ export const getOpenRouterReasoning = ({
 	return shouldUseReasoningBudget({ model, settings })
 		? { max_tokens: reasoningBudget }
 		: shouldUseReasoningEffort({ model, settings })
-			? reasoningEffort
+			? reasoningEffort && (reasoningEffort as string) !== "auto"
 				? { effort: reasoningEffort as ReasoningEffortExtended }
 				: undefined
 			: undefined
@@ -93,7 +93,7 @@ export const getMirrorReasoning = ({
 
 	// "disable" is a legacy sentinel that means "omit the reasoning field entirely"
 	// and let the server decide any defaults.
-	if (reasoningEffort === "disable") {
+	if (reasoningEffort === "disable" || (reasoningEffort as string) === "auto") {
 		return undefined
 	}
 
@@ -121,7 +121,7 @@ export const getOpenAiReasoning = ({
 	settings,
 }: GetModelReasoningOptions): OpenAiReasoningParams | undefined => {
 	if (!shouldUseReasoningEffort({ model, settings })) return undefined
-	if (reasoningEffort === "disable" || !reasoningEffort) return undefined
+	if (reasoningEffort === "disable" || !reasoningEffort || (reasoningEffort as string) === "auto") return undefined
 
 	// Include "none" | "minimal" | "low" | "medium" | "high" literally
 	return {

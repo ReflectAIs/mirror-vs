@@ -264,9 +264,10 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	}, [isTaskCompleted, lastDisplayedMessage?.ts, resetToBottom2, scrollToBottomAuto2])
 
 	// ── Wrap scroll-to-bottom to integrate hook + scroll lifecycle ──
-	// When clicking "Working..." / "Waiting...", jump down and keep the latest
-	// user message anchored at the top of the viewport unless the active turn
-	// already fills the viewport (in which case collapse the spacer and land at bottom).
+	// When clicking "Working..." / "Waiting...":
+	// - If the active turn fits in the viewport, anchor the latest user message at the top.
+	// - If the working stream has crossed the viewport height (user message would go off-screen),
+	//   collapse any tail spacer and scroll to the middle of the current working stream.
 	const handleScrollToBottomAndResetCheckpointCursor = useCallback(() => {
 		_handleScrollToBottomAndResetCheckpointCursor()
 		const shouldAnchorUserMessage = (isStreaming || isWaitingForCallback) && latestUserFeedbackIndex !== undefined
@@ -277,8 +278,12 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			const promptEl = container?.querySelector<HTMLElement>(`[data-index="${latestUserFeedbackIndex}"]`)
 			const lastEl = container?.querySelector<HTMLElement>(`[data-index="${displayedMessages.length - 1}"]`)
 			const turnExceedsViewport =
-				Boolean(promptEl && lastEl && viewportHeight > 0) &&
-				lastEl!.getBoundingClientRect().bottom - promptEl!.getBoundingClientRect().top >= viewportHeight - 60
+				viewportHeight > 0 &&
+				((promptEl &&
+					lastEl &&
+					lastEl.getBoundingClientRect().bottom - promptEl.getBoundingClientRect().top >=
+						viewportHeight - 60) ||
+					(!promptEl && Boolean(lastEl)))
 
 			if (!turnExceedsViewport) {
 				const initialSpacer = viewportHeight > 120 ? Math.max(16, viewportHeight - 100) : 16
@@ -287,6 +292,29 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 				footerMinHeightRef.current = initialSpacer
 				setFooterMinHeight(initialSpacer)
 				navigateToIndex2(latestUserFeedbackIndex)
+				return
+			}
+
+			// Working stream exceeds viewport height: collapse spacer and center around
+			// the midpoint of the current working stream (so the active output sits near mid-screen).
+			if (footerMinHeightRef.current > 16) {
+				anchoredPromptIndexRef.current = null
+				manualTailExpansionRef.current = false
+				footerMinHeightRef.current = 16
+				setFooterMinHeight(16)
+			}
+			if (container && lastEl) {
+				const containerRect = container.getBoundingClientRect()
+				const streamBottom = lastEl.getBoundingClientRect().bottom - containerRect.top + container.scrollTop
+				const streamTop = promptEl
+					? promptEl.getBoundingClientRect().bottom - containerRect.top + container.scrollTop
+					: Math.max(0, streamBottom - viewportHeight)
+				const streamMid = streamTop + (streamBottom - streamTop) * 0.5
+				const maxScrollTop = Math.max(0, container.scrollHeight - viewportHeight)
+				const targetTop = Math.max(0, Math.min(maxScrollTop, streamMid - viewportHeight * 0.5))
+				requestAnimationFrame(() => {
+					container.scrollTo({ top: targetTop, behavior: "auto" })
+				})
 				return
 			}
 		}

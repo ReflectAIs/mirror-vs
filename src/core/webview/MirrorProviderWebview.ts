@@ -22,6 +22,9 @@ export class WebviewManager {
 	private hasHydrated = false
 	private isUsingHMR = false
 	private hmrWatchdogTimer: NodeJS.Timeout | null = null
+	private heartbeatWatchdogTimer: NodeJS.Timeout | null = null
+	private lastHeartbeatAt = Date.now()
+	private didNotifyUnresponsive = false
 
 	constructor(private provider: MirrorProvider) {}
 
@@ -333,8 +336,63 @@ export class WebviewManager {
 	 * Sets up an event listener to listen for messages passed from the webview context and
 	 * executes code based on the message that is received.
 	 */
+	private startHeartbeatWatchdog(): void {
+		this.stopHeartbeatWatchdog()
+		this.lastHeartbeatAt = Date.now()
+		this.didNotifyUnresponsive = false
+		this.heartbeatWatchdogTimer = setInterval(() => {
+			if (this.provider.isDisposed()) {
+				this.stopHeartbeatWatchdog()
+				return
+			}
+			const view = this.provider.getView()
+			if (!view || !view.visible) {
+				// Hidden views are throttled by Chromium; reset clock so waking does not false-alarm
+				this.lastHeartbeatAt = Date.now()
+				return
+			}
+			const ageMs = Date.now() - this.lastHeartbeatAt
+			if (ageMs >= 15_000 && !this.didNotifyUnresponsive) {
+				this.didNotifyUnresponsive = true
+				const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024))
+				this.provider.log(
+					`[WebviewWatchdog] Webview unresponsive for ${Math.round(ageMs / 1000)}s (visible=true, hmr=${this.isUsingHMR}, hydrated=${this.hasHydrated}, rss=${memMb}MB). Likely Chromium/Electron GPU surface drop.`,
+				)
+				vscode.window
+					.showWarningMessage(
+						"Mirror VS panel stopped responding (blank/gray screen after sleep or GPU reset).",
+						"Reload Panel",
+						"Open in New Tab",
+						"Show Logs",
+					)
+					.then(async (choice) => {
+						if (choice === "Reload Panel") {
+							await this.reloadWebview(true)
+						} else if (choice === "Open in New Tab") {
+							await vscode.commands.executeCommand("mirror-vs.resetWebview")
+						} else if (choice === "Show Logs") {
+							this.provider.outputChannel.show(false)
+						}
+					})
+			}
+		}, 5_000)
+	}
+
+	private stopHeartbeatWatchdog(): void {
+		if (this.heartbeatWatchdogTimer) {
+			clearInterval(this.heartbeatWatchdogTimer)
+			this.heartbeatWatchdogTimer = null
+		}
+	}
+
 	public setWebviewMessageListener(webview: vscode.Webview): void {
+		this.startHeartbeatWatchdog()
 		const onReceiveMessage = async (message: any) => {
+			this.lastHeartbeatAt = Date.now()
+			this.didNotifyUnresponsive = false
+			if (message?.type === "webviewHeartbeat") {
+				return
+			}
 			this.markHydrated()
 			return webviewMessageHandler(this.provider, message)
 		}
@@ -387,7 +445,13 @@ export class WebviewManager {
 				this.disarmHMRWatchdog()
 			}
 
+			// Swap through a minimal blank document first so Chromium releases any
+			// wedged/gray GPU compositor surface before mounting the fresh bundle.
+			view.webview.html = "<!doctype html><html><body></body></html>"
+			await new Promise((r) => setTimeout(r, 80))
 			view.webview.html = html
+			this.lastHeartbeatAt = Date.now()
+			this.didNotifyUnresponsive = false
 
 			// Multi-burst state posting to ensure state reaches the webview whichever frame it mounts
 			const postIntervals = [100, 300, 700, 1500]
@@ -412,6 +476,7 @@ export class WebviewManager {
 	 */
 	public clearWebviewResources(): void {
 		this.disarmHMRWatchdog()
+		this.stopHeartbeatWatchdog()
 		const disposables = this.provider.getWebviewDisposables()
 		while (disposables.length) {
 			const x = disposables.pop()

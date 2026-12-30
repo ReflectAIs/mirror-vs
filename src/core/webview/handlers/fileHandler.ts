@@ -46,7 +46,7 @@ export async function handleOpenFile(provider: MirrorProvider, message: WebviewM
 	const line = values.line ?? parsedLine
 	const endLine = values.endLine ?? parsedEndLine
 
-	if (values.streaming) {
+	if (values.streaming && typeof values.content === "string") {
 		await streamingFileProvider.open(filePath, values.content, line)
 		return
 	}

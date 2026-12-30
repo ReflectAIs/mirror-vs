@@ -95,11 +95,23 @@ function triggerWakeRepaint() {
 	})
 }
 
+function sendHeartbeat() {
+	if (document.hidden) return
+	try {
+		vscode.postMessage({ type: "webviewHeartbeat" })
+	} catch {
+		// Ignore if postMessage fails
+	}
+}
+
+sendHeartbeat()
+
 let lastWakeTickMs = Date.now()
 window.setInterval(() => {
 	const now = Date.now()
 	const delta = now - lastWakeTickMs
 	lastWakeTickMs = now
+	sendHeartbeat()
 	if (delta > 15_000 && !document.hidden) {
 		triggerWakeRepaint()
 	}
@@ -108,12 +120,14 @@ window.setInterval(() => {
 document.addEventListener("visibilitychange", () => {
 	if (!document.hidden) {
 		lastWakeTickMs = Date.now()
+		sendHeartbeat()
 		triggerWakeRepaint()
 	}
 })
 
 window.addEventListener("focus", () => {
 	const now = Date.now()
+	sendHeartbeat()
 	if (now - lastWakeTickMs > 15_000) {
 		lastWakeTickMs = now
 		triggerWakeRepaint()

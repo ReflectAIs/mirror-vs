@@ -236,6 +236,13 @@
 					"group": "1"
 				}
 			],
+			"view/title": [
+				{
+					"command": "mirror-vs.resetWebview",
+					"when": "view == mirror-vs.SidebarProvider",
+					"group": "navigation"
+				}
+			],
 			"mirror-vs.contextMenu": [
 				{
 					"command": "mirror-vs.addToContext",

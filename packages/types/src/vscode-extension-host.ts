@@ -593,6 +593,7 @@ export interface WebviewMessage {
 		| "getListApiConfiguration"
 		| "customInstructions"
 		| "webviewDidLaunch"
+		| "webviewHeartbeat"
 		| "newTask"
 		| "askResponse"
 		| "terminalOperation"
