@@ -28,11 +28,18 @@ export async function handleWebviewDidLaunch(provider: MirrorProvider): Promise<
 		// so no AI loop runs — the user can interact with it by clicking.
 		await provider.restoreSessionTabs()
 
-		// If no non-empty active tab is focused and an empty task already exists in memory, switch to it.
+		// If no non-empty active tab is focused and an empty task already exists in memory
+		// for the current session, switch to it.
 		const activeAfterRestore = provider.getCurrentTask()
 		if (!activeAfterRestore || activeAfterRestore.mirrorMessages.length === 0) {
+			const activeSessionId = provider.getCurrentSessionId()
 			const allTasks = provider.getAllTasksSorted()
-			const emptyTask = allTasks.find((t) => t.mirrorMessages.length === 0 && !t._started)
+			const emptyTask = allTasks.find(
+				(t) =>
+					t.mirrorMessages.length === 0 &&
+					!t._started &&
+					(!activeSessionId || t.sessionId === activeSessionId),
+			)
 
 			if (emptyTask) {
 				await provider.switchToTask(emptyTask.taskId)

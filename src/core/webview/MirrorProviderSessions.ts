@@ -27,7 +27,7 @@ export class SessionManager {
 		return (await this.provider.contextProxy.getValue("workspaceSessionMap")) || {}
 	}
 
-	private async setWorkspaceSession(sessionId: string | undefined, workspacePath?: string): Promise<void> {
+	public async setWorkspaceSession(sessionId: string | undefined, workspacePath?: string): Promise<void> {
 		const key = this.getWorkspaceKey(workspacePath)
 		if (!key) return
 		const map = await this.getWorkspaceSessionMap()
@@ -101,7 +101,7 @@ export class SessionManager {
 		this.provider.setCurrentSessionId(sessionId)
 		await this.provider.contextProxy.setValue("currentSessionId", sessionId)
 		await this.setWorkspaceSession(sessionId, workspacePath)
-		if (prevSessionId && prevSessionId !== sessionId) {
+		if (prevSessionId !== sessionId) {
 			await this.provider.clearOtherSessionTasks(sessionId)
 			const sessionProfile = await this.getSessionProfile(sessionId)
 			if (sessionProfile) {
@@ -110,7 +110,7 @@ export class SessionManager {
 					if (listApiConfig.some((c) => c.name === sessionProfile)) {
 						await this.provider.activateProviderProfile(
 							{ name: sessionProfile },
-							{ persistModeConfig: false, persistTaskHistory: false },
+							{ persistModeConfig: false, persistTaskHistory: false, syncLiveTasks: true },
 						)
 					}
 				} catch (error) {

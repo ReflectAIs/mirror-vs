@@ -15,6 +15,47 @@ interface MarkdownBlockProps {
 	markdown?: string
 }
 
+interface FileBadgeMeta {
+	label: string
+	color: string
+}
+
+const FILE_BADGE_MAP: Record<string, FileBadgeMeta> = {
+	ts: { label: "TS", color: "#3b82f6" },
+	tsx: { label: "TS", color: "#38bdf8" },
+	mts: { label: "TS", color: "#3b82f6" },
+	cts: { label: "TS", color: "#3b82f6" },
+	js: { label: "JS", color: "#eab308" },
+	jsx: { label: "JS", color: "#facc15" },
+	mjs: { label: "JS", color: "#eab308" },
+	cjs: { label: "JS", color: "#eab308" },
+	json: { label: "{}", color: "#f59e0b" },
+	css: { label: "CSS", color: "#a855f7" },
+	scss: { label: "CSS", color: "#c084fc" },
+	html: { label: "HTML", color: "#f97316" },
+	md: { label: "MD", color: "#94a3b8" },
+	py: { label: "PY", color: "#60a5fa" },
+	rs: { label: "RS", color: "#fb923c" },
+	go: { label: "GO", color: "#22d3ee" },
+	sh: { label: "SH", color: "#4ade80" },
+	yml: { label: "YML", color: "#f472b6" },
+	yaml: { label: "YML", color: "#f472b6" },
+}
+
+function getFileBadge(href?: string): FileBadgeMeta | null {
+	if (!href) return null
+	const isLocalPath = href.startsWith("file://") || href.startsWith("/") || !href.includes("://")
+	if (!isLocalPath) return null
+	const cleaned = href
+		.replace(/^file:\/\//, "")
+		.replace(/#.*$/, "")
+		.replace(/:\d+(?:-\d+)?$/, "")
+	const lastDot = cleaned.lastIndexOf(".")
+	if (lastDot === -1) return null
+	const ext = cleaned.slice(lastDot + 1).toLowerCase()
+	return FILE_BADGE_MAP[ext] ?? null
+}
+
 const StyledMarkdown = styled.div`
 	* {
 		font-weight: 400;
@@ -22,18 +63,29 @@ const StyledMarkdown = styled.div`
 
 	strong {
 		font-weight: 600;
+		color: var(--vscode-foreground);
+	}
+
+	em {
+		font-style: italic;
 	}
 
 	code:not(pre > code) {
-		font-family: var(--vscode-editor-font-family, monospace);
-		font-size: 0.85em;
-		filter: saturation(110%) brightness(95%);
-		color: var(--vscode-textPreformat-foreground) !important;
-		background-color: var(--vscode-textPreformat-background) !important;
-		padding: 1px 2px;
-		white-space: pre-line;
+		font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+		font-size: 0.86em;
+		color: var(--vscode-textPreformat-foreground, var(--vscode-editor-foreground)) !important;
+		background-color: color-mix(
+			in srgb,
+			var(--vscode-textPreformat-background, var(--vscode-editor-foreground)) 75%,
+			transparent
+		) !important;
+		border: 1px solid color-mix(in srgb, var(--vscode-editor-foreground) 9%, transparent);
+		border-radius: 5px;
+		padding: 0.1em 0.38em;
+		white-space: pre-wrap;
 		word-break: break-word;
 		overflow-wrap: anywhere;
+		vertical-align: baseline;
 	}
 
 	/* Target only Dark High Contrast theme using the data attribute VS Code adds to the body */
@@ -42,14 +94,15 @@ const StyledMarkdown = styled.div`
 			--vscode-editorInlayHint-foreground,
 			var(--vscode-symbolIcon-stringForeground, var(--vscode-charts-orange, #e9a700))
 		);
+		border-color: currentColor;
 	}
 
 	/* KaTeX styling */
 	.katex {
-		font-size: 1.1em;
+		font-size: 1.08em;
 		color: var(--vscode-editor-foreground);
 		font-family: KaTeX_Main, "Times New Roman", serif;
-		line-height: 1.2;
+		line-height: 1.25;
 		white-space: normal;
 		text-indent: 0;
 	}
@@ -58,11 +111,12 @@ const StyledMarkdown = styled.div`
 		display: block;
 		margin: 1em 0;
 		text-align: center;
-		padding: 0.5em;
+		padding: 0.6em;
 		overflow-x: auto;
 		overflow-y: hidden;
 		background-color: var(--vscode-textCodeBlock-background);
-		border-radius: 3px;
+		border-radius: 6px;
+		border: 1px solid color-mix(in srgb, var(--vscode-panel-border) 55%, transparent);
 	}
 
 	.katex-error {
@@ -84,22 +138,37 @@ const StyledMarkdown = styled.div`
 		sans-serif;
 
 	font-size: var(--vscode-font-size, 13px);
+	color: color-mix(in srgb, var(--vscode-foreground) 94%, transparent);
+	line-height: 1.6;
 
 	p,
 	li,
 	ol,
 	ul {
-		line-height: 1.35em;
+		line-height: 1.6;
 	}
 
 	li {
-		margin: 0.5em 0;
+		margin: 0.32em 0;
+	}
+
+	li::marker {
+		color: var(--vscode-descriptionForeground);
+	}
+
+	li > p {
+		margin: 0.2em 0;
+	}
+
+	li > ul,
+	li > ol {
+		margin: 0.25em 0 0.15em;
 	}
 
 	ol,
 	ul {
-		padding-left: 2em;
-		margin-left: 0;
+		padding-left: 1.65em;
+		margin: 0.45em 0;
 	}
 
 	ol {
@@ -128,9 +197,35 @@ const StyledMarkdown = styled.div`
 		margin-top: 0;
 	}
 
+	> :last-child,
+	p:last-child,
+	ul:last-child,
+	ol:last-child {
+		margin-bottom: 0;
+	}
+
 	p {
 		white-space: pre-wrap;
-		margin: 0.75em 0 0.25em;
+		margin: 0.6em 0;
+	}
+
+	blockquote {
+		margin: 0.75em 0;
+		padding: 0.4em 0.85em;
+		border-left: 3px solid color-mix(in srgb, var(--vscode-focusBorder) 70%, var(--vscode-panel-border));
+		background-color: color-mix(in srgb, var(--vscode-editor-foreground) 4%, transparent);
+		border-radius: 0 6px 6px 0;
+		color: var(--vscode-descriptionForeground);
+	}
+
+	blockquote > p {
+		margin: 0.25em 0;
+	}
+
+	hr {
+		border: none;
+		border-top: 1px solid color-mix(in srgb, var(--vscode-panel-border) 60%, transparent);
+		margin: 1.15em 0;
 	}
 
 	/* Prevent layout shifts during streaming */
@@ -149,66 +244,118 @@ const StyledMarkdown = styled.div`
 	a {
 		color: var(--vscode-textLink-foreground);
 		text-decoration: none;
-		text-decoration-color: var(--vscode-textLink-foreground);
+		text-decoration-color: color-mix(in srgb, var(--vscode-textLink-foreground) 55%, transparent);
+		border-radius: 4px;
+		transition:
+			background-color 120ms ease,
+			color 120ms ease;
 		&:hover {
 			color: var(--vscode-textLink-activeForeground);
 			text-decoration: underline;
 		}
 	}
 
-	h1 {
-		font-size: 1.65em;
+	a.file-link-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.28em;
+		padding: 0.04em 0.3em 0.04em 0.22em;
+		margin: 0 0.06em;
+		color: var(--vscode-foreground);
+		font-weight: 500;
+		background-color: color-mix(in srgb, var(--vscode-editor-foreground) 6%, transparent);
+		border-radius: 5px;
+		text-decoration: none;
+		vertical-align: baseline;
+		&:hover {
+			color: var(--vscode-textLink-activeForeground);
+			background-color: color-mix(in srgb, var(--vscode-editor-foreground) 12%, transparent);
+			text-decoration: none;
+		}
+	}
+
+	.file-link-badge {
+		font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+		font-size: 0.68em;
 		font-weight: 700;
-		margin: 1.35em 0 0.5em;
+		line-height: 1;
+		letter-spacing: 0.02em;
+		user-select: none;
+	}
+
+	h1 {
+		font-size: 1.32em;
+		font-weight: 600;
+		letter-spacing: -0.015em;
+		line-height: 1.35;
+		margin: 1.25em 0 0.5em;
+		padding-bottom: 0.25em;
+		border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 50%, transparent);
 	}
 
 	h2 {
-		font-size: 1.35em;
-		font-weight: 500;
-		margin: 1.35em 0 0.5em;
+		font-size: 1.14em;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+		line-height: 1.38;
+		margin: 1.15em 0 0.42em;
 	}
 
 	h3 {
-		font-size: 1.2em;
-		font-weight: 500;
+		font-size: 1.02em;
+		font-weight: 600;
+		line-height: 1.4;
+		margin: 0.95em 0 0.32em;
 	}
 
 	/* Table styles for remark-gfm */
 	table {
 		border-collapse: collapse;
-		margin: 1em 0;
+		margin: 0;
 		width: auto;
 		min-width: 50%;
 		max-width: 100%;
-		table-layout: fixed;
+		font-size: 0.93em;
 	}
 
 	/* Table wrapper for horizontal scrolling */
 	.table-wrapper {
 		overflow-x: auto;
-		margin: 1em 0;
+		margin: 0.85em 0;
+		border: 1px solid color-mix(in srgb, var(--vscode-panel-border) 65%, transparent);
+		border-radius: 6px;
 	}
 
 	th,
 	td {
-		border: 1px solid var(--vscode-panel-border);
-		padding: 8px 12px;
+		border-bottom: 1px solid color-mix(in srgb, var(--vscode-panel-border) 45%, transparent);
+		border-right: 1px solid color-mix(in srgb, var(--vscode-panel-border) 35%, transparent);
+		padding: 7px 12px;
 		text-align: left;
 		word-wrap: break-word;
 		overflow-wrap: break-word;
 	}
 
+	th:last-child,
+	td:last-child {
+		border-right: none;
+	}
+
+	tr:last-child td {
+		border-bottom: none;
+	}
+
 	th {
-		background-color: var(--vscode-editor-background);
+		background-color: color-mix(in srgb, var(--vscode-editor-foreground) 5%, transparent);
 		font-weight: 600;
 		color: var(--vscode-foreground);
 	}
 
-	tr:nth-child(even) {
-		background-color: var(--vscode-editor-inactiveSelectionBackground);
+	tr:nth-child(even) td {
+		background-color: color-mix(in srgb, var(--vscode-editor-foreground) 2.5%, transparent);
 	}
 
-	tr:hover {
+	tr:hover td {
 		background-color: var(--vscode-list-hoverBackground);
 	}
 `
@@ -257,8 +404,18 @@ const MarkdownBlock = memo(({ markdown }: MarkdownBlockProps) => {
 					})
 				}
 
+				const fileBadge = getFileBadge(href)
 				return (
-					<a {...props} href={href} onClick={handleClick}>
+					<a
+						{...props}
+						href={href}
+						onClick={handleClick}
+						className={fileBadge ? "file-link-chip" : props.className}>
+						{fileBadge && (
+							<span className="file-link-badge" style={{ color: fileBadge.color }} aria-hidden="true">
+								{fileBadge.label}
+							</span>
+						)}
 						{children}
 					</a>
 				)

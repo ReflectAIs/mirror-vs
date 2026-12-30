@@ -199,7 +199,7 @@ const ChatRow = memo(
 		}, [isLast, onHeightChange])
 
 		return (
-			<div ref={rowRef} className="px-3 py-1.5 empty:hidden" data-ts={message.ts}>
+			<div ref={rowRef} className="px-4 py-1.5 empty:hidden" data-ts={message.ts}>
 				<ChatRowErrorBoundary message={message}>
 					<ChatRowContent {...props} />
 				</ChatRowErrorBoundary>
@@ -1716,7 +1716,7 @@ export const ChatRowContent = ({
 				case "text": {
 					const displayText = message.text?.replace(/^<work_note>\s*/i, "").replace(/\s*<\/work_note>$/i, "")
 					return (
-						<div className="group my-1 px-1 py-0.5 transition-all">
+						<div className="group my-1.5 px-0.5 py-0.5 transition-all">
 							<div className="leading-[1.6] text-[13px]">
 								<Markdown markdown={displayText} partial={message.partial} />
 								{message.images && message.images.length > 0 && (
@@ -1972,7 +1972,7 @@ export const ChatRowContent = ({
 					)
 				case "completion_result":
 					return (
-						<div className="group my-1 px-1 py-0.5 transition-all">
+						<div className="group my-1.5 px-0.5 py-0.5 transition-all">
 							<div className="leading-[1.6] text-[13px]">
 								<Markdown markdown={message.text} />
 							</div>

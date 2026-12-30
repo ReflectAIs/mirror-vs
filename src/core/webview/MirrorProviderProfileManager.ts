@@ -235,12 +235,13 @@ export class ProfileManager {
 
 	async activateProviderProfile(
 		args: { name: string } | { id: string },
-		options?: { persistModeConfig?: boolean; persistTaskHistory?: boolean },
+		options?: { persistModeConfig?: boolean; persistTaskHistory?: boolean; syncLiveTasks?: boolean },
 	) {
 		const { name, id, ...providerSettings } = await this.provider.providerSettingsManager.activateProfile(args)
 
 		const persistModeConfig = options?.persistModeConfig ?? true
 		const persistTaskHistory = options?.persistTaskHistory ?? true
+		const syncLiveTasks = persistTaskHistory || Boolean(options?.syncLiveTasks)
 
 		// See `upsertProviderProfile` for a description of what this is doing.
 		await Promise.all([
@@ -258,11 +259,12 @@ export class ProfileManager {
 			await this.provider.providerSettingsManager.setModeConfig(mode, id)
 		}
 
-		// Change the provider for the current task (and all live tasks on explicit user switches).
+		// Change the provider for the current task (and all live tasks on explicit user switches
+		// or session switches).
 		this.updateTaskApiHandlerIfNeeded(providerSettings, {
 			forceRebuild: true,
-			syncAllLiveTasks: persistTaskHistory,
-			apiConfigName: persistTaskHistory ? name : undefined,
+			syncAllLiveTasks: syncLiveTasks,
+			apiConfigName: syncLiveTasks ? name : undefined,
 		})
 
 		// Update the current session/task sticky provider profile, unless this activation is

@@ -76,6 +76,50 @@ window.addEventListener("unhandledrejection", (event) => {
 	}
 })
 
+// Recover from macOS sleep / screen saver GPU compositor drops where retained
+// Electron webviews can show a blank gray frame with zero JS errors.
+function triggerWakeRepaint() {
+	const root = document.getElementById("root")
+	if (!root || !root.firstElementChild) {
+		window.__mirrorReload?.()
+		return
+	}
+	const el = document.documentElement
+	const prevTransform = el.style.transform
+	el.style.transform = "translateZ(0)"
+	// Force synchronous style/layout flush so Chromium rebuilds the compositor surface
+	void el.offsetHeight
+	requestAnimationFrame(() => {
+		el.style.transform = prevTransform
+		window.dispatchEvent(new Event("resize"))
+	})
+}
+
+let lastWakeTickMs = Date.now()
+window.setInterval(() => {
+	const now = Date.now()
+	const delta = now - lastWakeTickMs
+	lastWakeTickMs = now
+	if (delta > 15_000 && !document.hidden) {
+		triggerWakeRepaint()
+	}
+}, 5_000)
+
+document.addEventListener("visibilitychange", () => {
+	if (!document.hidden) {
+		lastWakeTickMs = Date.now()
+		triggerWakeRepaint()
+	}
+})
+
+window.addEventListener("focus", () => {
+	const now = Date.now()
+	if (now - lastWakeTickMs > 15_000) {
+		lastWakeTickMs = now
+		triggerWakeRepaint()
+	}
+})
+
 // Initialize Shiki early to hide initialization latency (async)
 getHighlighter().catch((error: Error) => console.error("Failed to initialize Shiki highlighter:", error))
 

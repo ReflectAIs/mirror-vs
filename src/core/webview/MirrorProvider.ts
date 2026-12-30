@@ -1685,6 +1685,7 @@ export class MirrorProvider
 		if (historyItem.sessionId && !options?.skipGlobalStateChanges) {
 			this.setCurrentSessionId(historyItem.sessionId)
 			await this.contextProxy.setValue("currentSessionId", historyItem.sessionId)
+			await this.sessionManager.setWorkspaceSession(historyItem.sessionId)
 		}
 
 		const { apiConfiguration, enableCheckpoints, checkpointTimeout, experiments } = await this.getState()
@@ -2019,7 +2020,7 @@ export class MirrorProvider
 
 	async activateProviderProfile(
 		args: { name: string } | { id: string },
-		options?: { persistModeConfig?: boolean; persistTaskHistory?: boolean },
+		options?: { persistModeConfig?: boolean; persistTaskHistory?: boolean; syncLiveTasks?: boolean },
 	) {
 		await this.profileManager.activateProviderProfile(args, options)
 	}
@@ -2083,16 +2084,19 @@ export class MirrorProvider
 		const prevSessionId = this.getCurrentSessionId()
 		const targetSessionId = historyItem.sessionId
 
-		if (targetSessionId) {
-			this.setCurrentSessionId(targetSessionId)
-			await this.contextProxy.setValue("currentSessionId", targetSessionId)
-		}
-
 		// Sessions should not stack: If opening a task from a different session,
-		// clean up previous session's in-memory tasks so they do not linger.
-		const didSwitchSession = Boolean(targetSessionId && prevSessionId && targetSessionId !== prevSessionId)
-		if (didSwitchSession) {
-			await this.clearOtherSessionTasks(targetSessionId!)
+		// update workspaceSessionMap, clean up previous session's in-memory tasks,
+		// and restore the target session's saved provider profile (even when the
+		// task is already live in memory).
+		const didSwitchSession = Boolean(targetSessionId && targetSessionId !== prevSessionId)
+		if (targetSessionId) {
+			if (didSwitchSession) {
+				await this.sessionManager.switchSession(targetSessionId)
+			} else {
+				this.setCurrentSessionId(targetSessionId)
+				await this.contextProxy.setValue("currentSessionId", targetSessionId)
+				await this.sessionManager.setWorkspaceSession(targetSessionId)
+			}
 		}
 
 		// Check if this task is already running in the background or mirror stack
@@ -2663,6 +2667,7 @@ export class MirrorProvider
 		// the same way as opening them from history).
 		this.currentSessionId = branchSessionId
 		await this.contextProxy.setValue("currentSessionId", branchSessionId)
+		await this.sessionManager.setWorkspaceSession(branchSessionId)
 		const newTask = await this.createTaskWithHistoryItem(newHistoryItem, { startTask: false })
 		newTask.startRestoredTask().catch((error) => {
 			this.log(`[branchTaskToWorkspace] Failed to start restored task: ${error}`)

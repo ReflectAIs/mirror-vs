@@ -143,6 +143,18 @@ export function useScrollLifecycle({
 	// records when the navigation started; any path that could snap to
 	// bottom checks (performance.now() - navigationStartedAtRef) < 2000.
 	const navigationStartedAtRef = useRef<number>(0)
+	const navigationSeqRef = useRef<number>(0)
+	const navigateRafIdsRef = useRef<number[]>([])
+
+	const cancelPendingNavigation = useCallback(() => {
+		navigationSeqRef.current += 1
+		if (navigateRafIdsRef.current.length > 0) {
+			for (const id of navigateRafIdsRef.current) {
+				cancelAnimationFrame(id)
+			}
+			navigateRafIdsRef.current = []
+		}
+	}, [])
 
 	// -----------------------------------------------------------------------
 	// Phase transitions
@@ -173,10 +185,12 @@ export function useScrollLifecycle({
 	}, [])
 
 	const enterAnchoredFollowing = useCallback(() => {
+		cancelPendingNavigation()
+		navigationStartedAtRef.current = 0
 		userEscapedHydrationRef.current = false
 		transitionScrollPhase("ANCHORED_FOLLOWING")
 		setShowScrollToBottom(false)
-	}, [transitionScrollPhase])
+	}, [cancelPendingNavigation, transitionScrollPhase])
 
 	const scrollRafIdRef = useRef<number | null>(null)
 
@@ -287,13 +301,14 @@ export function useScrollLifecycle({
 			isMountedRef.current = false
 			clearHydrationWindow()
 			cancelReanchorFrame()
+			cancelPendingNavigation()
 			scrollToBottomSmooth.clear()
 			if (scrollRafIdRef.current !== null) {
 				cancelAnimationFrame(scrollRafIdRef.current)
 				scrollRafIdRef.current = null
 			}
 		}
-	}, [cancelReanchorFrame, clearHydrationWindow, scrollToBottomSmooth])
+	}, [cancelPendingNavigation, cancelReanchorFrame, clearHydrationWindow, scrollToBottomSmooth])
 
 	// Keep phase ref in sync with state
 	useEffect(() => {
@@ -694,7 +709,9 @@ export function useScrollLifecycle({
 	const navigateToIndex = useCallback(
 		(index: number) => {
 			console.log("[scrollLifecycle] navigateToIndex:", index)
-			// 1. Set the navigation lock BEFORE anything else
+			// 1. Cancel any earlier pending double-RAF and start a fresh lock token
+			cancelPendingNavigation()
+			const seq = navigationSeqRef.current
 			navigationStartedAtRef.current = performance.now()
 			lastUserScrollInputRef.current = performance.now()
 			// 2. Clear hydration and reanchor state
@@ -709,9 +726,12 @@ export function useScrollLifecycle({
 			// 4. Double-RAF: first frame lets React render the phase change
 			//    and Virtuoso re-evaluate followOutput (returns false).
 			//    Second frame lets Virtuoso fully settle its internal state.
-			//    THEN we issue the scroll command.
-			requestAnimationFrame(() => {
-				requestAnimationFrame(() => {
+			//    THEN we issue the scroll command (unless canceled mid-flight).
+			const raf1 = requestAnimationFrame(() => {
+				if (seq !== navigationSeqRef.current || navigationStartedAtRef.current === 0) return
+				const raf2 = requestAnimationFrame(() => {
+					if (seq !== navigationSeqRef.current || navigationStartedAtRef.current === 0) return
+					navigateRafIdsRef.current = []
 					console.log("[scrollLifecycle] navigateToIndex double-RAF firing scrollToIndex:", index)
 					virtuosoRef.current?.scrollToIndex({
 						index,
@@ -721,12 +741,15 @@ export function useScrollLifecycle({
 					// Show scroll-to-bottom AFTER the scroll has been issued
 					setShowScrollToBottom(true)
 				})
+				navigateRafIdsRef.current = [raf2]
 			})
+			navigateRafIdsRef.current = [raf1]
 		},
-		[cancelReanchorFrame, clearHydrationWindow, transitionScrollPhase, virtuosoRef],
+		[cancelPendingNavigation, cancelReanchorFrame, clearHydrationWindow, transitionScrollPhase, virtuosoRef],
 	)
 
 	const resetToBottom = useCallback(() => {
+		cancelPendingNavigation()
 		navigationStartedAtRef.current = 0
 		lastUserScrollInputRef.current = 0
 		clearHydrationWindow()
@@ -736,7 +759,7 @@ export function useScrollLifecycle({
 		requestAnimationFrame(() => {
 			scrollToBottomAuto()
 		})
-	}, [cancelReanchorFrame, clearHydrationWindow, enterAnchoredFollowing, scrollToBottomAuto])
+	}, [cancelPendingNavigation, cancelReanchorFrame, clearHydrationWindow, enterAnchoredFollowing, scrollToBottomAuto])
 
 	return {
 		scrollPhase,

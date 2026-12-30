@@ -228,22 +228,22 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 	footerMinHeightRef.current = footerMinHeight
 	const anchoredPromptIndexRef = useRef<number | null>(null)
 
-	// ── Wrap scroll-to-bottom to integrate hook + scroll lifecycle ──
-	const handleScrollToBottomAndResetCheckpointCursor = useCallback(() => {
-		// Collapse any tail spacer before jumping to the bottom so clicking "Working..."
-		// never scrolls past an open WorkGroupRow panel into an empty black spacer.
-		if (footerMinHeightRef.current > 16) {
-			anchoredPromptIndexRef.current = null
-			manualTailExpansionRef.current = false
-			footerMinHeightRef.current = 16
-			setFooterMinHeight(16)
+	const latestUserFeedback = useMemo(() => {
+		for (let i = displayedMessages.length - 1; i >= 0; i--) {
+			const m = displayedMessages[i]
+			if (
+				m.say === "user_feedback" &&
+				!m.text?.startsWith("[Terminal Callback:") &&
+				!m.text?.startsWith("[Terminal Notice:")
+			) {
+				return { index: i, ts: m.ts }
+			}
 		}
-		_handleScrollToBottomAndResetCheckpointCursor()
-		handleScrollToBottomClick2()
-		requestAnimationFrame(() => {
-			handleScrollToBottomClick2()
-		})
-	}, [_handleScrollToBottomAndResetCheckpointCursor, handleScrollToBottomClick2])
+		return null
+	}, [displayedMessages])
+	const latestUserFeedbackTs = latestUserFeedback?.ts
+	const latestUserFeedbackIndex = latestUserFeedback?.index
+	const prevUserFeedbackKeyRef = useRef<{ taskId?: string; ts?: number }>({})
 
 	// ── Auto-scroll to bottom when task completes (completion_result arrives) ──
 	const lastDisplayedMessage = displayedMessages.at(-1)
@@ -263,22 +263,56 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 		}
 	}, [isTaskCompleted, lastDisplayedMessage?.ts, resetToBottom2, scrollToBottomAuto2])
 
-	const latestUserFeedback = useMemo(() => {
-		for (let i = displayedMessages.length - 1; i >= 0; i--) {
-			const m = displayedMessages[i]
-			if (
-				m.say === "user_feedback" &&
-				!m.text?.startsWith("[Terminal Callback:") &&
-				!m.text?.startsWith("[Terminal Notice:")
-			) {
-				return { index: i, ts: m.ts }
+	// ── Wrap scroll-to-bottom to integrate hook + scroll lifecycle ──
+	// When clicking "Working..." / "Waiting...", jump down and keep the latest
+	// user message anchored at the top of the viewport unless the active turn
+	// already fills the viewport (in which case collapse the spacer and land at bottom).
+	const handleScrollToBottomAndResetCheckpointCursor = useCallback(() => {
+		_handleScrollToBottomAndResetCheckpointCursor()
+		const shouldAnchorUserMessage = (isStreaming || isWaitingForCallback) && latestUserFeedbackIndex !== undefined
+
+		if (shouldAnchorUserMessage) {
+			const container = scrollContainerRef.current
+			const viewportHeight = container?.clientHeight ?? 0
+			const promptEl = container?.querySelector<HTMLElement>(`[data-index="${latestUserFeedbackIndex}"]`)
+			const lastEl = container?.querySelector<HTMLElement>(`[data-index="${displayedMessages.length - 1}"]`)
+			const turnExceedsViewport =
+				Boolean(promptEl && lastEl && viewportHeight > 0) &&
+				lastEl!.getBoundingClientRect().bottom - promptEl!.getBoundingClientRect().top >= viewportHeight - 60
+
+			if (!turnExceedsViewport) {
+				const initialSpacer = viewportHeight > 120 ? Math.max(16, viewportHeight - 100) : 16
+				anchoredPromptIndexRef.current = latestUserFeedbackIndex
+				manualTailExpansionRef.current = false
+				footerMinHeightRef.current = initialSpacer
+				setFooterMinHeight(initialSpacer)
+				navigateToIndex2(latestUserFeedbackIndex)
+				return
 			}
 		}
-		return null
-	}, [displayedMessages])
-	const latestUserFeedbackTs = latestUserFeedback?.ts
-	const latestUserFeedbackIndex = latestUserFeedback?.index
-	const prevUserFeedbackKeyRef = useRef<{ taskId?: string; ts?: number }>({})
+
+		// Collapse any tail spacer before jumping to the bottom so clicking "Jump to bottom"
+		// (or "Working..." on a turn taller than the viewport) never scrolls into empty space.
+		if (footerMinHeightRef.current > 16) {
+			anchoredPromptIndexRef.current = null
+			manualTailExpansionRef.current = false
+			footerMinHeightRef.current = 16
+			setFooterMinHeight(16)
+		}
+		handleScrollToBottomClick2()
+		requestAnimationFrame(() => {
+			handleScrollToBottomClick2()
+		})
+	}, [
+		_handleScrollToBottomAndResetCheckpointCursor,
+		displayedMessages.length,
+		handleScrollToBottomClick2,
+		isStreaming,
+		isWaitingForCallback,
+		latestUserFeedbackIndex,
+		navigateToIndex2,
+		scrollContainerRef,
+	])
 
 	useEffect(() => {
 		const activeKey = activeTabId || currentTaskId || currentTaskItem?.id
@@ -298,7 +332,7 @@ const ChatViewComponent: React.ForwardRefRenderFunction<ChatViewRef, ChatViewPro
 			pendingAnchorNewPromptRef.current &&
 			latestUserFeedbackTs !== undefined &&
 			latestUserFeedbackIndex !== undefined &&
-			latestUserFeedbackTs !== prev.ts
+			latestUserFeedbackTs > (prev.ts ?? 0)
 		) {
 			pendingAnchorNewPromptRef.current = false
 			anchoredPromptIndexRef.current = latestUserFeedbackIndex

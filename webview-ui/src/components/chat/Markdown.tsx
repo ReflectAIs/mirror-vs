@@ -11,7 +11,7 @@ export const Markdown = memo(({ markdown, partial }: { markdown?: string; partia
 	const [isHovering, setIsHovering] = useState(false)
 
 	// Shorter feedback duration for copy button flash.
-	const { copyWithFeedback } = useCopyToClipboard(200)
+	const { copyWithFeedback, showCopyFeedback } = useCopyToClipboard(1200)
 
 	if (!markdown || markdown.length === 0) {
 		return null
@@ -30,36 +30,29 @@ export const Markdown = memo(({ markdown, partial }: { markdown?: string; partia
 				<div
 					style={{
 						position: "absolute",
-						bottom: "-4px",
-						right: "8px",
+						bottom: "2px",
+						right: "4px",
 						opacity: 0,
-						animation: "fadeIn 0.2s ease-in-out forwards",
-						borderRadius: "4px",
+						animation: "fadeIn 0.16s ease-out forwards",
+						borderRadius: "6px",
 					}}>
 					<style>{`@keyframes fadeIn { from { opacity: 0; } to { opacity: 1.0; } }`}</style>
-					<StandardTooltip content="Copy as markdown">
+					<StandardTooltip content={showCopyFeedback ? "Copied!" : "Copy as markdown"}>
 						<VSCodeButton
 							className="copy-button"
 							appearance="icon"
 							style={{
 								height: "24px",
-								border: "none",
+								width: "24px",
+								borderRadius: "6px",
+								border: "1px solid color-mix(in srgb, var(--vscode-panel-border) 70%, transparent)",
 								background: "var(--vscode-editor-background)",
-								transition: "background 0.2s ease-in-out",
+								transition: "background 0.15s ease, border-color 0.15s ease",
 							}}
 							onClick={async () => {
-								const success = await copyWithFeedback(markdown)
-								if (success) {
-									const button = document.activeElement as HTMLElement
-									if (button) {
-										button.style.background = "var(--vscode-button-background)"
-										setTimeout(() => {
-											button.style.background = ""
-										}, 200)
-									}
-								}
+								await copyWithFeedback(markdown)
 							}}>
-							<span className="codicon codicon-copy" />
+							<span className={showCopyFeedback ? "codicon codicon-check" : "codicon codicon-copy"} />
 						</VSCodeButton>
 					</StandardTooltip>
 				</div>
