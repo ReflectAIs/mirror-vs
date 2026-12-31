@@ -6,6 +6,7 @@ import {
 	findCoveringReadRange,
 	shouldShortCircuitReadRange,
 	invalidateReadRanges,
+	syncFoldedReadRanges,
 } from "../helpers/readBudget"
 import { detectSentenceRepetition } from "../../assistant-message/detectSentenceRepetition"
 import { deriveFindingFromToolResult } from "../../environment/findings"
@@ -135,6 +136,17 @@ describe("Unified read budget (read_file + shell reads)", () => {
 		expect(findCoveringReadRange(task, "server/routes.js", 1, 40, 7)).toBeDefined()
 		expect(findCoveringReadRange(task, "server/routes.js", 1, 40, 15)).toBeDefined()
 		expect(findCoveringReadRange(task, "server/routes.js", 1, 40, 16)).toBeUndefined()
+	})
+
+	it("evicts folded file ranges via syncFoldedReadRanges so read budget never claims folded lines are in context", () => {
+		const task: { inContextRanges?: Map<string, any[]>; readRanges?: Map<string, Array<[number, number]>> } = {
+			readRanges: new Map([["src/App.tsx", [[1, 100]]]]),
+		}
+		recordReadRange(task, "./src/App.tsx", 1, 100, 3, 2000)
+		expect(findCoveringReadRange(task, "./src/App.tsx", 1, 50, 4)).toBeDefined()
+		syncFoldedReadRanges(task, ["src/App.tsx"])
+		expect(findCoveringReadRange(task, "./src/App.tsx", 1, 50, 4)).toBeUndefined()
+		expect(task.readRanges?.has("src/App.tsx")).toBe(false)
 	})
 })
 

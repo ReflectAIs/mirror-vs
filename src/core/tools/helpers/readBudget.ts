@@ -24,6 +24,31 @@ export interface ReadRangeEntry {
 export interface ReadBudgetTaskState {
 	readCounts?: Map<string, number>
 	inContextRanges?: Map<string, ReadRangeEntry[]>
+	readRanges?: Map<string, Array<[number, number]>>
+}
+
+/**
+ * Evicts read-budget range entries for any file whose `read_file` tool result
+ * was folded out of the API prompt, so the read budget never tells the model
+ * that folded lines are "already in context".
+ */
+export function syncFoldedReadRanges(task: ReadBudgetTaskState, foldedFilePaths: Iterable<string>): void {
+	const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "")
+	for (const filePath of foldedFilePaths) {
+		if (!filePath) continue
+		const target = norm(filePath)
+		const matches = (key: string) => key === filePath || norm(key) === target
+		if (task.inContextRanges) {
+			for (const key of [...task.inContextRanges.keys()]) {
+				if (matches(key)) task.inContextRanges.delete(key)
+			}
+		}
+		if (task.readRanges) {
+			for (const key of [...task.readRanges.keys()]) {
+				if (matches(key)) task.readRanges.delete(key)
+			}
+		}
+	}
 }
 
 const DEFAULT_IN_CONTEXT_WINDOW_TURNS = 12

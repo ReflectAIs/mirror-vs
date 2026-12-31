@@ -616,7 +616,7 @@ describe("FileRestrictionError", () => {
 				groups: ["read", "edit", "command", "mcp"],
 			})
 			expect(debugMode?.customInstructions).toContain(
-				"Reflect on 5-7 different possible sources of the problem, distill those down to 1-2 most likely sources, and then add logs to validate your assumptions. Explicitly ask the user to confirm the diagnosis before fixing the problem.",
+				"For uncertain runtime or behavioral bugs, reflect on 5-7 different possible sources, distill to 1-2 most likely sources, add targeted logs to validate your assumptions, and ask the user to confirm the diagnosis before applying speculative fixes.",
 			)
 		})
 	})

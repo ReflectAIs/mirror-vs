@@ -85,13 +85,14 @@ export async function getEnvironmentDetails(
 			if (maxFiles === 0) {
 				details += "(Workspace files context disabled. Use list_files to explore if needed.)"
 			} else {
-				const [rawFiles, didHitLimit] = await listFiles(mirror.cwd, true, maxFiles)
+				const fetchLimit = Math.min(Math.max(maxFiles * 2, maxFiles), 500)
+				const [rawFiles, didHitLimit] = await listFiles(mirror.cwd, true, fetchLimit)
 				const { showMirrorIgnoredFiles = false } = state ?? {}
 				// Exclude bundled/vendored skill & fixture folders from the default workspace tree,
 				// and prioritize source directories before deploy/docs/config dirs so truncation
 				// never collapses active app code while expanding infra folders.
 				const sourceDirRe = /(?:^|\/)(?:src|app|web|server|shared|packages|lib|components)(?:\/|$)/i
-				const files = rawFiles
+				const sortedFiles = rawFiles
 					.filter(
 						(abs) =>
 							!/(?:^|\/)(?:skills|predefined-skills|fixtures)(?:\/|$)/.test(
@@ -105,11 +106,13 @@ export async function getEnvironmentDetails(
 						const bSrc = sourceDirRe.test(relB) ? 0 : 1
 						return aSrc - bSrc
 					})
+				const files = sortedFiles.slice(0, maxFiles)
+				const effectiveDidHitLimit = didHitLimit || sortedFiles.length > maxFiles
 
 				const result = formatResponse.formatFilesList(
 					mirror.cwd,
 					files,
-					didHitLimit,
+					effectiveDidHitLimit,
 					mirror.mirrorIgnoreController,
 					showMirrorIgnoredFiles,
 				)

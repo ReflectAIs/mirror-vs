@@ -67,6 +67,12 @@ describe("resolveAutoReasoningEffort", () => {
 		expect(
 			resolveAutoReasoningEffort([{ role: "user", content: "Find the root cause of the race condition" }]),
 		).toBe("medium")
+
+		// Straightforward UI/CSS/typo tweak and short confirmation stay on low
+		expect(resolveAutoReasoningEffort([{ role: "user", content: "Fix button text contrast color in CSS" }])).toBe(
+			"low",
+		)
+		expect(resolveAutoReasoningEffort([{ role: "user", content: "yes, fix it" }])).toBe("low")
 	})
 })
 

@@ -33,6 +33,7 @@ import { getEnvironmentDetails } from "../environment/getEnvironmentDetails"
 import { getMessagesSinceLastSummary, getEffectiveApiHistory, getCondenseApiHandler } from "../condense"
 import { mergeConsecutiveApiMessages } from "./mergeConsecutiveApiMessages"
 import { pruneHistoricalToolResults } from "./pruneHistoricalToolResults"
+import { syncFoldedReadRanges } from "../tools/helpers/readBudget"
 import { defaultModeSlug } from "../../shared/modes"
 import { type ApiMessage } from "../task-persistence"
 import { Task } from "./Task"
@@ -774,6 +775,27 @@ export class TaskApiRequest {
 		// Observation masking: prune large historical tool results from older turns
 		// to conserve context while keeping active working memory intact.
 		const prunedForApi = pruneHistoricalToolResults(mergedForApi)
+		// Keep read-budget tracking in sync with context folding: evict any file
+		// whose read_file output was folded so we never claim it is "already in context".
+		const foldedPaths = new Set<string>()
+		for (const msg of prunedForApi) {
+			if (msg.role !== "user" || !Array.isArray(msg.content)) continue
+			for (const block of msg.content) {
+				if (block.type !== "tool_result") continue
+				const txt =
+					typeof block.content === "string"
+						? block.content
+						: Array.isArray(block.content)
+							? block.content.map((p: any) => (p.type === "text" ? p.text : "")).join("\n")
+							: ""
+				if (!/\[(?:Historical tool output|Folded|Pruned)/i.test(txt)) continue
+				const m = txt.match(/File:\s*([^\n|]+)/i)
+				if (m?.[1]) foldedPaths.add(m[1].trim())
+			}
+		}
+		if (foldedPaths.size > 0) {
+			syncFoldedReadRanges(this.task as any, foldedPaths)
+		}
 
 		// Create AbortController BEFORE maybeRemoveImageBlocks so the user can cancel
 		// even if Tesseract.js OCR hangs on a large user-attached image.

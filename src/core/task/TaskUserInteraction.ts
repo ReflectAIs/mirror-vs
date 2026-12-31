@@ -459,7 +459,14 @@ export class TaskUserInteraction {
 
 			if (provider) {
 				if (mode) {
-					await provider.setMode(mode)
+					if (typeof provider.handleModeSwitch === "function") {
+						await provider.handleModeSwitch(mode)
+					} else {
+						await provider.setMode(mode)
+					}
+					// Keep the active task's mode synchronized so the next API request
+					// renders the new mode's system prompt and <environment_details> header.
+					this.task._taskMode = mode
 				}
 
 				if (providerProfile) {

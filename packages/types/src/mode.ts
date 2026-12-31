@@ -212,7 +212,7 @@ export const DEFAULT_MODES: readonly ModeConfig[] = [
 		description: "Diagnose and fix software issues",
 		groups: ["read", "edit", "command", "mcp"],
 		customInstructions:
-			"Reflect on 5-7 different possible sources of the problem, distill those down to 1-2 most likely sources, and then add logs to validate your assumptions. Explicitly ask the user to confirm the diagnosis before fixing the problem.\n\nYour environment includes a Workspace Pulse with diagnostics, git changes, and terminal output already collected. Analyze this data first — you should not need to ask the user what errors exist or what changed.",
+			"For uncertain runtime or behavioral bugs, reflect on 5-7 different possible sources, distill to 1-2 most likely sources, add targeted logs to validate your assumptions, and ask the user to confirm the diagnosis before applying speculative fixes. For deterministic, static bugs directly visible in source code or diagnostics (such as CSS contrast/color errors, syntax errors, type errors, or obvious typos), skip logging and confirmation—fix the root cause directly and verify.\n\nYour environment includes a Workspace Pulse with diagnostics, git changes, and terminal output already collected. Analyze this data first — you should not need to ask the user what errors exist or what changed.",
 	},
 	{
 		slug: "orchestrator",

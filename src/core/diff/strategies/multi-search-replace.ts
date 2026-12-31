@@ -460,6 +460,53 @@ export class MultiSearchReplaceDiffStrategy implements DiffStrategy {
 							bestMatchContent = resultLines
 								.slice(trimmedMatchIndex, trimmedMatchIndex + searchLines.length)
 								.join("\n")
+							// Preserve original line indentation delta when every non-empty line matches trimmed
+							const origFirstNonEmpty = resultLines
+								.slice(trimmedMatchIndex, trimmedMatchIndex + searchLines.length)
+								.find((l) => l.trim().length > 0)
+							const searchFirstNonEmpty = searchLines.find((l) => l.trim().length > 0)
+							if (origFirstNonEmpty && searchFirstNonEmpty) {
+								const origIndent = origFirstNonEmpty.match(/^(\s*)/)?.[1] ?? ""
+								const searchIndent = searchFirstNonEmpty.match(/^(\s*)/)?.[1] ?? ""
+								if (origIndent !== searchIndent) {
+									replaceLines = replaceLines.map((line) => {
+										if (line.trim().length === 0) return ""
+										if (searchIndent && line.startsWith(searchIndent)) {
+											return origIndent + line.slice(searchIndent.length)
+										}
+										return line
+									})
+								}
+							}
+						}
+					}
+
+					// Fallback: unique single-line substring replacement (e.g. changing a class or token inline)
+					if (matchIndex === -1 && searchLines.length === 1 && replaceLines.length === 1) {
+						const needle = searchLines[0].trim()
+						if (needle.length >= 6) {
+							let subMatchIndex = -1
+							let subMatchCount = 0
+							for (let i = searchStartIndex; i < searchEndIndex; i++) {
+								const line = resultLines[i]
+								const firstPos = line.indexOf(needle)
+								if (firstPos !== -1) {
+									// Require the needle to be unique within the line too
+									if (line.indexOf(needle, firstPos + 1) !== -1) {
+										subMatchCount = 2
+										break
+									}
+									subMatchCount++
+									subMatchIndex = i
+								}
+							}
+							if (subMatchCount === 1) {
+								matchIndex = subMatchIndex
+								bestMatchScore = 1.0
+								bestMatchContent = resultLines[subMatchIndex]
+								const origLine = resultLines[subMatchIndex]
+								replaceLines = [origLine.replace(needle, replaceLines[0].trim())]
+							}
 						}
 					}
 
