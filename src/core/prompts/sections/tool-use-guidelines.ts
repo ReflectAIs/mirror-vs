@@ -19,7 +19,7 @@ export function getToolUseGuidelinesSection(options: ToolUseGuidelinesOptions = 
 - Read: \`read_file\` | Symbols: \`code_graph\` | Search: \`search_files\`/\`codebase_search\` | Edit: \`apply_diff\` | Create: \`write_to_file\` | Shell: \`execute_command\`
 - Search: concrete identifiers/\`code_graph\`; word boundaries (\`\\bword\\b\`) for short words. Check local conventions first.
 - Act decisively: keep thinking brief; edit/check once evidence suffices.
-- Batch independent reads/searches/edits; piggyback \`update_todo_list\` onto the next call.
+- Batch independent reads/searches/edits; never call \`update_todo_list\` alone — always piggyback it on the next call.
 - Truncated file: \`read_file\` with \`offset\`. Truncated output: \`read_command_output\` with Artifact ID.
 - Non-interactive flags, no spinners (e.g. \`--progress=plain\`). Confirm destructive commands first.
 - Long commands: no \`| tail\`/\`| head\`; run directly and use \`read_command_output\`.
