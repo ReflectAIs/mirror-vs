@@ -101,6 +101,40 @@ export class AttemptCompletionTool extends BaseTool<"attempt_completion"> {
 
 			const finalResult = result
 
+			// Prevent duplicate summaries when the model emits normal assistant prose
+			// immediately before calling attempt_completion in the same turn.
+			const prevMsg = task.mirrorMessages?.at(-1)
+			if (prevMsg?.type === "say" && prevMsg.say === "text" && prevMsg.text?.trim()) {
+				const a = prevMsg.text.trim()
+				const b = finalResult.trim()
+				let isDuplicate = a === b
+				if (!isDuplicate) {
+					const toWords = (s: string) =>
+						new Set(
+							s
+								.toLowerCase()
+								.replace(/[^a-z0-9_]+/g, " ")
+								.split(" ")
+								.filter((w) => w.length >= 3),
+						)
+					const wordsA = toWords(a)
+					const wordsB = toWords(b)
+					if (wordsA.size >= 8 && wordsB.size >= 8) {
+						let overlap = 0
+						for (const w of wordsA) {
+							if (wordsB.has(w)) overlap++
+						}
+						const union = wordsA.size + wordsB.size - overlap
+						isDuplicate = union > 0 && overlap / union >= 0.55
+					}
+				}
+				if (isDuplicate) {
+					task.mirrorMessages.pop()
+					await task.mirrorMessagesManager?.saveMirrorMessages?.()
+					await task.providerRef?.deref()?.postStateToWebview?.()
+				}
+			}
+
 			await task.say("completion_result", finalResult, undefined, false)
 
 			// Check for subtask using parentTaskId (metadata-driven delegation)

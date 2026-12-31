@@ -109,7 +109,8 @@ export async function buildWorkspacePulse(
 		pulse += `- **Git:** branch \`${branch.trim()}\``
 		const statusLines = status.trim().split("\n").filter(Boolean)
 		if (statusLines.length > 0) {
-			pulse += `, ${statusLines.length} uncommitted change(s)`
+			const preview = statusLines.map((l) => `\`${l.trim()}\``).join(", ")
+			pulse += `, ${statusLines.length} uncommitted change(s): ${preview}`
 		}
 		pulse += "\n"
 	} catch {

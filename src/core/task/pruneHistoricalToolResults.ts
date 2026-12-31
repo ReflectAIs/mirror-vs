@@ -50,6 +50,24 @@ export interface PruneHistoricalToolResultsOptions {
 	 * Default: 2.
 	 */
 	maxRecentScreenshots?: number
+	/**
+	 * Protect small, non-superseded `read_file` slices under this many lines from folding
+	 * while they are within `smallReadKeepTurns` turns or belong to one of the last
+	 * `recentDistinctReadFiles` distinct files read.
+	 * Default: 150 lines.
+	 */
+	smallReadMaxLines?: number
+	/**
+	 * Number of recent turns to protect small `read_file` slices (< `smallReadMaxLines`).
+	 * Default: 12 turns.
+	 */
+	smallReadKeepTurns?: number
+	/**
+	 * Number of most recently read distinct file paths whose small slices (< `smallReadMaxLines`)
+	 * are protected from folding.
+	 * Default: 3 files.
+	 */
+	recentDistinctReadFiles?: number
 }
 
 const DEFAULT_KEEP_RECENT_TURNS = 6
@@ -58,6 +76,9 @@ const DEFAULT_PRUNE_BLOCK_SIZE = 2
 export const DEFAULT_HOT_RESULT_TURNS = 2
 export const DEFAULT_MAX_HOT_TOOL_RESULT_CHARS = 8000
 const DEFAULT_PRUNE_HISTORICAL_SCREENSHOTS = true
+const DEFAULT_SMALL_READ_MAX_LINES = 150
+const DEFAULT_SMALL_READ_KEEP_TURNS = 12
+const DEFAULT_RECENT_DISTINCT_READ_FILES = 3
 /**
  * Superseded reads below this size are kept verbatim: folding a tiny file to a
  * digest saves ~nothing and destroys the only copy of small file contents the
@@ -254,6 +275,9 @@ export function pruneHistoricalToolResults(
 	const pruneHistoricalScreenshots = options.pruneHistoricalScreenshots ?? DEFAULT_PRUNE_HISTORICAL_SCREENSHOTS
 	const hotResultTurns = options.hotResultTurns ?? DEFAULT_HOT_RESULT_TURNS
 	const maxHotToolResultChars = options.maxHotToolResultChars ?? DEFAULT_MAX_HOT_TOOL_RESULT_CHARS
+	const smallReadMaxLines = options.smallReadMaxLines ?? DEFAULT_SMALL_READ_MAX_LINES
+	const smallReadKeepTurns = options.smallReadKeepTurns ?? DEFAULT_SMALL_READ_KEEP_TURNS
+	const recentDistinctReadFiles = options.recentDistinctReadFiles ?? DEFAULT_RECENT_DISTINCT_READ_FILES
 
 	// 0. Always sanitize degenerated assistant tool_use diffs across messages to prevent autoregressive priming loops
 	const sanitizedMessages = messages.map((msg) => {
@@ -268,10 +292,21 @@ export function pruneHistoricalToolResults(
 				if (input && typeof input.diff === "string") {
 					const diff = input.diff
 					const sepCount = (diff.match(/=======/g) || []).length
+					const searchCount = (diff.match(/<<<<<<< SEARCH/g) || []).length
+					const hasConsecutiveSeps = /=======\s*\n\s*=======/.test(diff)
+					const hasUnmatchedSepBurst = sepCount > 2 && sepCount !== searchCount
 					const hasDegenerateLines = /(?:^|\n)(.+)\n(?:\1\n){3,}/.test(diff)
 					const hasStemLoop = /([a-zA-Z0-9_$]{2,30})\1{5,}/.test(diff)
 
-					if (sepCount > 2 || hasDegenerateLines || hasStemLoop) {
+					// Legitimate multi-hunk apply_diff calls routinely have 3-12 matched hunks;
+					// only treat consecutive/unmatched separator bursts or >12 hunks as degeneration.
+					if (
+						hasConsecutiveSeps ||
+						hasUnmatchedSepBurst ||
+						sepCount > 12 ||
+						hasDegenerateLines ||
+						hasStemLoop
+					) {
 						didModifyAssistant = true
 						return {
 							...block,
@@ -481,7 +516,32 @@ export function pruneHistoricalToolResults(
 		}
 	}
 
+	let smallReadCutoffIndex = Number.POSITIVE_INFINITY
+	if (smallReadKeepTurns > 0) {
+		if (totalUserTurns <= smallReadKeepTurns) {
+			smallReadCutoffIndex = 0
+		} else {
+			const rawSmallTurns = totalUserTurns - smallReadKeepTurns
+			const smallTurnCount = Math.floor(rawSmallTurns / pruneBlockSize) * pruneBlockSize
+			let seen = 0
+			for (let i = 0; i < sanitizedMessages.length; i++) {
+				if (sanitizedMessages[i].role === "user") {
+					seen++
+					if (seen === smallTurnCount) {
+						smallReadCutoffIndex = i + 1
+						break
+					}
+				}
+			}
+		}
+	}
+
 	const supersededToolUseIds = new Set<string>()
+	// Last N distinct file paths read, so small slices of actively worked files stay intact.
+	const recentReadPaths = new Set<string>()
+	for (let i = readCalls.length - 1; i >= 0 && recentReadPaths.size < recentDistinctReadFiles; i--) {
+		recentReadPaths.add(readCalls[i].path)
+	}
 	// Per path, the ranges covered by later reads (only content reads, not outlines).
 	const coveredRangesByPath = new Map<string, Array<{ start: number; end: number }>>()
 
@@ -637,6 +697,21 @@ export function pruneHistoricalToolResults(
 			// superseded reads — mutating an earlier message right after an edit wipes out
 			// the provider's KV prefix cache hit on the very next turn.
 			const shouldFoldSuperseded = isSuperseded && (inNormalFold || textContent.length > maxHotToolResultChars)
+
+			// Protect small, non-superseded read_file slices read recently or belonging to one
+			// of the last few distinct files read so the model does not lose target lines and
+			// hallucinate or re-read mid-task.
+			const currentToolMeta = toolUseMap.get(toolResult.tool_use_id)
+			const lineCount = textContent.split("\n").length
+			const isProtectedSmallRead =
+				!isSuperseded &&
+				currentToolMeta?.name === "read_file" &&
+				lineCount < smallReadMaxLines &&
+				(index >= smallReadCutoffIndex ||
+					(currentToolMeta.path !== undefined && recentReadPaths.has(currentToolMeta.path)))
+			if (isProtectedSmallRead) {
+				return block
+			}
 
 			// If not superseded (or deferred to preserve KV cache), leave results under threshold untouched
 			if (!shouldFoldSuperseded && textContent.length <= foldThreshold) {

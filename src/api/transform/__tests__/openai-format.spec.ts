@@ -1303,3 +1303,39 @@ describe("sanitizeGeminiMessages", () => {
 		expect(result).toEqual(messages)
 	})
 })
+
+describe("convertToOpenAiMessages reasoning_content forwarding", () => {
+	it("forwards reasoning_content on assistant messages with tool_calls", () => {
+		const openAiMessages = convertToOpenAiMessages([
+			{
+				role: "assistant",
+				content: [
+					{
+						type: "tool_use",
+						id: "call_1",
+						name: "read_file",
+						input: { path: "OfficeViewModal.tsx" },
+					},
+				],
+				reasoning_content: "Sign is centered at left: 201 / CANVAS_W.",
+			} as any,
+		])
+
+		expect(openAiMessages).toHaveLength(1)
+		expect((openAiMessages[0] as any).reasoning_content).toBe("Sign is centered at left: 201 / CANVAS_W.")
+		expect((openAiMessages[0] as any).tool_calls).toHaveLength(1)
+	})
+
+	it("forwards reasoning_content on assistant messages with string content", () => {
+		const openAiMessages = convertToOpenAiMessages([
+			{
+				role: "assistant",
+				content: "Reading target file next.",
+				reasoning_content: "Need lines 1235-1304.",
+			} as any,
+		])
+
+		expect(openAiMessages).toHaveLength(1)
+		expect((openAiMessages[0] as any).reasoning_content).toBe("Need lines 1235-1304.")
+	})
+})

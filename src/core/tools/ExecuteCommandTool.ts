@@ -860,7 +860,17 @@ export async function executeCommandInTerminal(
 						terminal.running = false
 					}
 					task.terminalProcess = undefined
-					exitDetails = exitDetails ?? proc?.exitDetails ?? { exitCode: underlyingSubprocess?.exitCode ?? 0 }
+					const subprocessSignal = (underlyingSubprocess as { signalCode?: NodeJS.Signals | null })
+						?.signalCode
+					const subprocessCode = underlyingSubprocess?.exitCode
+					exitDetails =
+						exitDetails ??
+						proc?.exitDetails ??
+						(subprocessSignal
+							? { signalName: subprocessSignal }
+							: subprocessCode !== null && subprocessCode !== undefined
+								? { exitCode: subprocessCode }
+								: undefined)
 					emitExitedStatus(exitDetails?.exitCode)
 					provider?.postStateToWebviewWithoutTaskHistory?.()
 					emitBackgroundNotification()

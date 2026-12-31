@@ -310,7 +310,12 @@ export class DiffViewProvider {
 	 * @param isNewFile Whether this is a new file or an existing file being modified
 	 * @returns Formatted message (JSON)
 	 */
-	async pushToolWriteResult(task: Task, cwd: string, isNewFile: boolean): Promise<string> {
+	async pushToolWriteResult(
+		task: Task,
+		cwd: string,
+		isNewFile: boolean,
+		excerptOverride?: { originalContent?: string; newContent?: string },
+	): Promise<string> {
 		if (!this.relPath) {
 			throw new Error("No file path available in DiffViewProvider")
 		}
@@ -342,9 +347,15 @@ export class DiffViewProvider {
 		// Evidence of the new state: the edited region with its current line numbers.
 		// Without this the model verifies the edit by re-reading the file (an extra
 		// round-trip per edit, and a full re-read on large files).
-		const editedLines = formatEditedLinesExcerpt(this.originalContent, this.newContent, {
-			path: this.relPath,
-		})
+		// Prefer caller-provided snapshots so parallel apply_diff calls sharing this
+		// provider instance never lose their baseline after a sibling reset().
+		const editedLines = formatEditedLinesExcerpt(
+			excerptOverride?.originalContent ?? this.originalContent,
+			excerptOverride?.newContent ?? this.newContent,
+			{
+				path: this.relPath,
+			},
+		)
 
 		const result: {
 			path: string

@@ -10,7 +10,8 @@ import path from "path"
 import fs from "fs/promises"
 
 const SOURCE_EXT_RE = /\.(?:ts|tsx|js|jsx|mjs|cjs|py|go|rs)$/i
-const SKIP_DIR_RE = /(?:^|\/)(?:node_modules|dist|build|out|\.git|coverage|__tests__|__mocks__|vendor|target)(?:\/|$)/i
+const SKIP_DIR_RE =
+	/(?:^|\/)(?:node_modules|dist|build|out|\.git|coverage|__tests__|__mocks__|vendor|target|skills|predefined-skills|fixtures)(?:\/|$)/i
 const SKIP_FILE_RE = /\.(?:test|spec|min|d)\.[A-Za-z0-9]+$/i
 
 const SYMBOL_LINE_RE =

@@ -2206,12 +2206,19 @@ export class MirrorProvider
 
 	async exportTaskWithId(id: string) {
 		const { historyItem, apiConversationHistory } = await this.getTaskWithId(id)
+		const liveTask = this.getCurrentTask()
+		const exportHistory =
+			liveTask &&
+			liveTask.taskId === id &&
+			liveTask.apiConversationHistory.length >= apiConversationHistory.length
+				? liveTask.apiConversationHistory
+				: apiConversationHistory
 		const fileName = getTaskFileName(historyItem.ts)
 		const defaultUri = await resolveDefaultSaveUri(this.contextProxy, "lastTaskExportPath", fileName, {
 			useWorkspace: false,
 			fallbackDir: path.join(os.homedir(), "Downloads"),
 		})
-		const saveUri = await downloadTask(historyItem.ts, apiConversationHistory, defaultUri)
+		const saveUri = await downloadTask(historyItem.ts, exportHistory, defaultUri)
 
 		if (saveUri) {
 			await saveLastExportPath(this.contextProxy, "lastTaskExportPath", saveUri)

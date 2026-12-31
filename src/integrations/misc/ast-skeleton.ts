@@ -40,6 +40,7 @@ export function generateFileSkeleton(content: string, filePath?: string): Skelet
 	const isPython = ext === "py"
 	const isRust = ext === "rs"
 	const isGo = ext === "go"
+	const isJsx = ext === "tsx" || ext === "jsx"
 
 	const symbols: SymbolSpan[] = []
 	let importStart = -1
@@ -124,8 +125,15 @@ export function generateFileSkeleton(content: string, filePath?: string): Skelet
 				matchedKind = "enum"
 			} else if (/^(?:export\s+)?(?:async\s+)?function\s+/.test(trimmed)) {
 				matchedKind = "function"
-			} else if (/^(?:export\s+)?(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/.test(trimmed)) {
+			} else if (
+				/^(?:export\s+)?(?:const|let|var)\s+\w+\s*=\s*(?:async\s*)?\([^)]*\)\s*=>/.test(trimmed) ||
+				/^(?:export\s+)?(?:default\s+)?const\s+[A-Za-z_$][\w$]*\s*:\s*[^=]+=\s*(?:async\s*)?\(/.test(trimmed)
+			) {
 				matchedKind = "function"
+			} else if (indent.length === 0 && /^export\s+const\s+[A-Z_$][\w$]*\s*(?::[^=]+)?=/.test(trimmed)) {
+				matchedKind = "other"
+			} else if (isJsx && /^\{\/\*[\s\S]{1,80}\*\/\}$/.test(trimmed)) {
+				matchedKind = "other"
 			} else if (
 				/^(?:public|private|protected|static|readonly|async|\*)*\s*[\w$]+\s*\([^)]*\)\s*[:\w<>[\]\s]*\{?/.test(
 					trimmed,

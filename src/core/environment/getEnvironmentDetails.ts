@@ -18,7 +18,8 @@ import { getGitStatus } from "../../utils/git"
 
 import { Task } from "../task/Task"
 import { formatReminderSection, formatCompactReminder, todoListFingerprint } from "./reminder"
-import { buildEscalationReminder } from "./escalation"
+import { ACTION_PACING_THRESHOLD, buildEscalationReminder } from "./escalation"
+import { buildReasoningLoopReminder } from "./reasoningLoop"
 import { formatFindings } from "./findings"
 import { formatDiskSpaceLine, formatDiskSpaceWarning, isDiskSpaceLow, readDiskSpace } from "./diskSpace"
 import { formatPitfalls, pitfallsFingerprint } from "./pitfalls"
@@ -71,8 +72,8 @@ export async function getEnvironmentDetails(
 		details += `<model>${modelId}</model>\n`
 	}
 
-	// 2. Workspace File Tree (semi-static — skipped in device control modes to save tokens)
-	if (includeFileDetails && !isDeviceMode) {
+	// 2. Workspace File Tree (semi-static — skipped on intermediate/terminal-notice turns and device modes to save tokens)
+	if (includeFileDetails && !isDeviceMode && !isIntermediate) {
 		details += `\n\n# Current Workspace Directory (${mirror.cwd.toPosix()}) Files\n`
 		const isDesktop = arePathsEqual(mirror.cwd, path.join(os.homedir(), "Desktop"))
 
@@ -84,8 +85,26 @@ export async function getEnvironmentDetails(
 			if (maxFiles === 0) {
 				details += "(Workspace files context disabled. Use list_files to explore if needed.)"
 			} else {
-				const [files, didHitLimit] = await listFiles(mirror.cwd, true, maxFiles)
+				const [rawFiles, didHitLimit] = await listFiles(mirror.cwd, true, maxFiles)
 				const { showMirrorIgnoredFiles = false } = state ?? {}
+				// Exclude bundled/vendored skill & fixture folders from the default workspace tree,
+				// and prioritize source directories before deploy/docs/config dirs so truncation
+				// never collapses active app code while expanding infra folders.
+				const sourceDirRe = /(?:^|\/)(?:src|app|web|server|shared|packages|lib|components)(?:\/|$)/i
+				const files = rawFiles
+					.filter(
+						(abs) =>
+							!/(?:^|\/)(?:skills|predefined-skills|fixtures)(?:\/|$)/.test(
+								path.relative(mirror.cwd, abs).replace(/\\/g, "/"),
+							),
+					)
+					.sort((a, b) => {
+						const relA = path.relative(mirror.cwd, a).replace(/\\/g, "/")
+						const relB = path.relative(mirror.cwd, b).replace(/\\/g, "/")
+						const aSrc = sourceDirRe.test(relA) ? 0 : 1
+						const bSrc = sourceDirRe.test(relB) ? 0 : 1
+						return aSrc - bSrc
+					})
 
 				const result = formatResponse.formatFilesList(
 					mirror.cwd,
@@ -234,6 +253,11 @@ export async function getEnvironmentDetails(
 		}).catch(() => {})
 	}
 
+	// Track whether any file has been edited before resetting the per-turn flag,
+	// otherwise buildEscalationReminder() always saw hasEdited === false and fired PLAN GATE late.
+	if (mirror.didEditFile) {
+		;(mirror as any).hasEditedAnyFile = true
+	}
 	mirror.didEditFile = false
 
 	if (busyTerminals.length > 0) {
@@ -386,11 +410,27 @@ export async function getEnvironmentDetails(
 	const escalationSection = buildEscalationReminder((mirror as any).toolCallTracker, {
 		hasTodoList,
 		planGateAnnounced: Boolean((mirror as any).planGateAnnounced),
-		hasEdited: mirror.didEditFile,
+		hasEdited: Boolean((mirror as any).hasEditedAnyFile),
 	})
 	if (escalationSection.includes("PLAN GATE")) {
 		;(mirror as any).planGateAnnounced = true
 	}
+	if (escalationSection.includes("ACTION PACING") && (mirror as any).toolCallTracker) {
+		const readStreak = (mirror as any).toolCallTracker.consecutiveReadOnly ?? 0
+		;(mirror as any).toolCallTracker = {
+			...(mirror as any).toolCallTracker,
+			lastActionPacingBucket: Math.floor(readStreak / ACTION_PACING_THRESHOLD),
+		}
+	}
+	const reasoningLoopSection = buildReasoningLoopReminder((mirror as any).reasoningLoop)
+	if (reasoningLoopSection) {
+		;(mirror as any).reasoningLoop = { ...(mirror as any).reasoningLoop, announced: true }
+	}
+	const behaviorSection = reasoningLoopSection
+		? escalationSection
+			? `${escalationSection}- ${reasoningLoopSection}\n`
+			: `\n# Harness Reminders\n- ${reasoningLoopSection}\n`
+		: escalationSection
 
 	// 11. Reminder Section (moderately volatile)
 	const todoListEnabled =
@@ -418,12 +458,12 @@ export async function getEnvironmentDetails(
 
 	if (isIntermediate) {
 		const combined =
-			`${volatileDetails.trim()}\n${findingsSection}${pitfallsSection}${escalationSection}\n${reminderSection}`.trim()
+			`${volatileDetails.trim()}\n${findingsSection}${pitfallsSection}${behaviorSection}\n${reminderSection}`.trim()
 		if (!combined) {
 			return ""
 		}
 		return `<environment_details>\n${combined}\n</environment_details>`
 	}
 
-	return `<environment_details>\n${details.trim()}\n${findingsSection}${pitfallsSection}${escalationSection}\n${reminderSection}\n</environment_details>`
+	return `<environment_details>\n${details.trim()}\n${findingsSection}${pitfallsSection}${behaviorSection}\n${reminderSection}\n</environment_details>`
 }

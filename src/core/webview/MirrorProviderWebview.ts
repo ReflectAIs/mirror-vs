@@ -340,23 +340,28 @@ export class WebviewManager {
 		this.stopHeartbeatWatchdog()
 		this.lastHeartbeatAt = Date.now()
 		this.didNotifyUnresponsive = false
+		let lastWatchdogTickAt = Date.now()
 		this.heartbeatWatchdogTimer = setInterval(() => {
+			const now = Date.now()
+			const tickGapMs = now - lastWatchdogTickAt
+			lastWatchdogTickAt = now
 			if (this.provider.isDisposed()) {
 				this.stopHeartbeatWatchdog()
 				return
 			}
 			const view = this.provider.getView()
-			if (!view || !view.visible) {
-				// Hidden views are throttled by Chromium; reset clock so waking does not false-alarm
-				this.lastHeartbeatAt = Date.now()
+			// Hidden panels, unfocused windows, or a waking extension host (sleep/suspend)
+			// all throttle Chromium timers — reset the clock so they never false-alarm.
+			if (!view || !view.visible || !vscode.window.state.focused || tickGapMs > 10_000) {
+				this.lastHeartbeatAt = now
 				return
 			}
-			const ageMs = Date.now() - this.lastHeartbeatAt
-			if (ageMs >= 15_000 && !this.didNotifyUnresponsive) {
+			const ageMs = now - this.lastHeartbeatAt
+			if (ageMs >= 45_000 && !this.didNotifyUnresponsive) {
 				this.didNotifyUnresponsive = true
 				const memMb = Math.round(process.memoryUsage().rss / (1024 * 1024))
 				this.provider.log(
-					`[WebviewWatchdog] Webview unresponsive for ${Math.round(ageMs / 1000)}s (visible=true, hmr=${this.isUsingHMR}, hydrated=${this.hasHydrated}, rss=${memMb}MB). Likely Chromium/Electron GPU surface drop.`,
+					`[WebviewWatchdog] Webview unresponsive for ${Math.round(ageMs / 1000)}s (visible=true, focused=true, hmr=${this.isUsingHMR}, hydrated=${this.hasHydrated}, rss=${memMb}MB). Likely Chromium/Electron GPU surface drop.`,
 				)
 				vscode.window
 					.showWarningMessage(

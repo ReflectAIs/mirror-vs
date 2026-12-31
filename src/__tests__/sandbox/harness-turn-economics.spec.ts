@@ -407,7 +407,13 @@ describe("B16 — reminder cost on a well-behaved task", () => {
 	it("injects no reminder text when nothing is wrong", () => {
 		let tracker: ToolCallTracker = EMPTY_TOOL_CALL_TRACKER
 		for (let i = 0; i < 10; i++) {
-			tracker = trackToolCall(tracker, "read_file", { path: `src/f${i}.ts` }, "file contents")
+			const isEdit = i === 4 || i === 8
+			tracker = trackToolCall(
+				tracker,
+				isEdit ? "apply_diff" : "read_file",
+				{ path: `src/f${i}.ts` },
+				isEdit ? "updated" : "file contents",
+			)
 		}
 
 		const reminder = buildEscalationReminder(tracker, { hasTodoList: true })

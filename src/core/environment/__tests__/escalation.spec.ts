@@ -121,7 +121,9 @@ describe("buildEscalationReminder", () => {
 		for (let i = 0; i < PLAN_GATE_TOOL_CALLS + 6; i++) {
 			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
 		}
-		expect(buildEscalationReminder(tracker, { hasTodoList: false, planGateAnnounced: true })).toBe("")
+		expect(buildEscalationReminder(tracker, { hasTodoList: false, planGateAnnounced: true })).not.toContain(
+			"PLAN GATE",
+		)
 	})
 
 	it("stops gating once files have been edited", () => {
@@ -150,7 +152,7 @@ describe("buildEscalationReminder", () => {
 		for (let i = 0; i < PLAN_GATE_TOOL_CALLS + 2; i++) {
 			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
 		}
-		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toBe("")
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).not.toContain("PLAN GATE")
 	})
 
 	it("fires ACTION PACING at multiples of ACTION_PACING_THRESHOLD for read-only & shell-read streaks", () => {
@@ -166,5 +168,44 @@ describe("buildEscalationReminder", () => {
 		// Resets on edit
 		tracker = trackToolCall(tracker, "apply_diff", { path: "a.js", diff: "" }, OK_OUTPUT)
 		expect(tracker.consecutiveReadOnly).toBe(0)
+	})
+
+	it("fires ACTION PACING even when batched parallel reads jump past an exact threshold multiple", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		for (let i = 0; i < 4; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
+		}
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toBe("")
+		// Simulate a 3-read batch jumping streak from 4 -> 7 (skipping exact multiple 6)
+		for (let i = 4; i < 7; i++) {
+			tracker = trackToolCall(tracker, "read_file", { path: `f${i}.ts` }, OK_OUTPUT)
+		}
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toContain("ACTION PACING")
+		// Once bucket 1 is recorded, stay quiet until crossing 12
+		tracker = { ...tracker!, lastActionPacingBucket: 1 }
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toBe("")
+	})
+
+	it("counts find/ls/git-log as inspection calls and excludes mutating shell commands", () => {
+		let tracker = undefined as ReturnType<typeof trackToolCall> | undefined
+		tracker = trackToolCall(tracker, "read_file", { path: "a.ts" }, OK_OUTPUT)
+		tracker = trackToolCall(tracker, "execute_command", { command: "git log -n 5" }, OK_OUTPUT)
+		tracker = trackToolCall(tracker, "execute_command", { command: "find . -name '*.ts' 2>/dev/null" }, OK_OUTPUT)
+		tracker = trackToolCall(tracker, "execute_command", { command: "ls -la src" }, OK_OUTPUT)
+		tracker = trackToolCall(tracker, "execute_command", { command: "grep -rn foo src 2>&1" }, OK_OUTPUT)
+		tracker = trackToolCall(tracker, "execute_command", { command: "git status" }, OK_OUTPUT)
+		expect(tracker.consecutiveReadOnly).toBe(6)
+		expect(buildEscalationReminder(tracker, { hasTodoList: true })).toContain("ACTION PACING")
+
+		// Mutating find -exec / redirect must reset consecutiveReadOnly
+		const afterExec = trackToolCall(
+			tracker,
+			"execute_command",
+			{ command: "find . -name '*.tmp' -delete" },
+			OK_OUTPUT,
+		)
+		expect(afterExec.consecutiveReadOnly).toBe(0)
+		const afterRedirect = trackToolCall(tracker, "execute_command", { command: "ls -la > out.txt" }, OK_OUTPUT)
+		expect(afterRedirect.consecutiveReadOnly).toBe(0)
 	})
 })

@@ -1651,10 +1651,20 @@ export function useChatMessages(options: UseChatMessagesOptions): UseChatMessage
 			latestTodoIndexByTurn.add(currentTurnLastTodoIdx)
 		}
 
+		// Keep only the newest reasoning row in each contiguous run. A long thinking phase
+		// can leave several completed reasoning messages behind; rendering all of them makes
+		// the work panel show a stack of stale "Thinking (1s)" rows.
+		const latestReasoningIndexByRun = getLatestReasoningIndicesByRun(windowedModifiedMessages)
+
 		const newVisibleMessages = windowedModifiedMessages.filter((message, idx) => {
 			// Checkpoints remain in mirrorMessages so message revert / delete-restore can
 			// roll back workspace files, but we hide standalone checkpoint rows from the chat UI.
 			if (message.say === "checkpoint_saved") {
+				return false
+			}
+
+			// Superseded reasoning rows within the same contiguous work run.
+			if (message.say === "reasoning" && !latestReasoningIndexByRun.has(idx)) {
 				return false
 			}
 
@@ -2491,6 +2501,26 @@ export function mergeOptimisticUserMessages(messages: MirrorMessage[], optimisti
 			),
 	)
 	return pending.length > 0 ? [...messages, ...pending].sort((a, b) => a.ts - b.ts) : messages
+}
+
+/**
+ * Indices of the last reasoning message in each contiguous run of work messages.
+ * Reasoning messages are emitted during a single thinking phase; only the newest
+ * one should be shown so the work panel doesn't stack stale "Thinking (1s)" rows.
+ */
+export function getLatestReasoningIndicesByRun(messages: MirrorMessage[]): Set<number> {
+	const latest = new Set<number>()
+	let runEnd = -1
+	messages.forEach((msg, idx) => {
+		if (isWorkMessage(msg, idx, messages.length) && msg.say === "reasoning") {
+			runEnd = idx
+		} else if (runEnd !== -1) {
+			latest.add(runEnd)
+			runEnd = -1
+		}
+	})
+	if (runEnd !== -1) latest.add(runEnd)
+	return latest
 }
 
 export function groupWorkMessages(messages: MirrorMessage[]): MirrorMessage[] {

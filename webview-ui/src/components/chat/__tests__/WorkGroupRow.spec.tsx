@@ -3,13 +3,30 @@ import { render, screen, fireEvent } from "@testing-library/react"
 import type { MirrorMessage } from "@mirror-vs/types"
 
 import { WorkGroupRow, formatWorkDuration } from "../WorkGroupRow"
-import { groupWorkMessages, mergeOptimisticUserMessages } from "../hooks/useChatMessages"
+import {
+	getLatestReasoningIndicesByRun,
+	groupWorkMessages,
+	mergeOptimisticUserMessages,
+} from "../hooks/useChatMessages"
 
 describe("WorkGroupRow & groupWorkMessages", () => {
 	it("formats duration cleanly", () => {
 		expect(formatWorkDuration(500)).toBe("1s")
 		expect(formatWorkDuration(18_000)).toBe("18s")
 		expect(formatWorkDuration(75_000)).toBe("1m 15s")
+	})
+
+	it("keeps only the last reasoning row in each contiguous run", () => {
+		const messages = [
+			{ type: "say", say: "reasoning", ts: 1000, text: "a" },
+			{ type: "say", say: "reasoning", ts: 2000, text: "b" },
+			{ type: "say", say: "reasoning", ts: 3000, text: "c" },
+			{ type: "say", say: "text", ts: 4000, text: "answer" },
+			{ type: "say", say: "reasoning", ts: 5000, text: "d" },
+			{ type: "say", say: "reasoning", ts: 6000, text: "e" },
+		] as MirrorMessage[]
+
+		expect([...getLatestReasoningIndicesByRun(messages)]).toEqual([2, 5])
 	})
 
 	it("groups consecutive completed work steps into a single work_group between user and assistant messages", () => {

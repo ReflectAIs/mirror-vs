@@ -134,5 +134,15 @@ describe("editResultExcerpt", () => {
 		const formatted = formatEditedLinesExcerpt("function bad() {}", "function bad() {", { path: "src/bad.ts" })
 		expect(formatted).toContain("SYNTAX ERROR")
 		expect(formatted).not.toContain("Applied cleanly")
+
+		// Regex literals with brackets/parens must not trigger false-positive syntax errors
+		expect(checkEditedSyntax("const re = /^[^\\]()]+/;\n", "src/regex.ts")).toBeUndefined()
+
+		// Pre-existing syntax quirk outside the edit must not be blamed on an unrelated edit
+		const preExisting = "function old() {\n  const ok = 1\n"
+		const editedUnrelated = "function old() {\n  const ok = 2\n"
+		expect(formatEditedLinesExcerpt(preExisting, editedUnrelated, { path: "src/legacy.ts" })).toContain(
+			"Applied cleanly",
+		)
 	})
 })

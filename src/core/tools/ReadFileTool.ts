@@ -111,7 +111,11 @@ export class ReadFileTool extends BaseTool<"read_file"> {
 		const supportsImages = modelInfo.supportsImages ?? false
 
 		// Initialize file results tracking
-		// Validate line number parameters (must be 1-indexed positive integers)
+		// Validate line number parameters (must be 1-indexed positive integers).
+		// In skeleton mode, offset is ignored so tolerate 0 by clamping to 1 instead of wasting a turn.
+		if (params.mode === "skeleton" && params.offset !== undefined && params.offset < 1) {
+			params.offset = 1
+		}
 		if (params.offset !== undefined && params.offset < 1) {
 			const errorMsg = `offset must be a 1-indexed line number (got ${params.offset}). Line numbers start at 1.`
 			pushToolResult(`Error: ${errorMsg}`)

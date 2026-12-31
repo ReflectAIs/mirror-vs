@@ -34,6 +34,15 @@ export function isSubstantiveFinalAnswer(text: string): boolean {
  * event as the tool would produce.
  */
 export async function completeTaskFromPlainText(task: Task, result: string): Promise<PlainTextCompletionOutcome> {
+	// presentAssistantMessage already streamed this plain-text answer as a `say("text")` message.
+	// Remove the duplicate trailing text message AND sync disk + webview state before emitting
+	// `completion_result`, otherwise the webview still renders the old `say("text")` above the card.
+	const lastMsg = task.mirrorMessages?.at(-1)
+	if (lastMsg?.type === "say" && lastMsg.say === "text" && lastMsg.text?.trim() === result.trim()) {
+		task.mirrorMessages.pop()
+		await task.mirrorMessagesManager?.saveMirrorMessages?.()
+		await task.providerRef?.deref()?.postStateToWebview?.()
+	}
 	await task.say("completion_result", result, undefined, false)
 	const { response, text, images } = await task.ask("completion_result", "", false)
 

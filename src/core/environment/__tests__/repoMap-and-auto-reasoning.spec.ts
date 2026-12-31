@@ -37,22 +37,36 @@ describe("buildCompactRepoMap", () => {
 })
 
 describe("resolveAutoReasoningEffort", () => {
-	it("returns medium on Turn 1, medium after errors, and low on clean follow-up turns", () => {
-		expect(resolveAutoReasoningEffort([{ role: "user", content: "hi" }])).toBe("medium")
+	it("chooses effort by task complexity and only escalates on repeated tool failures", () => {
+		// Simple prompt -> low
+		expect(resolveAutoReasoningEffort([{ role: "user", content: "hi" }])).toBe("low")
+		expect(resolveAutoReasoningEffort([{ role: "user", content: "Rename button label to Save" }])).toBe("low")
 
-		const cleanFollowUp: any[] = [
-			{ role: "user", content: "fix bug" },
-			{ role: "assistant", content: [{ type: "tool_use", id: "1", name: "read_file", input: {} }] },
-			{ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "1 | ok" }] },
-		]
-		expect(resolveAutoReasoningEffort(cleanFollowUp)).toBe("low")
-
-		const errorFollowUp: any[] = [
-			{ role: "user", content: "fix bug" },
+		// Single tool failure on a simple task -> stays low (no overthinking a typo)
+		const singleError: any[] = [
+			{ role: "user", content: "fix button label" },
 			{ role: "assistant", content: [{ type: "tool_use", id: "1", name: "execute_command", input: {} }] },
 			{ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "Exit code: 1\nBoom" }] },
 		]
-		expect(resolveAutoReasoningEffort(errorFollowUp)).toBe("medium")
+		expect(resolveAutoReasoningEffort(singleError)).toBe("low")
+
+		// Repeated failures (2+ in last 2 tool turns) -> escalates to medium
+		const repeatedErrors: any[] = [
+			{ role: "user", content: "fix button label" },
+			{ role: "assistant", content: [{ type: "tool_use", id: "1", name: "execute_command", input: {} }] },
+			{ role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "Exit code: 1\nBoom" }] },
+			{ role: "assistant", content: [{ type: "tool_use", id: "2", name: "apply_diff", input: {} }] },
+			{
+				role: "user",
+				content: [{ type: "tool_result", tool_use_id: "2", content: "[SYNTAX ERROR in a.ts: Unclosed '{']" }],
+			},
+		]
+		expect(resolveAutoReasoningEffort(repeatedErrors)).toBe("medium")
+
+		// Complex task (architecture / root cause / security audit) -> medium immediately
+		expect(
+			resolveAutoReasoningEffort([{ role: "user", content: "Find the root cause of the race condition" }]),
+		).toBe("medium")
 	})
 })
 

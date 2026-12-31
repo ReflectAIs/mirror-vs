@@ -22,7 +22,7 @@ export interface EditedExcerpt {
  * A whole small file is cheaper than the extra round-trip the model spends
  * re-reading it to write an accurate follow-up edit or test.
  */
-export const SMALL_FILE_FULL_EXCERPT_LINES = 120
+export const SMALL_FILE_FULL_EXCERPT_LINES = 60
 
 /**
  * A column-0 declaration line: the boundary of a top-level block.
@@ -286,6 +286,47 @@ export function checkEditedSyntax(content: string | undefined, filePath?: string
 			i += 2
 			continue
 		}
+		// Skip JS/TS regex literals (e.g. /[^\]]/) so character classes do not trigger false unmatched brackets.
+		if (ch === "/") {
+			let j = i - 1
+			while (
+				j >= 0 &&
+				(content[j] === " " || content[j] === "\t" || content[j] === "\n" || content[j] === "\r")
+			) {
+				j--
+			}
+			const prev = j >= 0 ? content[j] : ""
+			const canStartRegex =
+				prev === "" ||
+				"([,{;:!=?&|^~+-*%<>".includes(prev) ||
+				(prev >= "a" &&
+					prev <= "z" &&
+					/\b(?:return|throw|case|in|of|typeof|instanceof|void|delete|new|else|await|yield)$/.test(
+						content.slice(Math.max(0, j - 12), j + 1),
+					))
+			if (canStartRegex) {
+				let k = i + 1
+				let inCharClass = false
+				let closed = false
+				while (k < len && content[k] !== "\n") {
+					if (content[k] === "\\") {
+						k += 2
+						continue
+					}
+					if (content[k] === "[") inCharClass = true
+					else if (content[k] === "]") inCharClass = false
+					else if (content[k] === "/" && !inCharClass) {
+						closed = true
+						break
+					}
+					k++
+				}
+				if (closed) {
+					i = k + 1
+					continue
+				}
+			}
+		}
 		if (ch === "'") {
 			inSingle = true
 			i++
@@ -332,7 +373,10 @@ export function formatEditedLinesExcerpt(
 	const excerpt = buildEditedLinesExcerpt(originalContent, newContent, options)
 	if (!excerpt) return ""
 	const syntaxError = checkEditedSyntax(newContent, options?.path)
-	if (syntaxError) {
+	// Only surface a syntax warning when this edit introduced it (never blame the model
+	// for a pre-existing pattern like complex regex/JSX outside the edited hunk).
+	const prevError = originalContent !== undefined ? checkEditedSyntax(originalContent, options?.path) : undefined
+	if (syntaxError && syntaxError !== prevError) {
 		return `${excerpt.text}\n\n[SYNTAX ERROR in ${options?.path ?? "file"}: ${syntaxError} — fix this immediately before running builds/tests or completing the task.]`
 	}
 	return `${excerpt.text}\n\n[Applied cleanly — proceed directly to the next edit, test, or final answer without re-reading or re-analyzing these lines.]`

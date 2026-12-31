@@ -58,6 +58,16 @@ const FAST_READ_ONLY_COMMANDS = [
 	"echo",
 	"printf",
 	"printenv",
+	"ps",
+	"lsof",
+	"pgrep",
+	"whoami",
+	"uname",
+	"id",
+	"stat",
+	"du",
+	"df",
+	"readlink",
 	"pwd",
 	"find",
 	"rg",
@@ -82,7 +92,19 @@ const FAST_READ_ONLY_COMMANDS = [
 	"unzip -l",
 	"node -e",
 	"python3 -c",
+	"tsc",
+	"npx tsc",
+	"eslint",
+	"npx eslint",
+	"vitest",
+	"npx vitest",
+	"jest",
+	"pytest",
+	"go vet",
+	"cargo check",
 ]
+
+const FAST_SUBCOMMAND_RE = /\b(?:typecheck|check-types|lint)\b/i
 
 /** True when a pipeline stage is a fast, read-only command. */
 export function isFastReadOnlyCommand(stage: string): boolean {
@@ -90,7 +112,10 @@ export function isFastReadOnlyCommand(stage: string): boolean {
 		.replace(/^[A-Z_][A-Z0-9_]*=\S+\s+/, "")
 		.trim()
 		.toLowerCase()
-	return FAST_READ_ONLY_COMMANDS.some((cmd) => normalized === cmd || normalized.startsWith(`${cmd} `))
+	if (FAST_READ_ONLY_COMMANDS.some((cmd) => normalized === cmd || normalized.startsWith(`${cmd} `))) {
+		return true
+	}
+	return /^(?:pnpm|npm|yarn|npx)\b/.test(normalized) && FAST_SUBCOMMAND_RE.test(normalized)
 }
 
 /**

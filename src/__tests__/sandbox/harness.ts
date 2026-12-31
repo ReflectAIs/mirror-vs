@@ -20,6 +20,7 @@ import {
 	type ReadBudgetTaskState,
 } from "../../core/tools/helpers/readBudget"
 import { buildCompactRepoMap } from "../../core/environment/repoMap"
+import { resolveAutoReasoningEffort } from "../../api/providers/utils/autoReasoningEffort"
 import {
 	deriveFindingFromToolResult,
 	formatFindings,
@@ -27,6 +28,11 @@ import {
 	type Finding,
 } from "../../core/environment/findings"
 import { buildEscalationReminder, trackToolCall, type ToolCallTracker } from "../../core/environment/escalation"
+import {
+	buildReasoningLoopReminder,
+	trackReasoningTurn,
+	type ReasoningLoopState,
+} from "../../core/environment/reasoningLoop"
 import { isSubstantiveFinalAnswer } from "../../core/task/plainTextCompletion"
 import { isOpenRouterPromptCachingModel } from "../../../packages/types/src/providers/openrouter"
 import { addCacheBreakpoints as addAnthropicCacheBreakpoints } from "../../api/transform/caching/anthropic"
@@ -377,6 +383,7 @@ function buildLegacySystemPrompt(
 - ALL workspace file contents are provided in the "Workspace Files" section below. DO NOT call read_file on any file already listed there — the content shown is authoritative and current.
 - Only call read_file for files NOT listed below, or files you created/modified mid-task.
 - ACTION-FIRST: You MUST invoke a tool on EVERY turn. Never output introductory chat, explanations, or plans without a tool call.
+- TERSE REASONING: Keep internal reasoning to a few lines. Pick your next concrete tool call or edit immediately; never rehearse, restate, or double-check facts already visible in tool results.
 - NO VERIFICATION READS: After a successful write_to_file, apply_diff, or edit_file — do NOT re-read the file to verify. Trust the tool success response and immediately proceed.
 - RECOVERY AFTER VERIFICATION FAILURE: If attempt_completion returns [VERIFICATION_FAILED], your previous changes ARE already saved on disk. DO NOT call read_file or list_files to inspect the filesystem. Read the failure feedback, immediately apply the requested fix using edit_file or write_to_file, and re-call attempt_completion.
 - IMMEDIATE COMPLETION: Once changes are applied, immediately call attempt_completion. Put your summary in the 'result' parameter — do not output standalone text.
@@ -444,6 +451,7 @@ ${
 		: '- ALL workspace file contents are provided in the "Workspace Files" section below. DO NOT call read_file on any file already listed there — the content shown is authoritative and current.\n- Only call read_file for files NOT listed below, or files you created/modified mid-task.'
 }
 - ACTION-FIRST: You MUST invoke a tool on EVERY turn. Never output introductory chat, explanations, or plans without a tool call.
+- TERSE REASONING: Keep internal reasoning to a few lines. Pick your next concrete tool call or edit immediately; never rehearse, restate, or double-check facts already visible in tool results.
 - NO VERIFICATION READS: After a successful write_to_file, apply_diff, or edit_file — do NOT re-read the file to verify. Trust the tool success response and immediately proceed.
 - RECOVERY AFTER VERIFICATION FAILURE: If attempt_completion returns [VERIFICATION_FAILED], your previous changes ARE already saved on disk. DO NOT call read_file or list_files to inspect the filesystem. Read the failure feedback, immediately apply the requested fix using edit_file or write_to_file, and re-call attempt_completion.
 - IMMEDIATE COMPLETION: Once changes are applied, immediately call attempt_completion. Put your summary in the 'result' parameter — do not output standalone text.
@@ -479,6 +487,7 @@ interface TaskEconomicsState {
 	hasTodoList: boolean
 	planGateAnnounced: boolean
 	hasEdited: boolean
+	reasoningLoop: ReasoningLoopState | undefined
 }
 
 export interface ScenarioHooks {
@@ -586,6 +595,7 @@ export class SandboxHarness {
 						hasTodoList: false,
 						planGateAnnounced: false,
 						hasEdited: false,
+						reasoningLoop: undefined,
 					}
 
 		try {
@@ -600,6 +610,14 @@ export class SandboxHarness {
 					economics,
 				)
 				trace.turns.push(turnResult)
+				if (process.env.SANDBOX_VERBOSE === "1") {
+					const callNames = turnResult.toolCalls
+						.map((c) => `${c.name}${c.args.path ? ":" + c.args.path : ""}`)
+						.join(", ")
+					console.log(
+						`    [T${turn}] in=${turnResult.inputTokens} out=${turnResult.outputTokens} c=${turnResult.cachedTokens} r=${turnResult.reasoningText.length}ch ${(turnResult.latencyMs / 1000).toFixed(1)}s | ${callNames || "(text)"}`,
+					)
+				}
 				trace.totalInputTokens += turnResult.inputTokens
 				trace.totalOutputTokens += turnResult.outputTokens
 				trace.totalToolCalls += turnResult.toolCalls.length
@@ -753,11 +771,22 @@ export class SandboxHarness {
 				},
 			}
 		} else if (this.config.model.toLowerCase().includes("v4.1-flash")) {
-			// Avoid uncapped T1 reasoning blowouts / max_tokens exhaustion on routine edits
-			requestParams.reasoning_effort = "low"
+			// Exercise the product's real task-based "auto" reasoning selector
+			const autoMessages: any[] = messages
+				.filter((m) => m.role === "user" || m.role === "tool")
+				.map((m) =>
+					m.role === "user"
+						? { role: "user", content: typeof m.content === "string" ? m.content : "" }
+						: {
+								role: "user",
+								content: [{ type: "tool_result", content: String((m as any).content ?? "") }],
+							},
+				)
+			const effort = resolveAutoReasoningEffort(autoMessages)
+			requestParams.reasoning_effort = effort
 			requestParams.extra_body = {
 				reasoning: {
-					effort: "low",
+					effort,
 				},
 			}
 		}
@@ -776,6 +805,25 @@ export class SandboxHarness {
 		const assistantText = message.content || ""
 		const reasoningText =
 			(message as any).reasoning || (message as any).reasoning_content || (message as any).thought || ""
+
+		// Cross-turn reasoning-loop guard (product mechanism): count repeated conclusions
+		// across turns. Read-only calls are part of the loop, not progress — only edits and
+		// completions reset the streak.
+		let reasoningLoopReminder = ""
+		if (economics) {
+			const madeProgress = (message.tool_calls ?? []).some((tc: any) =>
+				["write_to_file", "apply_diff", "edit_file", "search_replace", "attempt_completion"].includes(
+					tc.function?.name,
+				),
+			)
+			economics.reasoningLoop = trackReasoningTurn(economics.reasoningLoop, reasoningText, {
+				madeProgress,
+			})
+			reasoningLoopReminder = buildReasoningLoopReminder(economics.reasoningLoop)
+			if (reasoningLoopReminder) {
+				economics.reasoningLoop = { ...economics.reasoningLoop, announced: true }
+			}
+		}
 
 		// Add assistant message to conversation
 		messages.push(message as any)
@@ -979,6 +1027,8 @@ export class SandboxHarness {
 						extras.push(reminder.trim())
 						if (reminder.includes("PLAN GATE")) economics.planGateAnnounced = true
 					}
+
+					if (reasoningLoopReminder) extras.push(reasoningLoopReminder)
 
 					const extraText = extras.filter(Boolean).join("\n\n")
 					if (extraText) {

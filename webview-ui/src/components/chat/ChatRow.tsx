@@ -556,7 +556,7 @@ export const ChatRowContent = ({
 				// Regular single file diff / write
 				const editFileName = tool.path ? tool.path.split(/[\/\\]/).pop() : "file"
 				const isNewFile = tool.tool === "newFileCreated"
-				const isEditInProgress = Boolean(!message.isAnswered && (message.partial || (isLast && isStreaming)))
+				const isEditInProgress = Boolean(!message.isAnswered && isLast && isStreaming)
 				const editVerb = isEditInProgress
 					? isNewFile
 						? "Creating"
@@ -1789,19 +1789,6 @@ export const ChatRowContent = ({
 								<div
 									className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity duration-150 shrink-0"
 									onClick={(e) => e.stopPropagation()}>
-									<button
-										className="cursor-pointer text-vscode-descriptionForeground/70 hover:text-vscode-foreground p-1 rounded hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none"
-										title="Revert chat to this message"
-										onClick={(e) => {
-											e.stopPropagation()
-											vscode.postMessage({
-												type: "revertHistory",
-												messageTs: message.ts,
-												inclusive: false,
-											})
-										}}>
-										<RotateCcw className="size-3" aria-label="Revert to here icon" />
-									</button>
 									<button
 										className="cursor-pointer text-vscode-descriptionForeground/70 hover:text-vscode-foreground p-1 rounded hover:bg-white/10 transition-colors shrink-0 bg-transparent border-none"
 										title="Edit message"

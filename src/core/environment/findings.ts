@@ -155,19 +155,12 @@ export function deriveFindingFromToolResult(
 			}
 
 			// Capture concise diff/stat summaries so comparisons don't get re-derived every turn.
+			// Match the actual "N file(s) changed..." summary line so combined `git diff --stat && git diff`
+			// commands never grab an arbitrary body line (e.g. "+  from").
 			const isDiffStat = /\bgit\s+diff\s+--(?:stat|shortstat|name-only)\b/i.test(command)
 			if (isDiffStat && text.trim().length > 0) {
-				const summaryLine = text
-					.split("\n")
-					.map((line) => line.trim())
-					.filter(
-						(line) =>
-							Boolean(line) &&
-							!/^(?:Note:\s*Pipeline runs|Exit code:|Output:|\[Read budget:|\[Terminal Notice:|\[Already in context:|FINDINGS\s*\(|\[\.\.\.)/i.test(
-								line,
-							),
-					)
-					.slice(-1)[0]
+				const lines = text.split("\n").map((line) => line.trim())
+				const summaryLine = lines.find((line) => /\b\d+\s+files?\s+changed\b/i.test(line))
 				if (summaryLine) {
 					next = recordFinding(next, "last-diff-summary", `Diff summary: ${summaryLine.slice(0, 140)}`, now)
 				}

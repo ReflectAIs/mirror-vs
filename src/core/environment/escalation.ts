@@ -16,7 +16,7 @@
  */
 
 import { looksLikeFailure } from "./findings"
-import { isShellReadCommand } from "../tools/helpers/readBudget"
+import { isShellInspectionCommand } from "../tools/helpers/readBudget"
 
 /** How many identical failed calls before the harness escalates. */
 export const ESCALATION_THRESHOLD = 2
@@ -54,6 +54,8 @@ export interface ToolCallTracker {
 	lastLabel: string
 	/** Consecutive read-only/inspection calls with no edit in between. */
 	consecutiveReadOnly?: number
+	/** Highest ACTION_PACING_THRESHOLD bucket already announced for the current streak. */
+	lastActionPacingBucket?: number
 }
 
 export const EMPTY_TOOL_CALL_TRACKER: ToolCallTracker = {
@@ -62,6 +64,7 @@ export const EMPTY_TOOL_CALL_TRACKER: ToolCallTracker = {
 	identicalFailures: 0,
 	lastLabel: "",
 	consecutiveReadOnly: 0,
+	lastActionPacingBucket: 0,
 }
 
 /** Stable, order-independent signature for a tool call. */
@@ -122,7 +125,7 @@ export function trackToolCall(
 
 	const isReadOnly =
 		READ_ONLY_TOOLS.has(toolName) ||
-		(toolName === "execute_command" && isShellReadCommand(String((input as any)?.command ?? "")))
+		(toolName === "execute_command" && isShellInspectionCommand(String((input as any)?.command ?? "")))
 	const consecutiveReadOnly = isReadOnly ? (previous.consecutiveReadOnly ?? 0) + 1 : 0
 
 	return {
@@ -131,6 +134,7 @@ export function trackToolCall(
 		identicalFailures,
 		lastLabel: labelForToolCall(toolName, input),
 		consecutiveReadOnly,
+		lastActionPacingBucket: isReadOnly ? (previous.lastActionPacingBucket ?? 0) : 0,
 	}
 }
 
@@ -161,20 +165,22 @@ export function buildEscalationReminder(
 		!options.hasTodoList &&
 		!options.planGateAnnounced &&
 		!options.hasEdited &&
-		tracker.total >= PLAN_GATE_TOOL_CALLS
+		tracker.total >= PLAN_GATE_TOOL_CALLS &&
+		(tracker.consecutiveReadOnly ?? 0) >= 6
 	) {
 		blocks.push(
 			`PLAN GATE — ${tracker.total} tool calls and still no todo list. Call update_todo_list now with the concrete remaining steps and keep it current.`,
 		)
 	}
 
-	// Action pacing: nudge once per streak of consecutive read-only calls (including
-	// shell reads). This also applies after an edit — a long post-edit read streak is
-	// the verification loop where the model re-reads slices it already has in context.
+	// Action pacing: fire whenever consecutive read-only calls (including shell reads)
+	// cross a multiple of ACTION_PACING_THRESHOLD — avoids skipping nudges when batched
+	// parallel reads jump over an exact multiple (e.g. 4 → 7 → 10).
 	const readStreak = tracker.consecutiveReadOnly ?? 0
-	if (readStreak >= ACTION_PACING_THRESHOLD && readStreak % ACTION_PACING_THRESHOLD === 0) {
+	const pacingBucket = Math.floor(readStreak / ACTION_PACING_THRESHOLD)
+	if (pacingBucket >= 1 && pacingBucket > (tracker.lastActionPacingBucket ?? 0)) {
 		blocks.push(
-			`ACTION PACING — ${readStreak} consecutive read-only calls with no edit. Stop exploring/re-verifying and act now: apply the smallest targeted change, answer directly if read-only, or save the key fact with record_finding.`,
+			`ACTION PACING — ${readStreak} consecutive read-only/inspection calls with no edit. Stop exploring/shell-inspecting (grep/find/ls/sed) and act now: apply the smallest targeted change, answer directly if read-only, or save the key fact with record_finding.`,
 		)
 	}
 

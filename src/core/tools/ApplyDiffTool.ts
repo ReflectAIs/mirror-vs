@@ -111,11 +111,16 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 					await task.say("diff_error", formattedError)
 				}
 
-				// Check for degenerated or repeating markers in the failed diff to prevent autoregressive priming
+				// Check for genuinely degenerated/repeating markers in the failed diff to prevent autoregressive priming.
+				// Legitimate multi-hunk diffs have matching <<<<<<< SEARCH and ======= counts (<=12 hunks).
 				const sepMatches = (diffContent.match(/=======/g) || []).length
+				const searchMatches = (diffContent.match(/<<<<<<< SEARCH/g) || []).length
+				const hasConsecutiveSeps = /=======\s*\n\s*=======/.test(diffContent)
+				const hasUnmatchedSepBurst = sepMatches > 2 && sepMatches !== searchMatches
 				const hasDegenerateLines = /(?:^|\n)(.+)\n(?:\1\n){3,}/.test(diffContent)
 				const hasStemLoop = /([a-zA-Z0-9_$]{2,30})\1{5,}/.test(diffContent)
-				const wasSanitized = sepMatches > 2 || hasDegenerateLines || hasStemLoop
+				const wasSanitized =
+					hasConsecutiveSeps || hasUnmatchedSepBurst || sepMatches > 12 || hasDegenerateLines || hasStemLoop
 
 				if (wasSanitized) {
 					const lastMsg = task.apiConversationHistory[task.apiConversationHistory.length - 1]
@@ -275,8 +280,11 @@ export class ApplyDiffTool extends BaseTool<"apply_diff"> {
 				partFailHint = `But unable to apply all diff parts to file: ${absolutePath}. Use the read_file tool to check the newest file version and re-apply diffs.\n`
 			}
 
-			// Get the formatted response message
-			const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, !fileExists)
+			// Get the formatted response message (pass local snapshots to avoid parallel reset() races)
+			const message = await task.diffViewProvider.pushToolWriteResult(task, task.cwd, !fileExists, {
+				originalContent,
+				newContent: diffResult.content,
+			})
 
 			// Check for single SEARCH/REPLACE block warning
 			const searchBlocks = (diffContent.match(/<<<<<<< SEARCH/g) || []).length

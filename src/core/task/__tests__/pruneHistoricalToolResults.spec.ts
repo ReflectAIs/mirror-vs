@@ -888,4 +888,70 @@ describe("pruneHistoricalToolResults", () => {
 		const folded = pruneHistoricalToolResults(messages, { keepRecentTurns: 1, pruneBlockSize: 1 })
 		expect((folded[2].content as any[])[0].content).toContain("superseded by a later edit or re-read")
 	})
+
+	it("protects small (<150 lines) non-superseded read_file slices within recent turns or recent distinct files", () => {
+		const smallSlice = Array.from(
+			{ length: 70 },
+			(_, i) => `${1235 + i} | const line${i} = "${"x".repeat(60)}"`,
+		).join("\n") // 70 lines, >5k chars (would normally fold under maxToolResultChars=4000)
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "inspect sign" },
+			{
+				role: "assistant",
+				content: [
+					{ type: "tool_use", id: "r_small", name: "read_file", input: { path: "OfficeViewModal.tsx" } },
+				],
+			},
+			{ role: "user", content: [{ type: "tool_result", tool_use_id: "r_small", content: smallSlice }] },
+		]
+		for (let i = 0; i < 8; i++) {
+			messages.push({ role: "assistant", content: `step ${i}` }, { role: "user", content: `next ${i}` })
+		}
+
+		// Outside keepRecentTurns=2, but still within smallReadKeepTurns=12 and recentDistinctReadFiles=3
+		const kept = pruneHistoricalToolResults(messages, {
+			keepRecentTurns: 2,
+			pruneBlockSize: 1,
+			maxToolResultChars: 4000,
+		})
+		expect((kept[2].content as any[])[0].content).toBe(smallSlice)
+
+		// When explicitly opting out of small-read protection, it folds as usual
+		const folded = pruneHistoricalToolResults(messages, {
+			keepRecentTurns: 2,
+			pruneBlockSize: 1,
+			maxToolResultChars: 4000,
+			smallReadKeepTurns: 0,
+			recentDistinctReadFiles: 0,
+		})
+		expect((folded[2].content as any[])[0].content).toContain("Historical Output folded")
+	})
+
+	it("does not falsely sanitize a legitimate 3-hunk apply_diff as repetitive degeneration", () => {
+		const multiHunkDiff = [
+			"<<<<<<< SEARCH\n:start_line:10\n-------\nconst a = 1\n=======\nconst a = 2\n>>>>>>> REPLACE",
+			"<<<<<<< SEARCH\n:start_line:40\n-------\nconst b = 1\n=======\nconst b = 2\n>>>>>>> REPLACE",
+			"<<<<<<< SEARCH\n:start_line:90\n-------\nconst c = 1\n=======\nconst c = 2\n>>>>>>> REPLACE",
+		].join("\n")
+		const messages: ApiMessage[] = [
+			{ role: "user", content: "update three hunks" },
+			{
+				role: "assistant",
+				content: [
+					{
+						type: "tool_use",
+						id: "d1",
+						name: "apply_diff",
+						input: { path: "OfficeViewModal.tsx", diff: multiHunkDiff },
+					},
+				],
+			},
+			{ role: "user", content: [{ type: "tool_result", tool_use_id: "d1", content: "Applied" }] },
+		]
+
+		const result = pruneHistoricalToolResults(messages)
+		const diff = ((result[1].content as any[])[0] as any).input.diff
+		expect(diff).toBe(multiHunkDiff)
+		expect(diff).not.toContain("repetitive degeneration")
+	})
 })

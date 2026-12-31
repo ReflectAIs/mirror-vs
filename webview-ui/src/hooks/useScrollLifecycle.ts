@@ -213,12 +213,15 @@ export function useScrollLifecycle({
 			cancelReanchorFrame()
 			cancelPendingScrollRaf()
 			transitionScrollPhase("USER_BROWSING_HISTORY")
-			// Always show the scroll-to-bottom CTA when the user explicitly
-			// disengages. If they happen to still be at the physical bottom,
-			// the next Virtuoso atBottomStateChange(true) will hide it.
-			setShowScrollToBottom(true)
+			// Only show the floating Working/Jump button when the user is genuinely above the bottom.
+			// If the viewport is already physically at the bottom, keep it hidden.
+			const container = scrollContainerRef.current
+			const isPhysicallyAtBottom = container
+				? container.scrollTop + container.clientHeight >= container.scrollHeight - 24
+				: false
+			setShowScrollToBottom(!isPhysicallyAtBottom)
 		},
-		[cancelPendingScrollRaf, cancelReanchorFrame, clearHydrationWindow, transitionScrollPhase],
+		[cancelPendingScrollRaf, cancelReanchorFrame, clearHydrationWindow, scrollContainerRef, transitionScrollPhase],
 	)
 
 	// -----------------------------------------------------------------------
@@ -452,23 +455,14 @@ export function useScrollLifecycle({
 			}
 
 			if (scrollPhaseRef.current === "USER_BROWSING_HISTORY") {
-				if (userEscapedHydrationRef.current) {
-					if (!isAtBottom) {
-						setShowScrollToBottom(true)
-					}
-					return
-				}
-				// Only re-enter ANCHORED_FOLLOWING if the user actively scrolled down to the physical bottom
 				const container = scrollContainerRef.current
 				const isPhysicallyAtBottom = container
 					? container.scrollTop + container.clientHeight >= container.scrollHeight - 4
 					: isAtBottom
-				if (
-					isAtBottom &&
-					isPhysicallyAtBottom &&
-					lastUserScrollDirectionRef.current === "down" &&
-					performance.now() - lastUserScrollInputRef.current > 300
-				) {
+				if (isAtBottom && isPhysicallyAtBottom && lastUserScrollDirectionRef.current === "down") {
+					// User actively scrolled down to the physical bottom: vanish the Working/Jump pill
+					// immediately without waiting 300ms for an event that Virtuoso will never re-fire.
+					userEscapedHydrationRef.current = false
 					enterAnchoredFollowing()
 					setShowScrollToBottom(false)
 				} else if (!isAtBottom) {
@@ -492,13 +486,27 @@ export function useScrollLifecycle({
 				if (isClickingScrollToBottomRef.current) {
 					return
 				}
+				// Ignore transient atBottomStateChange(false) when physically still near the bottom
+				// (e.g. streaming content grew by a few pixels before followOutput snaps).
+				const container = scrollContainerRef.current
+				const isPhysicallyNearBottom = container
+					? container.scrollTop + container.clientHeight >= container.scrollHeight - 24
+					: false
+				if (isPhysicallyNearBottom) {
+					setShowScrollToBottom(false)
+					return
+				}
 				enterUserBrowsingHistory("pointer-scroll-up")
 				return
 			}
 
-			setShowScrollToBottom(true)
+			const container = scrollContainerRef.current
+			const isPhysicallyAtBottom = container
+				? container.scrollTop + container.clientHeight >= container.scrollHeight - 24
+				: isAtBottom
+			setShowScrollToBottom(!isPhysicallyAtBottom)
 		},
-		[enterAnchoredFollowing, enterUserBrowsingHistory],
+		[enterAnchoredFollowing, enterUserBrowsingHistory, scrollContainerRef],
 	)
 
 	// Scroll anchoring: Virtuoso handles virtualized items and scroll positioning
@@ -613,6 +621,15 @@ export function useScrollLifecycle({
 				} else if (prevTop !== null && nextTop > prevTop + 2) {
 					lastUserScrollDirectionRef.current = "down"
 					lastUserScrollInputRef.current = performance.now()
+					const isPhysicallyAtBottom = nextTop + scrollTarget.clientHeight >= scrollTarget.scrollHeight - 4
+					if (isPhysicallyAtBottom) {
+						isAtBottomRef.current = true
+						if (scrollPhaseRef.current === "USER_BROWSING_HISTORY") {
+							userEscapedHydrationRef.current = false
+							enterAnchoredFollowing()
+						}
+						setShowScrollToBottom(false)
+					}
 				}
 			}
 
@@ -690,10 +707,20 @@ export function useScrollLifecycle({
 
 			if (focusInsideChat || eventTargetInsideChat || activeElement === document.body) {
 				lastUserScrollInputRef.current = performance.now()
+				// Only disengage when navigating UP; PageDown/ArrowDown moves toward the bottom.
+				if (keyEvent.key === "PageDown" || keyEvent.key === "ArrowDown") {
+					lastUserScrollDirectionRef.current = "down"
+					const container = scrollContainerRef.current
+					if (container && container.scrollTop + container.clientHeight >= container.scrollHeight - 24) {
+						enterAnchoredFollowing()
+						setShowScrollToBottom(false)
+					}
+					return
+				}
 				enterUserBrowsingHistory("keyboard-nav-up")
 			}
 		},
-		[enterUserBrowsingHistory, hasTask, isHidden, scrollContainerRef],
+		[enterAnchoredFollowing, enterUserBrowsingHistory, hasTask, isHidden, scrollContainerRef],
 	)
 	useEvent("keydown", handleScrollKeyDown, window)
 

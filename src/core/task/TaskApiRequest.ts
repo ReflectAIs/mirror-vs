@@ -1171,7 +1171,43 @@ export class TaskApiRequest {
 
 		const cleanConversationHistory: (Anthropic.Messages.MessageParam | ReasoningItemForRequest)[] = []
 
-		for (const msg of messages) {
+		// Find the boundary of the active user turn so we preserve reasoning_content
+		// throughout the current turn's tool-call loop, and strip it only for completed
+		// historical turns (unless the model explicitly sets preserveReasoning: true).
+		let lastRealUserIndex = -1
+		for (let i = messages.length - 1; i >= 0; i--) {
+			const m = messages[i]
+			if (m.role !== "user") continue
+			if (typeof m.content === "string") {
+				if (m.content.trim().length > 0) {
+					lastRealUserIndex = i
+					break
+				}
+				continue
+			}
+			if (Array.isArray(m.content)) {
+				const hasToolResult = m.content.some((b) => b.type === "tool_result")
+				const hasUserFollowUp =
+					hasToolResult &&
+					m.content.some(
+						(b) =>
+							b.type === "tool_result" &&
+							typeof b.content === "string" &&
+							b.content.includes("<user_message>"),
+					)
+				if (!hasToolResult || hasUserFollowUp) {
+					lastRealUserIndex = i
+					break
+				}
+			}
+		}
+
+		const modelPreservesReasoning = this.task.api.getModel().info.preserveReasoning === true
+
+		for (let msgIndex = 0; msgIndex < messages.length; msgIndex++) {
+			const msg = messages[msgIndex]
+			const isCurrentUserTurn = lastRealUserIndex !== -1 && msgIndex > lastRealUserIndex
+			const keepReasoningContent = isCurrentUserTurn || modelPreservesReasoning
 			// Standalone reasoning: send encrypted, skip plain text
 			if (msg.type === "reasoning") {
 				if (msg.encrypted_content) {
@@ -1258,10 +1294,10 @@ export class TaskApiRequest {
 
 					continue
 				} else if (hasPlainTextReasoning) {
-					// Check if the model's preserveReasoning flag is set
-					// If true, include the reasoning block in API requests
-					// If false/undefined, strip it out (stored for history only, not sent back to API)
-					const shouldPreserveForApi = this.task.api.getModel().info.preserveReasoning === true
+					// Preserve reasoning_content during the active user turn's tool-call loop
+					// (or when the model explicitly requests preserveReasoning: true).
+					// Strip it for completed historical turns to keep context lean.
+					const shouldPreserveForApi = modelPreservesReasoning
 					let assistantContent: Anthropic.Messages.MessageParam["content"]
 
 					if (shouldPreserveForApi) {
@@ -1278,12 +1314,11 @@ export class TaskApiRequest {
 						}
 					}
 
+					const reasoningText = (first as any).text || msg.reasoning_content
 					cleanConversationHistory.push({
 						role: "assistant",
 						content: assistantContent,
-						...(((first as any).text || msg.reasoning_content) && {
-							reasoning_content: (first as any).text || msg.reasoning_content,
-						}),
+						...(keepReasoningContent && reasoningText ? { reasoning_content: reasoningText } : {}),
 					} as any)
 
 					continue
@@ -1296,6 +1331,7 @@ export class TaskApiRequest {
 					role: msg.role,
 					content: msg.content as Anthropic.Messages.ContentBlockParam[] | string,
 					...(msg.role === "assistant" &&
+						keepReasoningContent &&
 						msg.reasoning_content && { reasoning_content: msg.reasoning_content }),
 				} as any)
 			}

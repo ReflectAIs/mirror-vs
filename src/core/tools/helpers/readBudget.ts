@@ -103,8 +103,9 @@ export function shouldShortCircuitReadRange(
 }
 
 /**
- * Invalidates cached read ranges for `filePath` that overlap `[editStart, editEnd]`
- * (or the entire path when no range is provided).
+ * Invalidates cached read ranges and read-budget counts for `filePath` that overlap
+ * `[editStart, editEnd]` (or the entire path when no range is provided).
+ * Matches normalized POSIX paths so `./src/a.ts` and `src/a.ts` always invalidate together.
  */
 export function invalidateReadRanges(
 	task: ReadBudgetTaskState,
@@ -112,21 +113,39 @@ export function invalidateReadRanges(
 	editStart?: number,
 	editEnd?: number,
 ): void {
-	const map = task.inContextRanges
-	if (!map || !map.has(filePath)) return
-	if (editStart === undefined || editEnd === undefined) {
-		map.delete(filePath)
-		return
+	const norm = (p: string) => p.replace(/\\/g, "/").replace(/^\.\//, "")
+	const target = norm(filePath)
+	const matchesPath = (key: string) => key === filePath || norm(key) === target
+
+	if (task.readCounts) {
+		for (const key of [...task.readCounts.keys()]) {
+			if (matchesPath(key)) {
+				task.readCounts.delete(key)
+			}
+		}
 	}
-	const filtered = (map.get(filePath) ?? []).filter((r) => r.end < editStart || r.start > editEnd)
-	if (filtered.length === 0) {
-		map.delete(filePath)
-	} else {
-		map.set(filePath, filtered)
+
+	const map = task.inContextRanges
+	if (!map) return
+	for (const key of [...map.keys()]) {
+		if (!matchesPath(key)) continue
+		if (editStart === undefined || editEnd === undefined) {
+			map.delete(key)
+			continue
+		}
+		const filtered = (map.get(key) ?? []).filter((r) => r.end < editStart || r.start > editEnd)
+		if (filtered.length === 0) {
+			map.delete(key)
+		} else {
+			map.set(key, filtered)
+		}
 	}
 }
 
 const SHELL_READ_CMD_RE = /\b(?:sed\s+-n|awk\b|grep\b|rg\b|cat\b|head\b|tail\b|nl\b|wc\b)/i
+const SHELL_INSPECTION_EXTRA_RE = /\b(?:find|ls|tree|pwd|stat|file)\b|\bgit\s+(?:log|status|diff|show|blame)\b/i
+const SHELL_MUTATING_RE =
+	/(?:(?:^|[^>&2])>(?!&|\s*\/dev\/null)|2>(?!&1|\s*\/dev\/null)|\bfind\b.*\s-(?:delete|exec|execdir|ok)\b|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|sed\s+-i|perl\s+-i|tee)\b)/i
 const FILE_TOKEN_RE = /(?:^|[\s'"=(])((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:[A-Za-z0-9]{1,8}))(?=$|[\s'"|;&),:])/g
 
 /**
@@ -134,6 +153,19 @@ const FILE_TOKEN_RE = /(?:^|[\s'"=(])((?:[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+\.(?:
  */
 export function isShellReadCommand(command: string): boolean {
 	return SHELL_READ_CMD_RE.test(command ?? "")
+}
+
+/**
+ * Returns true if a shell command is a non-mutating repository inspection
+ * (file content reads plus listing/history commands like `find`, `ls`, `git log`).
+ * Used by turn pacing so inspection commands do not reset `consecutiveReadOnly`.
+ */
+export function isShellInspectionCommand(command: string): boolean {
+	const text = command ?? ""
+	if (!text.trim() || SHELL_MUTATING_RE.test(text)) {
+		return false
+	}
+	return SHELL_READ_CMD_RE.test(text) || SHELL_INSPECTION_EXTRA_RE.test(text)
 }
 
 /**
@@ -197,9 +229,21 @@ export function recordAndBuildReadBudgetNudge(
 	const nudges: string[] = []
 	const viaHint = source === "execute_command" ? " (including shell reads)" : ""
 
+	const boundedRangePaths = new Set(
+		(ranges ?? [])
+			.filter((r) => r.path && r.start !== undefined && r.end !== undefined && r.end >= r.start)
+			.map((r) => r.path.trim()),
+	)
+
 	for (const filePath of uniquePaths) {
 		const next = (counts.get(filePath) ?? 0) + 1
 		counts.set(filePath, next)
+
+		// For read_file calls with explicit bounded slices, rely on the range-overlap
+		// check below instead of nagging after 3 disjoint slices of a large file.
+		if (source === "read_file" && boundedRangePaths.has(filePath)) {
+			continue
+		}
 
 		if (next === threshold) {
 			nudges.push(

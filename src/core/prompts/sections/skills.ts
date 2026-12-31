@@ -46,7 +46,8 @@ ${skillsXml}
 </available_skills>
 
 <skill_usage_rules>
-- Before acting, scan <available_skills>. Whenever a skill's domain, workflow, or review/audit checklist matches the request (even partially), load it first via the \`skill\` tool (you may load multiple complementary skills).
+- Before acting, scan <available_skills>. Whenever a skill's domain, workflow, or review/audit checklist specifically matches the request, load it first via the \`skill\` tool (you may load multiple complementary skills).
+- Never load a new skill mid-task after you have already inspected the target files, unless you hit an unexpected domain.
 - \`skill\` returns a concise summary + heading index by default to save tokens; pass \`section\` to load a specific section (or \`full: true\` only when needed). Read linked files only when required by the task.
 - Verify local repository files/scripts before acting on skill examples, and never reload a skill already in this conversation.
 </skill_usage_rules>

@@ -28,6 +28,9 @@ import { DOCKET_SCENARIOS } from "./scenarios-docket"
 import { KOKO_SCENARIOS } from "./scenarios-koko"
 import { CONTEXT_SCENARIOS } from "./scenarios-context"
 import { LONG_SCENARIOS } from "./scenarios-long"
+import { MIRROR_PAI_SCENARIOS } from "./scenarios-mirror-pai"
+import { DIVERSE_SCENARIOS } from "./scenarios-diverse"
+import { REPO_SCENARIOS } from "./scenarios-repos"
 
 // Combine all scenarios (mirror-vs real-project scenarios run separately via SANDBOX_TAG=mirror-vs)
 const EXTENDED_SCENARIOS: TestScenario[] = [
@@ -37,6 +40,9 @@ const EXTENDED_SCENARIOS: TestScenario[] = [
 	...KOKO_SCENARIOS,
 	...CONTEXT_SCENARIOS,
 	...LONG_SCENARIOS,
+	...MIRROR_PAI_SCENARIOS,
+	...DIVERSE_SCENARIOS,
+	...REPO_SCENARIOS,
 ]
 
 // ────────────────────────────────────────────────────────────

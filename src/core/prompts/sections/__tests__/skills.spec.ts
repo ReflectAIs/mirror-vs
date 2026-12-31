@@ -23,6 +23,7 @@ describe("getSkillsSection", () => {
 		expect(result).toContain("<description>Extracts text &amp; tables from PDFs</description>")
 		expect(result).not.toContain("<location>")
 		expect(result).toContain("<skill_usage_rules>")
+		expect(result).toContain("Never load a new skill mid-task after you have already inspected the target files")
 	})
 
 	it("should return empty string when skillsManager or currentMode is missing", async () => {

@@ -21,6 +21,7 @@ import { processUserContentMentions } from "../mentions/processUserContentMentio
 import { presentAssistantMessage } from "../assistant-message"
 import { NativeToolCallParser } from "../assistant-message/NativeToolCallParser"
 import { detectSentenceRepetition } from "../assistant-message/detectSentenceRepetition"
+import { trackReasoningTurn } from "../environment/reasoningLoop"
 import { calculateApiCostAnthropic, calculateApiCostOpenAI } from "../../shared/cost"
 import { sanitizeToolUseId } from "../../utils/tool-id"
 import { defaultModeSlug, getModeBySlug } from "../../shared/modes"
@@ -751,6 +752,12 @@ export class TaskMainLoop {
 						return
 					}
 					reasoningFinalized = true
+					// Only real edits reset the reasoning-loop streak; read-only calls are part of the loop.
+					;(this.task as any).reasoningLoop = trackReasoningTurn(
+						(this.task as any).reasoningLoop,
+						reasoningMessage,
+						{ madeProgress: this.task.didEditFile },
+					)
 					const duration = Math.max(
 						1000,
 						(reasoningEndTime ?? Date.now()) - (reasoningStartTime ?? Date.now()),

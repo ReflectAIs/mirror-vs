@@ -320,6 +320,12 @@ export function convertToOpenAiMessages(
 				if (mapped) {
 					;(baseMessage as any).reasoning_details = mapped
 				}
+				if (
+					typeof messageWithDetails.reasoning_content === "string" &&
+					messageWithDetails.reasoning_content.length > 0
+				) {
+					;(baseMessage as any).reasoning_content = messageWithDetails.reasoning_content
+				}
 			}
 
 			openAiMessages.push(baseMessage)
@@ -481,11 +487,12 @@ export function convertToOpenAiMessages(
 				// Check if the message has reasoning_details (used by Gemini 3, xAI, etc.)
 				const messageWithDetails = anthropicMessage as any
 
-				// Build message with reasoning_details BEFORE tool_calls to preserve
-				// the order expected by providers like Mirror VS. Property order matters
+				// Build message with reasoning_details / reasoning_content BEFORE tool_calls to preserve
+				// the order expected by providers like Mirror VS / DeepSeek. Property order matters
 				// when sending messages back to some APIs.
 				const baseMessage: OpenAI.Chat.ChatCompletionAssistantMessageParam & {
 					reasoning_details?: any[]
+					reasoning_content?: string
 				} = {
 					role: "assistant",
 					// Use empty string instead of undefined for providers like Gemini (via OpenRouter)
@@ -498,6 +505,14 @@ export function convertToOpenAiMessages(
 				const mapped = mapReasoningDetails(messageWithDetails.reasoning_details)
 				if (mapped) {
 					baseMessage.reasoning_details = mapped
+				}
+
+				// Preserve reasoning_content for interleaved thinking during the active user turn's tool loop.
+				if (
+					typeof messageWithDetails.reasoning_content === "string" &&
+					messageWithDetails.reasoning_content.length > 0
+				) {
+					baseMessage.reasoning_content = messageWithDetails.reasoning_content
 				}
 
 				// Add tool_calls after reasoning_details

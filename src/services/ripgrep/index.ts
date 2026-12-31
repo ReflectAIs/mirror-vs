@@ -329,10 +329,10 @@ export async function regexSearchFiles(
 		? results.filter((result) => mirrorIgnoreController.validateAccess(result.file))
 		: results
 
-	return formatResults(filteredResults, cwd)
+	return formatResults(filteredResults, cwd, filePattern)
 }
 
-function formatResults(fileResults: SearchFileResult[], cwd: string): string {
+function formatResults(fileResults: SearchFileResult[], cwd: string, filePattern?: string): string {
 	const groupedResults: { [key: string]: SearchResult[] } = {}
 
 	// Count actual match lines (not context lines) so the cap reflects what the
@@ -343,10 +343,11 @@ function formatResults(fileResults: SearchFileResult[], cwd: string): string {
 	)
 
 	let output = ""
+	const filterSuffix = filePattern ? ` (filter: ${filePattern})` : ""
 	if (totalMatches > MAX_RESULTS) {
-		output += `Showing ${MAX_RESULTS} of ${totalMatches.toLocaleString()} matches — narrow your query for higher-signal results.\n\n`
+		output += `Showing ${MAX_RESULTS} of ${totalMatches.toLocaleString()} matches${filterSuffix} — narrow your query for higher-signal results.\n\n`
 	} else {
-		output += `Found ${totalMatches === 1 ? "1 match" : `${totalMatches.toLocaleString()} matches`}.\n\n`
+		output += `Found ${totalMatches === 1 ? "1 match" : `${totalMatches.toLocaleString()} matches`}${filterSuffix}.\n\n`
 	}
 
 	let shownMatches = 0

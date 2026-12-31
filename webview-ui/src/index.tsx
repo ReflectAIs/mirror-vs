@@ -96,7 +96,6 @@ function triggerWakeRepaint() {
 }
 
 function sendHeartbeat() {
-	if (document.hidden) return
 	try {
 		vscode.postMessage({ type: "webviewHeartbeat" })
 	} catch {
