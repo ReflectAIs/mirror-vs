@@ -486,13 +486,15 @@ export class BrowserActionsTool extends BaseTool<"browser_actions"> {
 	async execute(
 		params: {
 			actions: Array<{
-				action: "click" | "type" | "select" | "scroll" | "navigate"
+				action: "click" | "type" | "select" | "scroll" | "navigate" | "resize"
 				selector?: string
 				text?: string
 				value?: string
 				direction?: string
 				amount?: number
 				url?: string
+				width?: number
+				height?: number
 			}>
 		},
 		task: Task,

@@ -1007,13 +1007,15 @@ export class BrowserService {
 	 */
 	public async executeBatchActions(
 		actions: Array<{
-			action: "click" | "type" | "select" | "scroll" | "navigate"
+			action: "click" | "type" | "select" | "scroll" | "navigate" | "resize"
 			selector?: string
 			text?: string
 			value?: string
 			direction?: string
 			amount?: number
 			url?: string
+			width?: number
+			height?: number
 		}>,
 	): Promise<string[]> {
 		const results: string[] = []
@@ -1048,6 +1050,16 @@ export class BrowserService {
 					case "scroll":
 						const res = await this.scroll(item.direction || "down", item.amount ?? 300)
 						results.push(`Action ${i + 1} (scroll): ${res}`)
+						break
+					case "resize":
+						if (this.page) {
+							const width = Math.min(Math.max(Math.round(Number(item.width || 1280)), 240), 3840)
+							const height = Math.min(Math.max(Math.round(Number(item.height || 720)), 240), 2160)
+							await this.page.setViewport({ width, height })
+							results.push(`Action ${i + 1} (resize): Viewport set to ${width}x${height} (no reload)`)
+						} else {
+							results.push(`Action ${i + 1} (resize) failed: No active browser page`)
+						}
 						break
 					default:
 						results.push(`Action ${i + 1}: Unknown action "${(item as any).action}"`)
