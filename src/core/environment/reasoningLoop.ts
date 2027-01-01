@@ -116,7 +116,7 @@ export const EMPTY_REASONING_LOOP_STATE: ReasoningLoopState = {
  * deliberation that should have become an action. Escalate immediately instead of
  * waiting for three similar turns, by which time the tokens are already spent.
  */
-export const REASONING_SIZE_ESCALATION_CHARS = 3000
+export const REASONING_SIZE_ESCALATION_CHARS = 2200
 
 /** Consecutive same-claim reasoning turns before escalation. */
 export const REASONING_LOOP_THRESHOLD = 3
