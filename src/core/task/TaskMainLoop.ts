@@ -752,11 +752,13 @@ export class TaskMainLoop {
 						return
 					}
 					reasoningFinalized = true
-					// Only real edits reset the reasoning-loop streak; read-only calls are part of the loop.
+					// Reset the reasoning-loop streak on real edits, and avoid tripping THINKING LOOP
+					// on brief (<600 ch) tool-dispatch notes between distinct file lookups.
+					const isBriefNote = reasoningMessage.length < 600
 					;(this.task as any).reasoningLoop = trackReasoningTurn(
 						(this.task as any).reasoningLoop,
 						reasoningMessage,
-						{ madeProgress: this.task.didEditFile },
+						{ madeProgress: this.task.didEditFile || isBriefNote },
 					)
 					const duration = Math.max(
 						1000,
