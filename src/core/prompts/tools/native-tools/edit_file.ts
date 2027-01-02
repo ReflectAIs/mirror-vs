@@ -31,7 +31,9 @@ CRITICAL REQUIREMENTS:
    - Set expected_replacements to the exact count you expect to replace
    - ALL occurrences will be replaced
 
-4. NO ESCAPING: Provide the literal text - do not escape special characters.`
+4. NO ESCAPING: Provide the literal text - do not escape special characters.
+
+5. PARALLEL BATCHING: When modifying multiple independent files, issue multiple edit_file calls in parallel in the same turn instead of editing one file per turn.`
 
 const edit_file = {
 	type: "function",

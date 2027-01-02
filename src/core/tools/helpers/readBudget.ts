@@ -150,6 +150,22 @@ export function invalidateReadRanges(
 		}
 	}
 
+	if (task.readRanges) {
+		for (const key of [...task.readRanges.keys()]) {
+			if (!matchesPath(key)) continue
+			if (editStart === undefined || editEnd === undefined) {
+				task.readRanges.delete(key)
+				continue
+			}
+			const filtered = (task.readRanges.get(key) ?? []).filter(([a, b]) => b < editStart || a > editEnd)
+			if (filtered.length === 0) {
+				task.readRanges.delete(key)
+			} else {
+				task.readRanges.set(key, filtered)
+			}
+		}
+	}
+
 	const map = task.inContextRanges
 	if (!map) return
 	for (const key of [...map.keys()]) {

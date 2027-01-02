@@ -1,14 +1,19 @@
-import { useCallback } from "react"
+import { useCallback, useState } from "react"
+import { useEvent } from "react-use"
 import { VSCodeTextField } from "@vscode/webview-ui-toolkit/react"
 
 import {
 	type ProviderSettings,
+	type ModelInfo,
+	type ExtensionMessage,
 	customDefaultModelId,
 	customDefaultModelInfo,
+	openAiModelInfoSaneDefaults,
 	inferModelSupportsImages,
 } from "@mirror-vs/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
+import { vscode } from "@src/utils/vscode"
 import { Checkbox } from "vscrui"
 import { Button, StandardTooltip } from "@src/components/ui"
 
@@ -33,6 +38,44 @@ export const Custom = ({
 	simplifySettings,
 }: CustomProps) => {
 	const { t } = useAppTranslation()
+	const [customModels, setCustomModels] = useState<Record<string, ModelInfo> | null>(null)
+	const [fetchingModels, setFetchingModels] = useState(false)
+	const [fetchNote, setFetchNote] = useState<{ ok: boolean; text: string } | null>(null)
+
+	const handleFetchModels = useCallback(() => {
+		const baseUrl = apiConfiguration?.customBaseUrl?.trim()
+		const apiKey = apiConfiguration?.customApiKey?.trim()
+		if (!baseUrl || !apiKey) {
+			setFetchNote({ ok: false, text: "Enter both Base URL and API Key first." })
+			return
+		}
+		setFetchingModels(true)
+		setFetchNote(null)
+		vscode.postMessage({
+			type: "requestOpenAiModels",
+			values: { baseUrl, apiKey },
+		})
+	}, [apiConfiguration?.customBaseUrl, apiConfiguration?.customApiKey])
+
+	const onMessage = useCallback((event: MessageEvent) => {
+		const message: ExtensionMessage = event.data
+		if (message.type === "openAiModels") {
+			const list = message.openAiModels ?? []
+			setCustomModels(
+				list.length > 0 ? Object.fromEntries(list.map((item) => [item, openAiModelInfoSaneDefaults])) : null,
+			)
+			setFetchingModels(false)
+			setFetchNote({
+				ok: list.length > 0,
+				text:
+					list.length > 0
+						? `Loaded ${list.length} model${list.length === 1 ? "" : "s"}.`
+						: "No models returned.",
+			})
+		}
+	}, [])
+
+	useEvent("message", onMessage)
 
 	const handleInputChange = useCallback(
 		<K extends keyof ProviderSettings, E>(
@@ -68,11 +111,36 @@ export const Custom = ({
 				{t("settings:providers.apiKeyStorageNotice")}
 			</div>
 
+			<div className="flex flex-col gap-1.5">
+				<Button
+					variant="outline"
+					onClick={handleFetchModels}
+					disabled={fetchingModels || !apiConfiguration?.customBaseUrl || !apiConfiguration?.customApiKey}
+					className="w-full">
+					<div className="flex items-center gap-2">
+						{fetchingModels ? (
+							<span className="codicon codicon-loading codicon-modifier-spin" />
+						) : (
+							<span className="codicon codicon-refresh" />
+						)}
+						{fetchingModels ? "Fetching models..." : "Fetch models"}
+					</div>
+				</Button>
+				{fetchNote && (
+					<div
+						className={`text-xs ${
+							fetchNote.ok ? "text-vscode-descriptionForeground" : "text-vscode-errorForeground"
+						}`}>
+						{fetchNote.text}
+					</div>
+				)}
+			</div>
+
 			<ModelPicker
 				apiConfiguration={apiConfiguration}
 				setApiConfigurationField={setApiConfigurationField}
 				defaultModelId={customDefaultModelId}
-				models={null}
+				models={customModels}
 				modelIdKey="customModelId"
 				serviceName={CUSTOM_SERVICE_NAME}
 				serviceUrl=""

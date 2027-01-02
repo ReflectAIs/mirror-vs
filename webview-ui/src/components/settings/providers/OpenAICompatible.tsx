@@ -14,6 +14,7 @@ import {
 } from "@mirror-vs/types"
 
 import { useAppTranslation } from "@src/i18n/TranslationContext"
+import { vscode } from "@src/utils/vscode"
 import { Button, StandardTooltip } from "@src/components/ui"
 
 import { convertHeadersToObject } from "../utils/headers"
@@ -46,6 +47,8 @@ export const OpenAICompatible = ({
 	const [azureApiVersionSelected, setAzureApiVersionSelected] = useState(!!apiConfiguration?.azureApiVersion)
 
 	const [openAiModels, setOpenAiModels] = useState<Record<string, ModelInfo> | null>(null)
+	const [fetchingModels, setFetchingModels] = useState(false)
+	const [fetchNote, setFetchNote] = useState<{ ok: boolean; text: string } | null>(null)
 
 	const [customHeaders, setCustomHeaders] = useState<[string, string][]>(() => {
 		const headers = apiConfiguration?.openAiHeaders || {}
@@ -109,6 +112,25 @@ export const OpenAICompatible = ({
 		[setApiConfigurationField],
 	)
 
+	const handleFetchModels = useCallback(() => {
+		const baseUrl = apiConfiguration?.openAiBaseUrl?.trim()
+		const apiKey = apiConfiguration?.openAiApiKey?.trim()
+		if (!baseUrl || !apiKey) {
+			setFetchNote({ ok: false, text: "Enter both Base URL and API Key first." })
+			return
+		}
+		setFetchingModels(true)
+		setFetchNote(null)
+		vscode.postMessage({
+			type: "requestOpenAiModels",
+			values: {
+				baseUrl,
+				apiKey,
+				openAiHeaders: convertHeadersToObject(customHeaders),
+			},
+		})
+	}, [apiConfiguration?.openAiBaseUrl, apiConfiguration?.openAiApiKey, customHeaders])
+
 	const onMessage = useCallback((event: MessageEvent) => {
 		const message: ExtensionMessage = event.data
 
@@ -116,6 +138,14 @@ export const OpenAICompatible = ({
 			case "openAiModels": {
 				const updatedModels = message.openAiModels ?? []
 				setOpenAiModels(Object.fromEntries(updatedModels.map((item) => [item, openAiModelInfoSaneDefaults])))
+				setFetchingModels(false)
+				setFetchNote({
+					ok: updatedModels.length > 0,
+					text:
+						updatedModels.length > 0
+							? `Loaded ${updatedModels.length} model${updatedModels.length === 1 ? "" : "s"}.`
+							: "No models returned.",
+				})
 				break
 			}
 		}
@@ -141,6 +171,30 @@ export const OpenAICompatible = ({
 				className="w-full">
 				<label className="block font-medium mb-1">{t("settings:providers.apiKey")}</label>
 			</VSCodeTextField>
+			<div className="flex flex-col gap-1.5">
+				<Button
+					variant="outline"
+					onClick={handleFetchModels}
+					disabled={fetchingModels || !apiConfiguration?.openAiBaseUrl || !apiConfiguration?.openAiApiKey}
+					className="w-full">
+					<div className="flex items-center gap-2">
+						{fetchingModels ? (
+							<span className="codicon codicon-loading codicon-modifier-spin" />
+						) : (
+							<span className="codicon codicon-refresh" />
+						)}
+						{fetchingModels ? "Fetching models..." : "Fetch models"}
+					</div>
+				</Button>
+				{fetchNote && (
+					<div
+						className={`text-xs ${
+							fetchNote.ok ? "text-vscode-descriptionForeground" : "text-vscode-errorForeground"
+						}`}>
+						{fetchNote.text}
+					</div>
+				)}
+			</div>
 			<ModelPicker
 				apiConfiguration={apiConfiguration}
 				setApiConfigurationField={setApiConfigurationField}

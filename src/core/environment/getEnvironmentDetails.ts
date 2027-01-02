@@ -95,7 +95,7 @@ export async function getEnvironmentDetails(
 				const sortedFiles = rawFiles
 					.filter(
 						(abs) =>
-							!/(?:^|\/)(?:skills|predefined-skills|fixtures)(?:\/|$)/.test(
+							!/(?:^|\/)(?:skills|predefined-skills|fixtures)(?:\/|$)|\/__tests__\/output(?:\/|$)/.test(
 								path.relative(mirror.cwd, abs).replace(/\\/g, "/"),
 							),
 					)
