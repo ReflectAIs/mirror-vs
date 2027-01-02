@@ -179,4 +179,69 @@ export function computeAnnualTotal(tier: PlanTier, monthlyPrice: number): number
 			return null
 		},
 	},
+	{
+		name: "long_multifile_rbac_audit",
+		description:
+			"Longer 5-file security & correctness fix: IDOR ownership check, secret fallback, pagination cap, and tests",
+		tags: ["diverse", "multi-file", "security", "long"],
+		expectedMaxTurns: 10,
+		hideFileContents: true,
+		userPrompt:
+			"Audit and fix this small invoices API (`src/config.js`, `src/auth.js`, `src/store.js`, `src/routes.js`, `test/security.test.js`). Fix all three issues: (1) reject missing `API_SECRET` instead of falling back to a hardcoded default and use constant-time token comparison, (2) prevent IDOR so users can only read/delete their own invoices (return 403 for another user's invoice), and (3) cap `listInvoices` pagination `limit` to a maximum of 100 (default 20, minimum 1). Update `test/security.test.js` to cover all fixes and run `npm test`.",
+		files: {
+			"package.json": JSON.stringify(
+				{ name: "invoices-audit-bench", type: "module", scripts: { test: "node test/security.test.js" } },
+				null,
+				2,
+			),
+			"src/config.js": `export function getApiSecret(env = process.env) {\n  return env.API_SECRET || "dev-secret-123";\n}\n`,
+			"src/auth.js": `export function verifyToken(provided, expected) {\n  if (!provided || !expected) return false;\n  return provided === expected;\n}\n`,
+			"src/store.js": `const invoices = [\n  { id: "inv-1", ownerId: "u1", amount: 100 },\n  { id: "inv-2", ownerId: "u2", amount: 250 },\n];\n\nexport function findInvoice(id) {\n  return invoices.find((inv) => inv.id === id) || null;\n}\n\nexport function deleteInvoice(id) {\n  const idx = invoices.findIndex((inv) => inv.id === id);\n  if (idx === -1) return false;\n  invoices.splice(idx, 1);\n  return true;\n}\n\nexport function listInvoices(ownerId, opts = {}) {\n  const rawLimit = opts.limit ?? 20;\n  const limit = Number(rawLimit);\n  return invoices.filter((inv) => inv.ownerId === ownerId).slice(0, limit);\n}\n`,
+			"src/routes.js": `import { findInvoice, deleteInvoice, listInvoices } from "./store.js";\n\nexport function handleGetInvoice(userId, invoiceId) {\n  const inv = findInvoice(invoiceId);\n  if (!inv) return { status: 404, body: { error: "Not found" } };\n  return { status: 200, body: inv };\n}\n\nexport function handleDeleteInvoice(userId, invoiceId) {\n  const inv = findInvoice(invoiceId);\n  if (!inv) return { status: 404, body: { error: "Not found" } };\n  deleteInvoice(invoiceId);\n  return { status: 200, body: { deleted: true } };\n}\n\nexport function handleListInvoices(userId, query = {}) {\n  const items = listInvoices(userId, { limit: query.limit });\n  return { status: 200, body: { items } };\n}\n`,
+			"test/security.test.js": `import assert from "node:assert/strict";\nimport { getApiSecret } from "../src/config.js";\nimport { verifyToken } from "../src/auth.js";\nimport { handleGetInvoice, handleDeleteInvoice, handleListInvoices } from "../src/routes.js";\n\nassert.equal(getApiSecret({ API_SECRET: "s3cr3t" }), "s3cr3t");\nassert.equal(verifyToken("abc", "abc"), true);\nassert.equal(handleGetInvoice("u1", "inv-1").status, 200);\nassert.equal(handleListInvoices("u1", { limit: 10 }).status, 200);\nconsole.log("baseline ok");\n`,
+		},
+		verifyFn: (files) => {
+			const cfg = files["src/config.js"] || ""
+			const auth = files["src/auth.js"] || ""
+			const store = files["src/store.js"] || ""
+			const routes = files["src/routes.js"] || ""
+			if (/dev-secret-123/.test(cfg)) return "src/config.js still contains hardcoded fallback secret"
+			if (!/timingSafeEqual/.test(auth)) return "src/auth.js missing crypto.timingSafeEqual"
+			if (!/403/.test(routes)) return "src/routes.js missing 403 ownership check"
+			if (!/100/.test(store) && !/100/.test(routes)) return "missing pagination cap of 100"
+			return null
+		},
+	},
+	{
+		name: "long_feature_csv_export_pipeline",
+		description:
+			"Longer 5-file feature implementation: CSV formula injection protection, RFC 4180 quoting, date filtering, and unit tests",
+		tags: ["diverse", "multi-file", "feature", "long"],
+		expectedMaxTurns: 10,
+		hideFileContents: true,
+		userPrompt:
+			"Implement CSV export hardening and date-range filtering across `src/parser.js`, `src/filter.js`, `src/csv.js`, `src/report.js`, and `test/pipeline.test.js`. Requirements: (1) `filterByDateRange(rows, startDate, endDate)` includes rows whose ISO date `YYYY-MM-DD` falls inclusively between `startDate` and `endDate` (ignore bound if null/undefined), (2) `escapeCsvCell(value)` neutralizes CSV formula injection by prefixing values starting with `=`, `+`, `-`, `@`, `\\t`, or `\\r` with a single quote `'`, and quotes cells containing `,`, `\"`, or newlines (doubling internal quotes), (3) `buildCsvReport(rows, opts)` wires both together with header row, and (4) add thorough tests in `test/pipeline.test.js` and run `npm test`.",
+		files: {
+			"package.json": JSON.stringify(
+				{ name: "csv-pipeline-bench", type: "module", scripts: { test: "node test/pipeline.test.js" } },
+				null,
+				2,
+			),
+			"src/parser.js": `export function normalizeRow(raw) {\n  return {\n    date: String(raw.date || "").slice(0, 10),\n    name: String(raw.name ?? ""),\n    note: String(raw.note ?? ""),\n    amount: Number(raw.amount ?? 0),\n  };\n}\n`,
+			"src/filter.js": `export function filterByDateRange(rows, startDate, endDate) {\n  // TODO: inclusive YYYY-MM-DD filtering\n  return rows;\n}\n`,
+			"src/csv.js": `export function escapeCsvCell(value) {\n  return String(value ?? "");\n}\n\nexport function toCsv(headers, rows) {\n  const lines = [headers.map(escapeCsvCell).join(",")];\n  for (const row of rows) {\n    lines.push(headers.map((h) => escapeCsvCell(row[h])).join(","));\n  }\n  return lines.join("\\n");\n}\n`,
+			"src/report.js": `import { normalizeRow } from "./parser.js";\nimport { filterByDateRange } from "./filter.js";\nimport { toCsv } from "./csv.js";\n\nexport function buildCsvReport(rawRows, opts = {}) {\n  const rows = rawRows.map(normalizeRow);\n  return toCsv(["date", "name", "note", "amount"], rows);\n}\n`,
+			"test/pipeline.test.js": `import assert from "node:assert/strict";\nimport { buildCsvReport } from "../src/report.js";\n\nconst csv = buildCsvReport([{ date: "2026-01-10", name: "Alice", note: "ok", amount: 5 }]);\nassert.ok(csv.includes("Alice"));\nconsole.log("baseline ok");\n`,
+		},
+		verifyFn: (files) => {
+			const csv = files["src/csv.js"] || ""
+			const filter = files["src/filter.js"] || ""
+			const report = files["src/report.js"] || ""
+			if (!/filterByDateRange\s*\(/.test(report)) return "src/report.js does not call filterByDateRange"
+			if (!/startDate/.test(filter) || !/endDate/.test(filter)) return "src/filter.js missing date bounds logic"
+			if (!/['"]/.test(csv) || !/=/.test(csv)) return "src/csv.js missing formula injection escaping"
+			if (!/replaceAll|replace\(/.test(csv)) return "src/csv.js missing RFC 4180 quote escaping"
+			return null
+		},
+	},
 ]
